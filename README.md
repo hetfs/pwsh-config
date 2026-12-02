@@ -1,237 +1,511 @@
-<div align="center">
+ <div align="center">
+<p align="center">
+  <img
+    src="assets/pwsh-config-banner.png"
+    alt="pwsh-config — HETFS LTD Edition"
+    width="100%"
+  />
+</p>
 
-# PowerShell Profile & DevTools
+---
+
+# pwsh-config
 
 ## **HETFS LTD Edition**
 
-A production-grade PowerShell environment with a **bootstrap-first DevTools system** for managing developer tools at scale.
+A modular, developer-focused PowerShell profile designed for a clean, reliable, and customizable terminal experience.
+
+**Minimum installation. Compose the rest.**
+
+[![PowerShell](https://img.shields.io/badge/PowerShell-7.0%2B-blue?logo=powershell&logoColor=white)](https://learn.microsoft.com/powershell/)
+[![Platform](https://img.shields.io/badge/Platform-Windows-0078D4?logo=windows&logoColor=white)](https://www.microsoft.com/windows)
+[![License](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
 
 </div>
-
-A **fully modular PowerShell environment** that transforms your terminal into a **powerful, reproducible, developer-focused workspace**.
-This repository unifies a **modern PowerShell profile** with **DevTools**, a data-driven toolkit for bootstrapping and managing developer tools efficiently.
-It is designed for **maintainability**, **extensibility**, and **long-term productivity**.
 
 ---
 
 ## Overview
 
-This project provides:
+`pwsh-config` is a modular PowerShell profile that enhances the default shell with practical developer tools, productivity functions, Git integration, navigation helpers, command-line completions, and a customizable prompt.
 
-* A **modular PowerShell profile** optimized for daily development.
-* A **bootstrap-first DevTools system** for installing, validating, and managing developer tools.
-* Safe defaults with explicit override points for customization.
-* First-class support for **local usage**, **CI pipelines**, and **automation**.
+The project follows a **native-first, modular architecture**. Each profile module has a focused responsibility, making the configuration easier to understand, maintain, and extend.
 
-Each component works seamlessly together, while remaining fully usable independently.
+The project separates the Git repository from the installed PowerShell runtime. The repository is the source of the configuration; the installed profile is what PowerShell loads during startup.
 
----
+This design allows the repository to be moved or updated without making the shell depend on a fixed checkout location.
 
-## PowerShell Profile
+### Project goals
 
-The PowerShell profile enhances your shell with modern tooling, **smart defaults**, and productivity shortcuts without sacrificing reliability or maintainability.
-
-Check out the [Installed Tools](./docs/pwsh-profile-tools.md) document.
-
-### Key Features
-
-1. **Modular architecture** — clear separation of concerns with readable, maintainable sections.
-2. **Starship prompt** — fast, cross-shell prompt with rich context and deep customization.
-3. **Smart navigation** — zoxide-powered directory jumping.
-4. **Terminal icons** — improved file and folder visibility.
-5. **Auto-updating** — built-in checks for PowerShell and profile updates.
-6. **Override system** — safe customization without modifying core files.
-7. **Developer-focused defaults** — Git shortcuts, completions, and quality-of-life enhancements.
-8. **Debug-friendly** — dedicated debug mode for quickly isolating profile issues.
+- **Modular** separate profile functionality into focused files.
+- **Native-first** use PowerShell capabilities wherever practical.
+- **Maintainable** keep configuration readable and easy to troubleshoot.
+- **Customizable** support personal settings outside the managed runtime.
+- **Safe** preserve user-owned configuration and avoid unexpected destructive operations.
+- **Lightweight startup** load configuration without downloading or installing tools.
+- **Repository-independent** keep the installed profile independent of the Git working directory.
 
 ---
 
-## Quick Start
+## Features
 
-### Prerequisites
+### Modular PowerShell Profile
 
-* PowerShell 7.0 or newer
-* Internet access for downloads
-* Administrator privileges for full installation
-* Winget (Windows 10 1809+ or Windows 11)
+The profile is organized into numbered modules with a defined loading order.
 
-### One-Line Installation
+### Developer Productivity
 
-Run as Administrator:
+Provides practical functions, aliases, editor integration, and command-line enhancements for daily development.
+
+### Git Integration
+
+Provides Git-related shortcuts and helper functions while leaving repository operations under the user's control.
+
+### Navigation
+
+Includes directory navigation helpers for common locations and project workflows.
+
+### Command-Line Experience
+
+Supports PSReadLine configuration, command completion, and prompt customization.
+
+### Personal Customization
+
+Personal settings and functions are maintained separately from the managed profile runtime.
+
+### Startup Reliability
+
+The profile tracks module loading errors and reports failures without unnecessarily preventing the remaining profile from loading.
+
+---
+
+## Requirements
+
+| Requirement | Description |
+|---|---|
+| PowerShell | 7.0 or newer |
+| Operating system | Windows |
+| Internet access | Required for online bootstrap or downloading the repository |
+| Git | Required for manual repository cloning; not required by the online bootstrap |
+
+Some profile features depend on external command-line tools. These tools are optional unless a particular feature requires them.
+
+The profile does not automatically install missing dependencies during startup.
+
+---
+
+## Installation
+
+You can install `pwsh-config` using the online bootstrap or by manually cloning the repository.
+
+### Option 1: Online Bootstrap
+
+The bootstrap provides a convenient way to obtain the project and initiate installation without manually cloning the repository.
+
+Open PowerShell 7 and run:
 
 ```powershell
-irm https://raw.githubusercontent.com/hetfs/powershell-profile/main/setup.ps1 | iex
-````
-
-This installs the profile, required tools, and optional enhancements automatically.
-
----
-
-## Manual Installation
-
-Clone or download the repository:
-
-```powershell
-git clone https://github.com/hetfs/powershell-profile.git "$env:TEMP\powershell-profile"
-Set-Location "$env:TEMP\powershell-profile"
+irm https://raw.githubusercontent.com/hetfs/pwsh-config/main/bootstrap.ps1 | iex
 ```
 
-Run the setup script:
+The bootstrap downloads the project from GitHub, validates the required project files, and initiates the installation workflow.
+
+The intended workflow is:
+
+1. Download the project archive from the selected branch.
+2. Extract the project into a temporary working directory.
+3. Validate the project structure and required scripts.
+4. Run `setup.ps1` to install or verify developer dependencies.
+5. Run `setprofile.ps1` to deploy the PowerShell profile.
+6. Remove temporary files after successful completion, unless configured to retain them.
+
+The online bootstrap does not require Git and does not need to clone the repository into a permanent directory.
+
+> **Security note:** The online bootstrap executes a script downloaded from the project repository. Review the script before running it if you want to inspect the installation process.
+
+#### Run the bootstrap locally
+
+For greater control, download the bootstrap script and execute it locally.
+
+```powershell
+$BootstrapPath = Join-Path $env:TEMP 'pwsh-config-bootstrap.ps1'
+
+Invoke-WebRequest `
+    -Uri 'https://raw.githubusercontent.com/hetfs/pwsh-config/main/bootstrap.ps1' `
+    -OutFile $BootstrapPath
+
+Unblock-File -LiteralPath $BootstrapPath
+
+& $BootstrapPath
+```
+
+Running the script locally allows you to inspect its contents and use supported script parameters directly.
+
+Refer to the bootstrap script's help or parameter documentation for available options.
+
+### Option 2: Manual Installation
+
+Choose this method if you prefer to keep a local copy of the repository and manage updates yourself.
+
+#### 1. Clone the repository
+
+Choose a directory where you want to keep the project.
+
+```powershell
+git clone https://github.com/hetfs/pwsh-config.git "$HOME\Projects\pwsh-config"
+
+Set-Location "$HOME\Projects\pwsh-config"
+```
+
+The repository can be stored in any suitable location. The installed profile must not depend on this directory remaining unchanged.
+
+#### 2. Install developer dependencies
+
+Run the dependency setup script:
 
 ```powershell
 .\setup.ps1
 ```
 
-Restart your terminal when complete.
+The setup script installs or verifies the project's supported developer tools.
 
----
+#### 3. Install the profile
 
-## Essential Commands
-
-```powershell
-# Quick help
-Show-Help
-
-# Profile management
-ep               # Edit profile
-Update-Profile   # Update from repository
-reload-profile   # Reload profile without restarting
-
-# Git workflow
-gs               # git status
-ga               # git add .
-gc "msg"         # git commit -m "msg"
-lazyg "msg"      # add, commit, and push
-
-# Navigation
-z <folder>       # Smart directory jump
-docs             # Go to Documents
-dtop             # Go to Desktop
-la               # List all files
-
-# System
-admin | su       # Open elevated terminal
-uptime           # System uptime
-sysinfo          # System information
-```
-
----
-
-## Configuration Files
-
-| File             | Purpose            | Location                                     |
-| ---------------- | ------------------ | -------------------------------------------- |
-| Main Profile     | Core profile logic | `$PROFILE`                                   |
-| Custom Overrides | Personal settings  | `$HOME\Documents\PowerShell\profile.ps1`     |
-| Extended Custom  | Extra functions    | `$HOME\Documents\PowerShell\HETFSCustom.ps1` |
-| Starship Config  | Prompt styling     | `$HOME\.config\starship.toml`                |
-
-For additional customization, see [HETFScustom.md](./docs/HETFScustom.md).
-
----
-
-## DevTools
-
-**DevTools** is a modular, **data-driven PowerShell toolkit** for bootstrapping, installing, validating, and managing developer tools in a reproducible way.
-
-* **Bootstrap-first workflow**: execute locally or directly from GitHub with zero setup.
-* **Declarative tool definitions**: tools describe themselves as data, separating logic from configuration.
-* **Extendable & testable**: easy to maintain as your toolchain evolves.
-
----
-
-## Design Goals
-
-* **Bootstrap-driven** — minimal loader detects local versus online execution.
-* **Declarative** — tool definitions describe themselves as data.
-* **Scalable** — add tools without modifying core logic.
-* **CI-safe** — runs consistently in local shells, CI pipelines, and automation.
-* **Backend-agnostic** — supports WinGet, Chocolatey, and GitHub Releases.
-
----
-
-## DevTools Quick Start (Recommended)
-
-Run DevTools directly from GitHub:
+Run the profile installer:
 
 ```powershell
-iex (irm https://raw.githubusercontent.com/hetfs/powershell-profile/main/DevToolsBootstrap.ps1)
+.\setprofile.ps1
 ```
 
-This process:
+The installer deploys the managed profile runtime into the current user's PowerShell profile directory.
 
-* Detects a local DevTools checkout if available
-* Otherwise executes DevTools directly from GitHub
-* Initializes the environment and loads tool registries
-* Runs with safe defaults, no cloning required
+It should preserve existing personal customization, profile backups, user-installed modules, scripts, and unrelated files.
 
----
+#### 4. Restart PowerShell
 
-## Local Usage (Optional)
+Close and reopen your PowerShell terminal.
 
-For customization or offline workflows:
+The installed profile should load automatically.
 
-```bash
-git clone https://github.com/hetfs/powershell-profile.git
-cd powershell-profile
-```
-
-Run the bootstrap locally:
+To verify that the profile is active, run:
 
 ```powershell
-.\DevToolsBootstrap.ps1
-```
-
-Or invoke DevTools directly:
-
-```powershell
-.\DevTools\DevTools.ps1
+Get-ProfileHelp
 ```
 
 ---
 
-## Supported Tooling
+## Installation Architecture
 
-Optional but supported backends:
+The project separates three components:
 
-* [Git](https://git-scm.com/)
-* [Winget](https://learn.microsoft.com/windows/package-manager/winget/)
-* [Chocolatey](https://chocolatey.org/)
-* [PowerShell](https://learn.microsoft.com/powershell/scripting/install/installing-powershell)
+1. The **repository**, which contains the source configuration and installation scripts.
+2. The **installed runtime**, which PowerShell loads during startup.
+3. The **personal customization file**, which contains user-specific settings.
+
+The intended installed layout is:
+
+```text
+Documents/
+└── PowerShell/
+    ├── Microsoft.PowerShell_profile.ps1
+    ├── HETFSCustom.ps1
+    │
+    ├── profile/
+    │   ├── 00-core.ps1
+    │   ├── 01-environment.ps1
+    │   ├── 02-editor.ps1
+    │   ├── 03-aliases.ps1
+    │   ├── 04-functions.ps1
+    │   ├── 05-navigation.ps1
+    │   ├── 06-git.ps1
+    │   ├── 07-psreadline.ps1
+    │   ├── 08-completions.ps1
+    │   ├── 09-prompt.ps1
+    │   ├── 10-docker.ps1
+    │   └── 11-help.ps1
+    │
+    ├── Modules/
+    │   └── ... user-installed modules ...
+    │
+    └── Scripts/
+        └── ... user-installed scripts ...
+```
+
+The exact installation target is determined from the current user's PowerShell profile location rather than a hardcoded user directory.
+
+The installed profile resolves its modules relative to its own installed location. It does not embed the Git repository's absolute path.
+
+### Repository independence
+
+The repository may be located in a directory such as:
+
+```text
+C:\Users\Administrator\Desktop\project\pwsh-config
+```
+
+or:
+
+```text
+D:\Developer\pwsh-config
+```
+
+After installation, the repository can be moved or renamed without requiring PowerShell to load the profile from the new location.
+
+The installed runtime remains the source PowerShell uses during startup.
+
+### User data preservation
+
+The installer must not replace or delete the entire `Documents\PowerShell` directory.
+
+Existing user-owned data—including modules, scripts, backups, and unrelated profile files—must remain intact.
+
+---
+
+## Profile Modules
+
+The managed profile runtime is organized into the following modules:
+
+| Module | Responsibility |
+|---|---|
+| `00-core.ps1` | Shared profile infrastructure and helper functions |
+| `01-environment.ps1` | Environment variables and shell environment |
+| `02-editor.ps1` | Editor configuration and integration |
+| `03-aliases.ps1` | Command aliases |
+| `04-functions.ps1` | General productivity functions |
+| `05-navigation.ps1` | Directory navigation helpers |
+| `06-git.ps1` | Git aliases and helper functions |
+| `07-psreadline.ps1` | Interactive command-line editing and history |
+| `08-completions.ps1` | Command completion configuration |
+| `09-prompt.ps1` | Prompt configuration |
+| `10-docker.ps1` | Docker-related functions and integration |
+| `11-help.ps1` | Profile help and documentation commands |
+
+Modules are loaded in numerical order.
+
+Each module has a focused responsibility. Shared infrastructure is initialized before dependent modules, and profile diagnostics track module loading failures.
+
+If an optional module is unavailable, the profile should report the issue and continue loading other modules where possible.
+
+---
+
+## Personal Customization
+
+Personal configuration is stored separately from the managed profile runtime:
+
+```text
+$HOME\Documents\PowerShell\HETFSCustom.ps1
+```
+
+The file is loaded after the managed profile modules, making it the preferred location for personal additions and overrides.
+
+Use it for:
+
+- Personal environment variables
+- Custom aliases
+- Personal functions
+- Machine-specific settings
+- Optional module imports
+- Personal prompt preferences
+- Custom behavior that should not be part of the shared project
+
+### Example
+
+```powershell
+# Personal editor preference
+$env:EDITOR = 'nvim'
+$env:VISUAL = 'nvim'
+
+# Personal alias
+Set-Alias -Name 'nv' -Value 'nvim' -Scope Global -Force
+
+# Personal function
+function Get-MyProjects {
+    Get-ChildItem -Path "$HOME\Projects" -Directory
+}
+```
+
+`HETFSCustom.ps1` is user-owned configuration.
+
+It should be created only when it does not already exist, preserved during profile updates, and excluded from uninstallation.
+
+For detailed guidance, see [HETFScustom.md](./docs/HETFScustom.md).
+
+---
+
+## Profile Help
+
+The profile includes a help module for discovering available profile commands.
+
+Run:
+
+```powershell
+Get-ProfileHelp
+```
+
+Use the help output to inspect the available commands and profile functionality.
+
+The profile also provides command discovery through:
+
+```powershell
+Find-ProfileCommand
+```
+
+---
+
+## Updating
+
+Profile updates deploy the latest managed runtime files from the project source.
+
+### Update using the online bootstrap
+
+Run the bootstrap command again:
+
+```powershell
+irm https://raw.githubusercontent.com/hetfs/pwsh-config/main/bootstrap.ps1 | iex
+```
+
+The bootstrap obtains the project and initiates the installation workflow.
+
+### Update using your local repository
+
+If you installed by cloning the repository:
+
+```powershell
+Set-Location "$HOME\Projects\pwsh-config"
+
+git pull
+
+.\setprofile.ps1
+```
+
+Run `setup.ps1` again if you want to install or verify the project's developer dependencies:
+
+```powershell
+.\setup.ps1
+```
+
+The profile installer is responsible for deploying the managed runtime.
+
+Personal customization remains outside the managed files and should be preserved during updates.
+
+---
+
+## Uninstallation
+
+To remove the installed profile, run the project's uninstaller from the repository or downloaded project directory:
+
+```powershell
+.\uninstall.ps1
+```
+
+The uninstaller is intended to remove only project-owned files.
+
+It should preserve:
+
+- `HETFSCustom.ps1`
+- Existing profile backups
+- User-installed PowerShell modules
+- User-installed PowerShell scripts
+- Other PowerShell profile files
+- The Git repository
+- Installed developer tools
+
+The uninstaller must not remove the entire PowerShell profile directory.
+
+Review the uninstall script before running it if you have manually modified managed profile files.
+
+---
+
+## Design Principles
+
+### No Startup Installation
+
+Loading the profile does not install tools, download scripts, or perform automatic updates.
+
+### Explicit Git Operations
+
+Git helper functions do not automatically stage, commit, push, pull, delete branches, or rewrite history unless a specific function is explicitly invoked for that purpose.
+
+### Personal Configuration Is Separate
+
+Personal customization belongs in `HETFSCustom.ps1`, not in the managed runtime modules.
+
+### Repository Independence
+
+The installed profile must not depend on the location of the Git repository.
+
+### Small, Focused Modules
+
+Each module has a specific responsibility. New functionality should be added to the appropriate module rather than expanding the core unnecessarily.
+
+### Maintainable Over Clever
+
+The project favors readable PowerShell, predictable behavior, and clear error handling over unnecessary abstraction.
+
+---
+
+## Documentation
+
+| Document | Description |
+|---|---|
+| [Architecture](./docs/architecture.md) | Project structure and architectural responsibilities |
+| [Tool Configuration](./docs/pwsh-config-tools.md) | External tools and their configuration |
+| [Personal Customization](./docs/HETFScustom.md) | User-owned profile customization |
+| [TODO](./docs/TODO.md) | Current implementation tasks |
+| [Roadmap](./docs/roadmap.md) | Project milestones and future direction |
+
+---
+
+## Contributing
+
+Contributions, improvements, and bug reports are welcome.
+
+When contributing:
+
+- Keep modules focused on a single responsibility.
+- Follow the existing module naming convention.
+- Use PowerShell 7-compatible syntax.
+- Avoid adding installation or update behavior to profile startup.
+- Preserve personal customization outside managed files.
+- Document new commands and dependencies.
+- Keep the repository structure and documentation synchronized.
 
 ---
 
 ## Acknowledgments
 
-Inspired by the work of [Chris Titus Tech](https://github.com/ChrisTitusTech/powershell-profile).
-Built with and powered by:
+This project builds on the PowerShell ecosystem and the work of developers who maintain the tools used in modern terminal environments.
 
-* [Zoxide](https://github.com/ajeetdsouza/zoxide)
-* [Starship](https://starship.rs/)
-* [Nerd Fonts](https://www.nerdfonts.com/)
-* [PSReadLine](https://github.com/PowerShell/PSReadLine)
-* [Terminal-Icons](https://github.com/devblackops/Terminal-Icons)
+Relevant projects include:
+
+- [PowerShell](https://github.com/PowerShell/PowerShell)
+- [PSReadLine](https://github.com/PowerShell/PSReadLine)
+- [Starship](https://github.com/starship/starship)
+- [zoxide](https://github.com/ajeetdsouza/zoxide)
+- [Terminal-Icons](https://github.com/devblackops/Terminal-Icons)
 
 ---
 
 ## Support
 
-* Issues and feature requests: [GitHub Issues](https://github.com/hetfs/powershell-profile/issues)
-* Quick help inside PowerShell:
+For issues, questions, or feature requests:
 
-```powershell
-Show-Help
-```
+- [GitHub Issues](https://github.com/hetfs/pwsh-config/issues)
+- [Project Repository](https://github.com/hetfs/pwsh-config)
 
 ---
 
 <div align="center">
 
-# **Happy PowerShelling!**
+## **Happy PowerShelling!**
+
+Built for a productive, modular, and maintainable PowerShell experience.
 
 </div>
 
+---
+
 ## Star History
 
-[![Star History Chart](https://api.star-history.com/svg?repos=hetfs/powershell-profile\&type=date\&legend=top-left)](https://www.star-history.com/#hetfs/powershell-profile&type=date&legend=top-left)
-# pwsh-config
+[![Star History Chart](https://api.star-history.com/svg?repos=hetfs/pwsh-config&type=date&legend=top-left)](https://www.star-history.com/#hetfs/pwsh-config&type=date&legend=top-left)
