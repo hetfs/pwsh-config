@@ -1,0 +1,324 @@
+#:schema https://yazi-rs.github.io/schemas/yazi.json
+
+# ============================================================
+# Yazi Configuration
+# Windows | PowerShell 7+ | Neovim
+# ============================================================
+#
+# Active configuration:
+#   %USERPROFILE%\.config\yazi-alt\yazi.toml
+#
+# Environment:
+#   YAZI_CONFIG_HOME
+#
+# YAZI_CONFIG_HOME should point to:
+#   %USERPROFILE%\.config\yazi-alt
+#
+# This configuration overrides selected Yazi defaults.
+# Unspecified settings use Yazi's built-in presets.
+#
+# ============================================================
+
+
+# ============================================================
+# 01. File Manager
+# ============================================================
+
+[mgr]
+
+# Parent | Current | Preview
+ratio = [1, 4, 3]
+
+# Natural sorting:
+# 1.md < 2.md < 10.md
+sort_by = "natural"
+
+# Case-insensitive sorting.
+sort_sensitive = false
+
+# Sort in ascending order.
+sort_reverse = false
+
+# Keep directories above files.
+sort_dir_first = true
+
+# Disable transliteration during sorting.
+sort_translit = false
+
+# Custom linemode defined in init.lua.
+linemode = "size_and_mtime"
+
+# Display hidden files, including dotfiles.
+show_hidden = true
+
+# Display symbolic-link targets.
+show_symlink = true
+
+# Keep context around the cursor.
+scrolloff = 5
+
+
+# ============================================================
+# 02. Preview
+# ============================================================
+
+[preview]
+
+# Wrap long lines in text and code previews.
+wrap = "yes"
+
+# Display tabs as four spaces.
+tab_size = 4
+
+# Maximum preview dimensions.
+max_width = 1000
+max_height = 1000
+
+# Delay image output to reduce terminal rendering lag.
+image_delay = 30
+
+# High-quality image downscaling.
+image_filter = "lanczos3"
+
+# Image quality: 50-90.
+image_quality = 75
+
+
+# ============================================================
+# 03. Openers
+# ============================================================
+
+[opener]
+
+# ------------------------------------------------------------
+# Editor
+# ------------------------------------------------------------
+
+edit = [
+  { run = "nvim %s", desc = "Neovim", block = true, for = "windows" },
+  { run = "code %s", desc = "Visual Studio Code", orphan = true, for = "windows" },
+]
+
+# ------------------------------------------------------------
+# Media
+# ------------------------------------------------------------
+
+play = [
+  { run = "mpv --force-window %s", desc = "mpv", orphan = true, for = "windows" },
+  { run = "mediainfo %s", desc = "Media information", block = true, for = "windows" },
+]
+
+# ------------------------------------------------------------
+# Archives
+# ------------------------------------------------------------
+
+extract = [
+  { run = "ya pub extract --list %s", desc = "Extract here", for = "windows" },
+]
+
+# ------------------------------------------------------------
+# Subtitle Conversion
+# ------------------------------------------------------------
+#
+# OpenCC must be installed and available in PATH.
+#
+# Converts Traditional Chinese to Simplified Chinese.
+# Creates a converted copy instead of overwriting the source.
+#
+# This is an alternative opener, not the default editor.
+# ============================================================
+
+subtitle = [
+  { run = 'opencc -c tw2sp -i "%s1" -o "%s1.simplified"', desc = "Convert subtitle to Simplified Chinese", block = true, for = "windows" },
+]
+
+
+# ============================================================
+# 04. File Opening Rules
+# ============================================================
+
+[open]
+
+# Rules are prepended to Yazi's default opening rules.
+# Neovim is the first opener for the listed file types.
+
+prepend_rules = [
+
+  # --------------------------------------------------------
+  # Text and Documentation
+  # --------------------------------------------------------
+
+  { url = "*.txt", use = "edit" },
+  { url = "*.md", use = "edit" },
+  { url = "*.mdx", use = "edit" },
+  { url = "*.markdown", use = "edit" },
+  { url = "*.rst", use = "edit" },
+
+
+  # --------------------------------------------------------
+  # Configuration and Data
+  # --------------------------------------------------------
+
+  { url = "*.toml", use = "edit" },
+  { url = "*.yaml", use = "edit" },
+  { url = "*.yml", use = "edit" },
+  { url = "*.json", use = "edit" },
+  { url = "*.jsonc", use = "edit" },
+  { url = "*.xml", use = "edit" },
+  { url = "*.ini", use = "edit" },
+  { url = "*.conf", use = "edit" },
+  { url = "*.log", use = "edit" },
+
+
+  # --------------------------------------------------------
+  # PowerShell
+  # --------------------------------------------------------
+
+  { url = "*.ps1", use = "edit" },
+  { url = "*.psm1", use = "edit" },
+  { url = "*.psd1", use = "edit" },
+
+
+  # --------------------------------------------------------
+  # Programming Languages
+  # --------------------------------------------------------
+
+  { url = "*.lua", use = "edit" },
+  { url = "*.vim", use = "edit" },
+  { url = "*.py", use = "edit" },
+  { url = "*.js", use = "edit" },
+  { url = "*.ts", use = "edit" },
+  { url = "*.html", use = "edit" },
+  { url = "*.css", use = "edit" },
+  { url = "*.scss", use = "edit" },
+  { url = "*.sql", use = "edit" },
+  { url = "*.sh", use = "edit" },
+  { url = "*.bat", use = "edit" },
+  { url = "*.cmd", use = "edit" },
+
+
+  # --------------------------------------------------------
+  # Environment and Repository Files
+  # --------------------------------------------------------
+
+  { url = "*.env", use = "edit" },
+  { url = "*.gitignore", use = "edit" },
+  { url = "*.editorconfig", use = "edit" },
+  { url = "*.config", use = "edit" },
+
+
+  # --------------------------------------------------------
+  # Subtitles
+  # --------------------------------------------------------
+
+  { url = "*.{ass,srt,ssa,sty,sup,vtt}", use = ["edit", "subtitle", "reveal"] },
+]
+
+
+# ============================================================
+# 05. Tasks
+# ============================================================
+
+[tasks]
+
+# Concurrent file operations.
+file_workers = 5
+
+# Concurrent plugin tasks.
+plugin_workers = 5
+
+# Concurrent fetch operations.
+fetch_workers = 3
+
+# Concurrent preview preload operations.
+preload_workers = 5
+
+# Concurrent external processes.
+process_workers = 5
+
+# Retry count for unusual failures.
+bizarre_retry = 3
+
+# Hide preload tasks from the task list.
+suppress_preload = true
+
+# Maximum memory for decoding a single image: 512 MiB.
+image_alloc = 536870912
+
+# Maximum decoded image dimensions.
+image_bound = [10000, 10000]
+
+
+# ============================================================
+# 06. Input
+# ============================================================
+
+[input]
+
+# Enable input cursor blinking.
+cursor_blink = true
+
+
+# ============================================================
+# 07. Plugin Integration
+# ============================================================
+
+[plugin]
+
+
+# ------------------------------------------------------------
+# Git Fetcher
+# ------------------------------------------------------------
+#
+# Current Yazi fetcher rule fields:
+#   url, run, if, prio, group
+#
+# The older "id" field is not used.
+# ============================================================
+
+prepend_fetchers = [{ url = "*", run = "git", group = "git" }]
+
+
+# ------------------------------------------------------------
+# Previewers
+# ------------------------------------------------------------
+
+prepend_previewers = [
+
+  # Preview executable metadata using ExifTool.
+  { mime = "*executable*", run = "exiftool" },
+
+  # Preview audio metadata and embedded cover art.
+  { mime = "audio/*", run = "exifaudio" },
+
+  # DuckDB data preview.
+  { url = "*.csv", run = "duckdb" },
+  { url = "*.tsv", run = "duckdb" },
+  { url = "*.txt", run = "duckdb" },
+  { url = "*.json", run = "duckdb" },
+  { url = "*.parquet", run = "duckdb" },
+  { url = "*.xlsx", run = "duckdb" },
+
+  # DuckDB database inspection.
+  { url = "*.db", run = "duckdb" },
+  { url = "*.duckdb", run = "duckdb" },
+]
+
+
+# ------------------------------------------------------------
+# Preloaders
+# ------------------------------------------------------------
+#
+# Preloader rules use the current Yazi "url" field.
+# The "multi" field is omitted because it is not a current
+# Yazi preloader rule field.
+# ============================================================
+
+prepend_preloaders = [
+  { url = "*.csv", run = "duckdb" },
+  { url = "*.tsv", run = "duckdb" },
+  { url = "*.txt", run = "duckdb" },
+  { url = "*.json", run = "duckdb" },
+  { url = "*.parquet", run = "duckdb" },
+  { url = "*.xlsx", run = "duckdb" },
+]

@@ -1,0 +1,8 @@
+# ============================================================
+# Yazi Theme Configuration
+# Catppuccin Mocha-inspired
+# Windows | PowerShell | Neovim
+[flavor]
+dark = "catppuccin-mocha"
+light = "catppuccin-latte"
+# ============================================================

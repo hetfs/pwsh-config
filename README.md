@@ -1,8 +1,11 @@
- <div align="center">
+# PowerShell Profile Setup
+
+<div align="center">
+
 <p align="center">
   <img
     src="assets/pwsh-config-banner.png"
-    alt="pwsh-config — HETFS LTD Edition"
+    alt="pwsh-config HETFS LTD Edition"
     width="100%"
   />
 </p>
@@ -31,19 +34,19 @@ A modular, developer-focused PowerShell profile designed for a clean, reliable, 
 
 The project follows a **native-first, modular architecture**. Each profile module has a focused responsibility, making the configuration easier to understand, maintain, and extend.
 
-The project separates the Git repository from the installed PowerShell runtime. The repository is the source of the configuration; the installed profile is what PowerShell loads during startup.
+The project separates the Git repository from the installed PowerShell runtime. The repository contains the source configuration; the installed profile is what PowerShell loads during startup.
 
 This design allows the repository to be moved or updated without making the shell depend on a fixed checkout location.
 
 ### Project goals
 
-- **Modular** separate profile functionality into focused files.
-- **Native-first** use PowerShell capabilities wherever practical.
-- **Maintainable** keep configuration readable and easy to troubleshoot.
-- **Customizable** support personal settings outside the managed runtime.
-- **Safe** preserve user-owned configuration and avoid unexpected destructive operations.
-- **Lightweight startup** load configuration without downloading or installing tools.
-- **Repository-independent** keep the installed profile independent of the Git working directory.
+- **Modular** — separate profile functionality into focused files.
+- **Native-first** — use PowerShell capabilities wherever practical.
+- **Maintainable** — keep configuration readable and easy to troubleshoot.
+- **Customizable** — support personal settings outside the managed runtime.
+- **Safe** — preserve user-owned configuration and avoid unexpected destructive operations.
+- **Lightweight startup** — load configuration without downloading or installing tools.
+- **Repository-independent** — keep the installed profile independent of the Git working directory.
 
 ---
 
@@ -63,7 +66,7 @@ Provides Git-related shortcuts and helper functions while leaving repository ope
 
 ### Navigation
 
-Includes directory navigation helpers for common locations and project workflows.
+Includes directory navigation helpers and integration with supported navigation tools.
 
 ### Command-Line Experience
 
@@ -75,7 +78,15 @@ Personal settings and functions are maintained separately from the managed profi
 
 ### Startup Reliability
 
-The profile tracks module loading errors and reports failures without unnecessarily preventing the remaining profile from loading.
+The profile tracks module-loading errors and reports failures without unnecessarily preventing the remaining profile from loading.
+
+### Application Configuration
+
+The repository includes configuration workflows for supported tools such as bat, eza, fzf, Git, Starship, DuckDB, Windows Terminal, yt-dlp, and zoxide.
+
+### Yazi Integration
+
+Includes an alternate Yazi configuration, dependency setup, bundled plugins, and flavor assets.
 
 ---
 
@@ -85,7 +96,7 @@ The profile tracks module loading errors and reports failures without unnecessar
 |---|---|
 | PowerShell | 7.0 or newer |
 | Operating system | Windows |
-| Internet access | Required for online bootstrap or downloading the repository |
+| Internet access | Required for online bootstrap and downloading dependencies |
 | Git | Required for manual repository cloning; not required by the online bootstrap |
 
 Some profile features depend on external command-line tools. These tools are optional unless a particular feature requires them.
@@ -108,7 +119,7 @@ Open PowerShell 7 and run:
 irm https://raw.githubusercontent.com/hetfs/pwsh-config/main/bootstrap.ps1 | iex
 ```
 
-The bootstrap downloads the project from GitHub, validates the required project files, and initiates the installation workflow.
+The bootstrap obtains the project from GitHub, validates the required project files, and initiates the installation workflow.
 
 The intended workflow is:
 
@@ -195,11 +206,56 @@ Get-ProfileHelp
 
 ---
 
+## Developer Tools
+
+The Windows `setup.ps1` script installs **16 developer tools through WinGet** and the **Terminal-Icons** PowerShell module through the PowerShell Gallery.
+
+| Tool | Purpose |
+|---|---|
+| gsudo | Windows sudo-like elevation utility |
+| Git | Distributed version control |
+| Lazygit | Terminal-based Git interface |
+| Wget2 | HTTP/HTTPS downloader |
+| cURL | URL and network data transfer |
+| GNU Tar | Archive creation and extraction |
+| UnZip | ZIP archive extraction |
+| fzf | Command-line fuzzy finder |
+| bat | Syntax-highlighted `cat` replacement |
+| fd | Fast file search |
+| ripgrep (`rg`) | Recursive text search |
+| delta | Syntax-highlighted Git diff pager |
+| eza | Modern directory listing |
+| Yazi | Terminal file manager |
+| zoxide | Smart directory navigation |
+| Starship | Customizable shell prompt |
+
+### PowerShell Module
+
+| Module | Purpose |
+|---|---|
+| Terminal-Icons | Displays file and directory icons in terminal listings |
+
+### Yazi Windows dependency
+
+Yazi uses `file.exe` for file-type and MIME detection on Windows.
+
+The setup script attempts to locate the executable provided by Git for Windows:
+
+```text
+Git\usr\bin\file.exe
+```
+
+When found, it configures `YAZI_FILE_ONE` for the current Windows user and active PowerShell process.
+
+For installation details and tools not installed by `setup.ps1`, see [PowerShell Profile Setup — Installed Tools](./docs/pwsh-config-tools.md).
+
+---
+
 ## Installation Architecture
 
 The project separates three components:
 
-1. The **repository**, which contains the source configuration and installation scripts.
+1. The **repository**, which contains source configuration and installation scripts.
 2. The **installed runtime**, which PowerShell loads during startup.
 3. The **personal customization file**, which contains user-specific settings.
 
@@ -238,7 +294,7 @@ The installed profile resolves its modules relative to its own installed locatio
 
 ### Repository independence
 
-The repository may be located in a directory such as:
+The repository may be located in any suitable directory, for example:
 
 ```text
 C:\Users\Administrator\Desktop\project\pwsh-config
@@ -256,7 +312,7 @@ The installed runtime remains the source PowerShell uses during startup.
 
 ### User data preservation
 
-The installer must not replace or delete the entire `Documents\PowerShell` directory.
+The installer must not replace or delete the entire `Documents\PowerShell\` directory.
 
 Existing user-owned data—including modules, scripts, backups, and unrelated profile files—must remain intact.
 
@@ -283,7 +339,7 @@ The managed profile runtime is organized into the following modules:
 
 Modules are loaded in numerical order.
 
-Each module has a focused responsibility. Shared infrastructure is initialized before dependent modules, and profile diagnostics track module loading failures.
+Each module has a focused responsibility. Shared infrastructure is initialized before dependent modules, and profile diagnostics track module-loading failures.
 
 If an optional module is unavailable, the profile should report the issue and continue loading other modules where possible.
 
@@ -350,6 +406,70 @@ The profile also provides command discovery through:
 ```powershell
 Find-ProfileCommand
 ```
+
+---
+
+## Tool Configuration
+
+The repository provides dedicated configuration scripts for supported external tools.
+
+| Script | Tool |
+|---|---|
+| `bat-config.ps1` | bat |
+| `duckdb-config.ps1` | DuckDB |
+| `eza-config.ps1` | eza |
+| `fzf-config.ps1` | fzf |
+| `git-config.ps1` | Git |
+| `starship-config.ps1` | Starship |
+| `tldr-config.ps1` | tldr / tlrc |
+| `win-terminal-cfg.ps1` | Windows Terminal |
+| `yt-dlp-config.ps1` | yt-dlp |
+| `zoxide-config.ps1` | zoxide |
+
+These scripts are located in:
+
+```text
+scripts\toots-config\
+```
+
+They are separate from profile startup because they may modify external application configuration.
+
+Tool configuration should be performed explicitly.
+
+---
+
+## Yazi Configuration
+
+The repository includes a maintained Yazi configuration with an alternate configuration environment.
+
+### Alternate configuration
+
+The Yazi installation scripts prepare the alternate configuration directory:
+
+```text
+%USERPROFILE%\.config\yazi-alt
+```
+
+The alternate configuration is managed through `YAZI_CONFIG_HOME` and kept separate from Yazi's default configuration.
+
+### Repository contents
+
+The `yazi/` directory contains:
+
+- Main Yazi configuration files
+- Lua initialization
+- Keybindings
+- Package manifest
+- Theme configuration
+- Catppuccin Mocha flavor assets
+- Bundled Yazi plugins
+- Supporting configuration and spell-check files
+
+The repository includes plugins for Git integration, compression, file metadata, navigation, trash operations, archive workflows, rclone, Starship, and other file-manager features.
+
+For plugin details, see [Yazi Plugins](./docs/yazi-plugins.md).
+
+For Yazi keybindings, see [Keybindings](./docs/keybindings.md).
 
 ---
 
@@ -445,6 +565,27 @@ The project favors readable PowerShell, predictable behavior, and clear error ha
 
 ---
 
+## Repository Structure
+
+```text
+pwsh-config/
+├── assets/                 # Project images and assets
+├── docs/                   # Documentation
+├── duckdb/                 # DuckDB configuration
+├── profile/                # Managed PowerShell runtime modules
+├── scripts/
+│   ├── install-tools/      # Tool installation and dependency scripts
+│   └── toots-config/       # External tool configuration scripts
+├── starship/                # Starship configuration variants
+└── yazi/                    # Yazi configuration, plugins, and flavors
+```
+
+Root-level scripts manage bootstrap, setup, profile registration, and uninstallation.
+
+For the full repository architecture, see [Architecture](./docs/architecture.md).
+
+---
+
 ## Documentation
 
 | Document | Description |
@@ -452,6 +593,8 @@ The project favors readable PowerShell, predictable behavior, and clear error ha
 | [Architecture](./docs/architecture.md) | Project structure and architectural responsibilities |
 | [Tool Configuration](./docs/pwsh-config-tools.md) | External tools and their configuration |
 | [Personal Customization](./docs/HETFScustom.md) | User-owned profile customization |
+| [Keybindings](./docs/keybindings.md) | Keybinding reference |
+| [Yazi Plugins](./docs/yazi-plugins.md) | Yazi plugin and flavor documentation |
 | [TODO](./docs/TODO.md) | Current implementation tasks |
 | [Roadmap](./docs/roadmap.md) | Project milestones and future direction |
 
@@ -471,6 +614,8 @@ When contributing:
 - Document new commands and dependencies.
 - Keep the repository structure and documentation synchronized.
 
+See [CONTRIBUTING.md](./CONTRIBUTING.md) for contribution guidelines.
+
 ---
 
 ## Acknowledgments
@@ -484,6 +629,7 @@ Relevant projects include:
 - [Starship](https://github.com/starship/starship)
 - [zoxide](https://github.com/ajeetdsouza/zoxide)
 - [Terminal-Icons](https://github.com/devblackops/Terminal-Icons)
+- [Yazi](https://github.com/sxyazi/yazi)
 
 ---
 

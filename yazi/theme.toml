@@ -1,0 +1,27 @@
+# ============================================================
+# Yazi Theme Configuration
+# Catppuccin Mocha | Windows | PowerShell | Neovim
+# ============================================================
+#
+# Location:
+#   %YAZI_CONFIG_HOME%\theme.toml
+#
+# Theme flavors:
+#   Dark:  Catppuccin Mocha
+#   Light: Catppuccin Latte (optional)
+# ============================================================
+
+#:schema https://yazi-rs.github.io/schemas/theme.json
+
+
+# ============================================================
+# 01. Flavor
+# ============================================================
+
+[flavor]
+
+# Dark mode.
+dark = "catppuccin-mocha"
+
+# Light mode.
+# light = "catppuccin-latte"

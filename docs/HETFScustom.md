@@ -2,41 +2,55 @@
 
 # Using `HETFSCustom.ps1`
 
-`HETFSCustom.ps1` is the personal customization file for the `pwsh-config` PowerShell profile.
+`HETFSCustom.ps1` is the personal customization layer for the `pwsh-config` PowerShell profile.
 
-It lets you add your own environment settings, aliases, functions, and optional module imports without editing the managed profile modules. The managed profile loads this file **after** its core and numbered modules, so personal settings can override managed defaults.
+It allows you to add personal environment variables, aliases, functions, optional module imports, and machine-specific settings without modifying the managed profile modules.
+
+The managed profile loads this file **after the core and numbered modules**, allowing your personal configuration to override managed defaults.
 
 ## File location
 
-The file is stored outside the managed runtime:
+The customization file is stored outside the managed runtime:
 
 ```text
 $HOME\Documents\PowerShell\HETFSCustom.ps1
 ```
 
-On Windows, this is normally:
+On Windows, this typically resolves to:
 
 ```text
 C:\Users\<YourUser>\Documents\PowerShell\HETFSCustom.ps1
 ```
 
-The installed runtime is in the sibling `pwsh-config` directory. Keep `HETFSCustom.ps1` beside that directory, not inside it. This keeps personal settings separate from files managed by the installer.
+The managed runtime is installed in the sibling `pwsh-config` directory.
+
+Keep `HETFSCustom.ps1` in the PowerShell profile directory, not inside the managed runtime. This separates personal settings from files maintained by the installer.
+
+To resolve the file path dynamically:
+
+```powershell
+$CustomProfilePath = Join-Path `
+    -Path ([Environment]::GetFolderPath('MyDocuments')) `
+    -ChildPath 'PowerShell\HETFSCustom.ps1'
+```
 
 ## How it is loaded
 
-When PowerShell starts, the profile:
+During PowerShell profile startup, the managed profile:
 
 1. Loads the managed core.
 2. Loads the numbered profile modules in order.
-3. Loads `HETFSCustom.ps1`, if the file exists.
+3. Loads `HETFSCustom.ps1`, if present.
 
-The custom file is dot-sourced into the profile session. That means variables, functions, aliases, and environment changes defined in it remain available in the current PowerShell session.
+The custom file is dot-sourced into the current profile session. Variables, functions, aliases, and environment changes defined in it remain available after the profile finishes loading.
 
-If the file is missing, the managed profile can still load. If the custom file encounters an error, the profile reports a warning.
+Because it loads last, personal settings can override values established by earlier modules.
 
-## Editing the file
+If the file is missing, the managed profile can continue loading. If customization code encounters an error, the profile reports a warning.
 
-Open the file in your preferred editor:
+## Creating or editing the file
+
+Open the customization file in Neovim:
 
 ```powershell
 nvim "$HOME\Documents\PowerShell\HETFSCustom.ps1"
@@ -48,27 +62,32 @@ Or use Notepad:
 notepad "$HOME\Documents\PowerShell\HETFSCustom.ps1"
 ```
 
-After saving, reload the profile or open a new PowerShell session to apply the changes. To reload the current profile:
+If the file does not exist, create it in the PowerShell profile directory.
+
+After saving your changes, reload the profile or open a new PowerShell session.
+
+To reload the current profile:
 
 ```powershell
 . $PROFILE
 ```
 
-Reloading runs the profile configuration again. It does not install tools or update the repository.
+Reloading executes the profile configuration again. It does not install tools, update the repository, or automatically upgrade dependencies.
 
 ## What belongs in this file?
 
-Use `HETFSCustom.ps1` for personal configuration that should not be shared as part of the managed profile.
+Use `HETFSCustom.ps1` for personal configuration that should not be part of the shared project.
 
-Examples include:
+Typical uses include:
 
 - Personal environment variables
 - Personal aliases and functions
-- Optional modules you use
-- Machine-specific settings
+- Optional PowerShell module imports
+- Machine-specific preferences
 - Personal overrides for managed defaults
+- Local paths and workstation-specific settings
 
-Keep general profile functionality in the appropriate numbered module. Keep machine-specific or private settings out of files committed to the repository.
+Keep shared functionality in the appropriate numbered profile module. Keep private or machine-specific settings out of files committed to the repository.
 
 ## Examples
 
@@ -79,12 +98,16 @@ $env:EDITOR = 'nvim'
 $env:VISUAL = 'nvim'
 ```
 
-Environment variables set this way apply to the current PowerShell process and programs launched from it.
+These environment variables apply to the current PowerShell process and programs launched from it.
 
-### Add an alias
+### Add a personal alias
 
 ```powershell
-Set-Alias -Name 'nv' -Value 'nvim' -Scope Global -Force
+Set-Alias `
+    -Name 'nv' `
+    -Value 'nvim' `
+    -Scope Global `
+    -Force
 ```
 
 Choose an alias name that does not conflict with a command you regularly use.
@@ -96,15 +119,24 @@ function Get-MyProjects {
     [CmdletBinding()]
     param()
 
-    Get-ChildItem -Path "$HOME\Projects" -Directory
+    $ProjectsPath = Join-Path $HOME 'Projects'
+
+    if (-not (Test-Path -LiteralPath $ProjectsPath -PathType Container)) {
+        Write-Warning "Projects directory not found: $ProjectsPath"
+        return
+    }
+
+    Get-ChildItem `
+        -LiteralPath $ProjectsPath `
+        -Directory
 }
 ```
 
-The function is available in the current session after the profile loads.
+The function becomes available in the current session after the profile loads.
 
 ### Import an optional module
 
-Check that a module is installed before importing it:
+Check whether a module is installed before importing it:
 
 ```powershell
 if (Get-Module -ListAvailable -Name 'Terminal-Icons') {
@@ -114,22 +146,37 @@ if (Get-Module -ListAvailable -Name 'Terminal-Icons') {
 
 If the module is not installed, the import is skipped.
 
+For optional modules that may fail to load, use `try/catch`:
+
+```powershell
+try {
+    if (Get-Module -ListAvailable -Name 'Terminal-Icons') {
+        Import-Module -Name 'Terminal-Icons' -ErrorAction Stop
+    }
+}
+catch {
+    Write-Warning "Could not import Terminal-Icons: $_"
+}
+```
+
 ## Override managed settings
 
-Because the custom file loads last, you can use it to override a managed setting.
+Since `HETFSCustom.ps1` loads after the managed modules, you can override supported settings in your personal configuration.
 
-For example, if a managed module sets an editor preference, you can set your own preference in `HETFSCustom.ps1`:
+For example, if a managed module sets the editor preference:
 
 ```powershell
 $env:EDITOR = 'nvim'
 $env:VISUAL = 'nvim'
 ```
 
-Prefer a documented setting or variable provided by the managed module. Avoid changing internal variables unless you understand how the module uses them.
+Prefer documented variables and settings exposed by the managed modules.
 
-## Optional machine-specific customization
+Avoid changing internal script variables unless you understand how the corresponding module uses them. Internal implementation details may change during project updates.
 
-The profile can also load a machine-specific file when present:
+## Machine-specific customization
+
+If your profile loader supports machine-specific customization, you can keep separate settings for individual computers using a filename such as:
 
 ```text
 HETFSCustom-<COMPUTERNAME>.ps1
@@ -141,28 +188,34 @@ For example:
 HETFSCustom-DESKTOP-ABC123.ps1
 ```
 
-Store this file in the same PowerShell profile directory as `HETFSCustom.ps1`.
+Store the machine-specific file in the same PowerShell profile directory as `HETFSCustom.ps1`.
 
-Use machine-specific files for settings that should apply only on one computer, such as local paths or workstation-specific preferences. Do not place passwords, tokens, or other secrets in profile files.
+Use this approach for settings that should apply only to one workstation, such as local paths, development environments, or workstation-specific preferences.
+
+Do not place passwords, access tokens, or other secrets in profile files.
 
 ## Safety and maintenance
 
-- **Do not put installation or update commands in this file.** Profile startup should remain predictable and offline.
-- **Do not put personal customizations in managed modules.** Updates may replace managed files.
-- **Do not store secrets in the profile.** Environment variables and profile files are not a secure secret store.
-- **Keep customizations small and understandable.** A failure in this file can prevent later lines in it from running.
-- **Use `try/catch` for optional operations** that may fail, such as importing an optional module or calling an external tool.
-
-The profile installer is designed to preserve `HETFSCustom.ps1` because it is outside the managed runtime. Keep a separate backup of important personal configuration as well.
+- **Keep installation and update commands out of the customization file.** Profile startup should remain predictable and should not unexpectedly install or upgrade software.
+- **Do not edit managed modules for personal changes.** Updates may replace managed files.
+- **Do not store secrets in the profile.** Profile files and environment variables are not secure secret stores.
+- **Keep personal customizations small and understandable.** A runtime error can prevent later statements in the file from executing.
+- **Use `try/catch` for optional operations.** This is particularly useful for optional modules and external commands.
+- **Use dynamic paths.** Avoid hardcoding user-specific directories when environment variables or .NET path APIs can resolve them.
+- **Back up important customizations.** Keep a separate copy of personal settings even though the installer is designed to preserve `HETFSCustom.ps1`.
 
 ## Troubleshooting
 
 ### My changes are not applied
 
-Confirm that you edited the file at:
+Confirm that you edited the expected file:
 
 ```powershell
-Join-Path -Path ([Environment]::GetFolderPath('MyDocuments')) -ChildPath 'PowerShell\HETFSCustom.ps1'
+$CustomProfilePath = Join-Path `
+    -Path ([Environment]::GetFolderPath('MyDocuments')) `
+    -ChildPath 'PowerShell\HETFSCustom.ps1'
+
+Test-Path -LiteralPath $CustomProfilePath
 ```
 
 Then reload the profile:
@@ -171,18 +224,46 @@ Then reload the profile:
 . $PROFILE
 ```
 
+If the file exists but changes are not applied, confirm that the profile loader is loading the customization file.
+
 ### The profile reports a customization error
 
-Read the warning printed during profile startup. Check the indicated line or operation in `HETFSCustom.ps1`.
+Read the warning printed during profile startup.
 
-To isolate the issue, temporarily comment out the recent customization, reload the profile, and restore it once corrected.
+Check the indicated line or operation in `HETFSCustom.ps1`. To isolate the issue, temporarily comment out the most recent customization, reload the profile, and restore it after correcting the error.
 
 ### A command is not available
 
-Check whether the command's external tool or module is installed and available on `PATH`. Defining an alias or function does not install the command it calls.
+Check whether the external tool or PowerShell module is installed and available.
+
+For an external command:
+
+```powershell
+Get-Command -Name 'command-name' -ErrorAction SilentlyContinue
+```
+
+For a PowerShell module:
+
+```powershell
+Get-Module -ListAvailable -Name 'ModuleName'
+```
+
+Defining an alias or function does not install the command it calls.
+
+### My customization was not preserved
+
+Confirm that the file is located outside the managed runtime:
+
+```text
+Documents\PowerShell\HETFSCustom.ps1
+```
+
+Keep a separate backup of important personal configuration before running installation, update, or uninstall scripts.
 
 ## Summary
 
-`HETFSCustom.ps1` is the personal layer of `pwsh-config`. Use it for your own settings and functions, keep it outside the managed runtime, and let the numbered modules handle shared profile functionality.
+`HETFSCustom.ps1` is the personal configuration layer of `pwsh-config`.
 
+Use it for your own environment settings, aliases, functions, optional modules, and local preferences. Keep it separate from the managed runtime so your personal configuration remains independent of shared profile updates.
 
+**Personal settings belong in `HETFSCustom.ps1`; shared profile functionality belongs in the numbered modules.**

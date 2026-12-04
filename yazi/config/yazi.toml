@@ -1,0 +1,219 @@
+#:schema https://yazi-rs.github.io/schemas/yazi.json
+
+# ============================================================
+# Yazi Configuration
+# Windows | PowerShell | Neovim
+# ============================================================
+#
+# Location:
+#   %AppData%\yazi\config\yazi.toml
+#
+# This configuration overrides selected Yazi defaults.
+# Unspecified settings continue to use Yazi's built-in presets.
+#
+# ============================================================
+
+
+# ------------------------------------------------------------
+# File Manager
+# ------------------------------------------------------------
+
+[mgr]
+
+# Parent | Current | Preview
+ratio = [1, 4, 3]
+
+# Natural sorting:
+# 1.md < 2.md < 10.md
+sort_by = "natural"
+
+# Windows-friendly case-insensitive sorting.
+sort_sensitive = false
+
+# Normal ascending order.
+sort_reverse = false
+
+# Keep directories above files.
+sort_dir_first = true
+
+# Transliteration for natural sorting.
+sort_translit = false
+
+# Display file size beside the filename.
+linemode = "size"
+
+# Show hidden files, including dotfiles.
+show_hidden = true
+
+# Display symlink targets when available.
+show_symlink = true
+
+# Keep some context around the cursor.
+scrolloff = 5
+
+
+# ------------------------------------------------------------
+# Preview
+# ------------------------------------------------------------
+
+[preview]
+
+# Wrap long lines in text and code previews.
+wrap = "yes"
+
+# Display tabs as four spaces.
+tab_size = 4
+
+# Maximum preview dimensions.
+max_width = 1500
+max_height = 1500
+
+# Delay image output slightly to reduce terminal rendering lag.
+image_delay = 30
+
+# High-quality image downscaling.
+image_filter = "lanczos3"
+
+# Image cache quality: 50-90.
+image_quality = 75
+
+
+# ------------------------------------------------------------
+# Openers
+# ------------------------------------------------------------
+
+[opener]
+
+# Open text files and source code in Neovim.
+edit = [
+    { run = "nvim %s", desc = "Neovim", block = true },
+    { run = "code %s", desc = "Visual Studio Code", orphan = true },
+]
+
+# Open media with mpv.
+play = [
+    { run = "mpv --force-window %s", desc = "mpv", orphan = true },
+    { run = "mediainfo %s", desc = "Media information", block = true },
+]
+
+# Extract archives using Yazi's built-in extraction command.
+extract = [
+    { run = "ya pub extract --list %s", desc = "Extract here" },
+]
+
+# Subtitle utilities.
+# OpenCC must be installed and available in PATH.
+subtitle = [
+    { run = "opencc -c tw2sp -i %s1 -o %s1", desc = "Traditional to Simplified Chinese", block = true },
+]
+
+
+# ------------------------------------------------------------
+# File Opening Rules
+# ------------------------------------------------------------
+
+[open]
+
+# Use Neovim for common text and development files.
+# These rules are prepended to Yazi's default rules.
+prepend_rules = [
+    # Text and documentation
+    { url = "*.txt", use = "edit" },
+    { url = "*.md", use = "edit" },
+    { url = "*.markdown", use = "edit" },
+
+    # Configuration and data
+    { url = "*.toml", use = "edit" },
+    { url = "*.yaml", use = "edit" },
+    { url = "*.yml", use = "edit" },
+    { url = "*.json", use = "edit" },
+    { url = "*.jsonc", use = "edit" },
+    { url = "*.xml", use = "edit" },
+    { url = "*.ini", use = "edit" },
+    { url = "*.conf", use = "edit" },
+    { url = "*.log", use = "edit" },
+
+    # PowerShell
+    { url = "*.ps1", use = "edit" },
+    { url = "*.psm1", use = "edit" },
+    { url = "*.psd1", use = "edit" },
+
+    # Programming languages
+    { url = "*.lua", use = "edit" },
+    { url = "*.vim", use = "edit" },
+    { url = "*.py", use = "edit" },
+    { url = "*.js", use = "edit" },
+    { url = "*.ts", use = "edit" },
+    { url = "*.html", use = "edit" },
+    { url = "*.css", use = "edit" },
+    { url = "*.scss", use = "edit" },
+    { url = "*.sql", use = "edit" },
+    { url = "*.sh", use = "edit" },
+    { url = "*.bat", use = "edit" },
+    { url = "*.cmd", use = "edit" },
+
+    # Environment and repository files
+    { url = "*.env", use = "edit" },
+    { url = "*.gitignore", use = "edit" },
+    { url = "*.editorconfig", use = "edit" },
+    { url = "*.config", use = "edit" },
+
+    # Subtitle files
+    { url = "*.{ass,srt,ssa,sty,sup,vtt}", use = [ "subtitle", "edit", "reveal" ] },
+]
+
+
+# ------------------------------------------------------------
+# Tasks
+# ------------------------------------------------------------
+
+[tasks]
+
+# Concurrent file operations.
+file_workers = 5
+
+# Concurrent plugin tasks.
+plugin_workers = 5
+
+# Concurrent fetch operations.
+fetch_workers = 3
+
+# Concurrent preview preload operations.
+preload_workers = 5
+
+# Concurrent external processes.
+process_workers = 5
+
+# Retry count for unusual failures.
+bizarre_retry = 3
+
+# Keep preload tasks out of the task list.
+suppress_preload = true
+
+# Use Yazi's configured image allocation and bounds.
+image_alloc = 0
+image_bound = [0, 0]
+
+
+# ------------------------------------------------------------
+# Input
+# ------------------------------------------------------------
+
+[input]
+
+# Enable input cursor blinking.
+cursor_blink = true
+
+
+# ------------------------------------------------------------
+# Plugins
+# ------------------------------------------------------------
+
+[plugin]
+
+# Git status fetchers for files and directories.
+prepend_fetchers = [
+    { id = "git", url = "*", run = "git" },
+    { id = "git", url = "*/", run = "git" },
+]
+

@@ -4,22 +4,22 @@
 
 `pwsh-config` is a modular, Windows-oriented PowerShell configuration designed to provide a stable, maintainable, and customizable shell environment.
 
-The project aims to combine the reliability of a permanently installed PowerShell profile with the flexibility of a modular configuration repository.
+The project combines the reliability of a permanently installed PowerShell profile with the flexibility of a modular configuration repository.
 
 The long-term objective is to maintain a configuration that is:
 
 - **Stable** — PowerShell startup does not depend on the repository location.
-- **Modular** — profile functionality is organized into focused components.
-- **Customizable** — personal settings remain separate from managed configuration.
-- **Safe** — installation, updates, and removal preserve user-owned data.
-- **Maintainable** — scripts and documentation follow consistent standards.
-- **Offline-capable** — normal profile startup requires no network access.
+- **Modular** — Profile functionality is organized into focused components.
+- **Customizable** — Personal settings remain separate from managed configuration.
+- **Safe** — Installation, updates, and removal preserve user-owned data.
+- **Maintainable** — Scripts and documentation follow consistent standards.
+- **Offline-capable** — Normal profile startup requires no network access.
 
 ---
 
 ## Roadmap Overview
 
-<text color="secondary" size="sm">Milestones are ordered by dependency. Completion is determined by implementation and validation, not by a target date.</text>
+Milestones are ordered by dependency. Completion is determined by implementation and validation, not by a target date.
 
 | Phase | Milestone | Priority |
 |---|---|---|
@@ -33,6 +33,58 @@ The long-term objective is to maintain a configuration that is:
 
 ---
 
+## Current Project Status
+
+### Validated progress
+
+The following profile modules have been validated during development:
+
+- `00-core.ps1`
+- `01-environment.ps1`
+- `02-editor.ps1`
+- `03-aliases.ps1`
+- `04-functions.ps1`
+- `05-navigation.ps1`
+- `06-git.ps1`
+
+Validation has included module syntax and loading, runtime behavior, and relevant safety checks.
+
+Additional verified work includes:
+
+- Core shared helpers and profile paths were restored and runtime-tested.
+- Alias behavior was reviewed to preserve existing PowerShell commands.
+- General-purpose functions were syntax- and runtime-validated.
+- Navigation functions were tested, including cleanup behavior.
+- Git integration was revised to use repository validation and shared Git-root detection.
+- Temporary Git repository cleanup was verified.
+
+### Current development sequence
+
+The next profile module is:
+
+`07-psreadline.ps1`
+
+The remaining numbered modules follow the established load order:
+
+```text
+00-core.ps1
+01-environment.ps1
+02-editor.ps1
+03-aliases.ps1
+04-functions.ps1
+05-navigation.ps1
+06-git.ps1
+07-psreadline.ps1
+08-completions.ps1
+09-prompt.ps1
+10-docker.ps1
+11-help.ps1
+```
+
+The module sequence is the source of truth for profile loading and documentation.
+
+---
+
 ## Phase 1 — Stable Profile Architecture
 
 **Objective:** Establish a reliable installed runtime that is independent of the Git repository.
@@ -40,7 +92,7 @@ The long-term objective is to maintain a configuration that is:
 ### Planned work
 
 - Define the current user's PowerShell profile directory as the installation target.
-- Ensure the installed profile resolves its modules relative to its own location.
+- Ensure the installed profile resolves modules relative to its own location.
 - Remove dependencies on hardcoded repository paths.
 - Keep the repository as the source of managed profile files.
 - Preserve the numbered module architecture.
@@ -108,19 +160,26 @@ The long-term objective is to maintain a configuration that is:
 
 **Objective:** Finalize the numbered profile modules and their shared infrastructure.
 
+### Completed and validated
+
+- `00-core.ps1` — shared infrastructure and foundational helpers
+- `01-environment.ps1` — environment configuration
+- `02-editor.ps1` — editor integration
+- `03-aliases.ps1` — aliases with native-command preservation
+- `04-functions.ps1` — general-purpose profile functions
+- `05-navigation.ps1` — navigation functions
+- `06-git.ps1` — Git integration
+
 ### Planned work
 
-- Review `00-core.ps1` and establish stable shared helpers.
-- Validate environment and editor configuration.
-- Complete aliases and general-purpose functions.
-- Review navigation and Git integration.
-- Validate PSReadLine configuration.
-- Complete command completion integration.
-- Finalize prompt initialization.
-- Review Docker integration.
-- Complete profile help and command discovery.
-- Ensure module loading order is consistent and documented.
+- Complete `07-psreadline.ps1`.
+- Complete `08-completions.ps1`.
+- Finalize `09-prompt.ps1`.
+- Review and complete `10-docker.ps1`.
+- Complete `11-help.ps1`.
+- Ensure shared helpers are available before dependent modules load.
 - Standardize module error handling and diagnostics.
+- Ensure module loading order is consistent and documented.
 
 ### Completion criteria
 
@@ -129,6 +188,7 @@ The long-term objective is to maintain a configuration that is:
 - Module failures are reported accurately.
 - Optional tools do not unnecessarily prevent shell startup.
 - `Get-ProfileHelp` and `Find-ProfileCommand` work as documented.
+- All numbered modules pass syntax and runtime validation.
 
 ---
 
@@ -136,9 +196,9 @@ The long-term objective is to maintain a configuration that is:
 
 **Objective:** Standardize external tool configuration as independent, repeatable workflows.
 
-### Planned work
+### Planned tool configurations
 
-Review and maintain the configuration scripts for:
+Review and maintain configuration scripts for:
 
 - bat
 - eza
@@ -158,11 +218,12 @@ Review and maintain the configuration scripts for:
 - Back up files before destructive modifications.
 - Provide consistent status and error messages.
 - Keep tool configuration separate from profile startup.
+- Ensure each configuration script can be run independently.
 
 ### Starship configuration
 
 - Document the purpose of each configuration variant.
-- Define the deployment or selection behavior in `starship-config.ps1`.
+- Define deployment or selection behavior in `starship-config.ps1`.
 - Validate prompt integration with the profile runtime.
 - Preserve user-owned Starship configuration where required.
 
@@ -190,6 +251,8 @@ Review and maintain the configuration scripts for:
 - Document prerequisites and supported PowerShell versions.
 - Document installation, updates, and uninstallation.
 - Document the installed runtime and repository relationship.
+- Document the numbered profile module sequence.
+- Document personal customization behavior.
 - Remove outdated instructions from the previous profile.
 
 ### Completion criteria
@@ -205,11 +268,19 @@ Review and maintain the configuration scripts for:
 
 **Objective:** Validate the complete profile lifecycle and reduce regression risk.
 
+### Completed validation
+
+- Syntax and runtime validation for modules `00-core.ps1` through `06-git.ps1`.
+- Navigation behavior and cleanup validation.
+- General-purpose function validation.
+- Git integration checks.
+- Temporary Git repository cleanup verification.
+
 ### Planned work
 
 - Test installation into a clean profile directory.
 - Test installation over an existing profile.
-- Test preservation of an existing `HETFSCustom.ps1`.
+- Test preservation of an existing `HETFScustom.ps1`.
 - Test repeated installation and updates.
 - Test repository relocation.
 - Test offline profile startup.
@@ -217,6 +288,7 @@ Review and maintain the configuration scripts for:
 - Test module and customization error handling.
 - Test uninstallation and preservation of user data.
 - Validate all tool configuration scripts.
+- Validate the remaining profile modules.
 - Review PowerShell syntax and error handling.
 
 ### Completion criteria
@@ -269,7 +341,15 @@ These are future possibilities rather than commitments. They should be added to 
 
 ## Project Completion Definition
 
-The foundational roadmap is complete when `pwsh-config` provides a stable installed profile, a repository-independent runtime, safe installation and removal, preserved personal customization, a validated modular startup sequence, and accurate documentation.
+The foundational roadmap is complete when `pwsh-config` provides:
+
+- A stable installed profile.
+- A repository-independent runtime.
+- Safe installation and removal.
+- Preserved personal customization.
+- A validated modular startup sequence.
+- Independent and repeatable tool configuration.
+- Accurate and maintainable documentation.
 
 The project should remain straightforward to install, update, move, customize, and maintain without compromising the user's existing PowerShell environment.
 
@@ -280,3 +360,4 @@ The project should remain straightforward to install, update, move, customize, a
 **The repository is the source. The installed profile is the runtime. Personal customization belongs to the user.**
 
 Every future change should preserve this separation.
+
