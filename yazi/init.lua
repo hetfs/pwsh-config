@@ -21,8 +21,8 @@
 --
 -- Plugin configuration is divided between:
 --   init.lua     -> setup() plugins and Lua extensions
---   keymap.toml  -> interactive plugin keybindings
---   yazi.toml    -> previewers, preloaders, fetchers
+--   keymap.toml -> interactive plugin keybindings
+--   yazi.toml   -> previewers, preloaders, fetchers
 --
 -- ============================================================
 
@@ -33,8 +33,12 @@
 
 ya.dbg("Yazi: init.lua loaded")
 
--- Report the active configuration directory.
-ya.dbg("Yazi: configuration directory = " .. tostring(os.getenv("YAZI_CONFIG_HOME")))
+local config_home = os.getenv("YAZI_CONFIG_HOME")
+
+ya.dbg(
+    "Yazi: configuration directory = "
+    .. tostring(config_home)
+)
 
 
 -- ============================================================
@@ -52,7 +56,7 @@ require("smart-enter"):setup {
 -- 02. Git Integration
 -- ============================================================
 
--- Display Git status indicators.
+-- Configure Git status linemode.
 --
 -- Git fetcher rules must also be configured in yazi.toml.
 require("git"):setup {
@@ -61,7 +65,39 @@ require("git"):setup {
 
 
 -- ============================================================
--- 03. UI Enhancements
+-- 03. VS Code Git Colors
+-- ============================================================
+
+-- Display Git status colors and signs.
+--
+-- Requires the vscode-git-colors plugin.
+--
+-- Git fetcher rules for this plugin must be configured
+-- separately in yazi.toml.
+require("vscode-git-colors"):setup {
+    modified = "#e2c08d",
+    added = "#81b88b",
+    untracked = "#73c991",
+    deleted = "#c74e39",
+    updated = "#e4676b",
+    ignored = "#8c8c8c",
+
+    modified_sign = "M",
+    added_sign = "A",
+    untracked_sign = "U",
+    deleted_sign = "D",
+    updated_sign = "M",
+    ignored_sign = "",
+
+    dir_sign = "●",
+
+    -- Linemode child order.
+    order = 1500,
+}
+
+
+-- ============================================================
+-- 04. UI Enhancements
 -- ============================================================
 
 -- Draw borders around the manager, preview, and other panels.
@@ -72,7 +108,7 @@ require("full-border"):setup {
 
 
 -- ============================================================
--- 04. Shell Integration
+-- 05. Shell Integration
 -- ============================================================
 
 -- Integrate Yazi with the Starship prompt.
@@ -80,7 +116,7 @@ require("starship"):setup()
 
 
 -- ============================================================
--- 05. Custom Shell
+-- 06. Custom Shell
 -- ============================================================
 
 -- Configure command history for custom-shell.
@@ -91,7 +127,7 @@ require("custom-shell"):setup {
 
 
 -- ============================================================
--- 06. Session Management
+-- 07. Session Management
 -- ============================================================
 
 -- Synchronize yanked files between Yazi instances.
@@ -103,12 +139,12 @@ require("session"):setup {
 
 
 -- ============================================================
--- 07. File Management
+-- 08. File Management
 -- ============================================================
 
 -- Apply custom directory sorting rules.
 --
--- This requires:
+-- Requires:
 --   plugins/folder-rules.yazi/main.lua
 --
 -- The plugin must return a setup function.
@@ -116,12 +152,20 @@ require("folder-rules"):setup()
 
 
 -- ============================================================
--- 08. File Search
+-- 09. File Search - YAFG
 -- ============================================================
 
--- Configure Yet Another FG (YAFG).
+-- Yet Another FG:
+-- fuzzy file search and content search.
+--
+-- Requirements:
+--   bash
+--   ripgrep
+--   fzf
+--   bat
+--   Neovim
 require("yafg"):setup {
-    -- Switch between fzf and ripgrep modes.
+    -- fzf key syntax.
     toggle_mode_key = "alt-t",
 
     -- Editor used to open selected files.
@@ -130,19 +174,22 @@ require("yafg"):setup {
     -- Additional editor arguments.
     args = { "--noplugin" },
 
-    -- Format used to pass file and row information.
+    -- Open selected results at the matching row.
     file_arg_format = "+{row} {file}",
 }
 
 
 -- ============================================================
--- 09. DuckDB
+-- 10. DuckDB
 -- ============================================================
 
--- Configure the manually installed DuckDB plugin.
+-- Manually installed duckdb.yazi plugin.
 --
 -- DuckDB CLI must be installed separately and available
 -- through PATH.
+--
+-- This setup call is required even when DuckDB previewer
+-- and preloader rules are configured in yazi.toml.
 require("duckdb"):setup {
     -- Available modes: "standard", "summarized"
     mode = "summarized",
@@ -162,15 +209,55 @@ require("duckdb"):setup {
 
 
 -- ============================================================
--- 10. Custom Linemode
+-- 11. Detailed Linemode
 -- ============================================================
+
+-- Detailed linemode:
+--   File size
+--   Directory item count
+--   Modification time
+--
+-- Native Windows displays size/count and date.
+-- Unix owner and permission fields are not applicable here.
 --
 -- Configure in yazi.toml:
 --
 --   [mgr]
+--   linemode = "detailed"
+--
+-- This plugin requires a compatible Yazi plugin API.
+require("detailed"):setup {
+    max_items = 500,
+    cache_ttl = 120,
+    max_concurrent = 4,
+    max_cache_entries = 1024,
+    read_timeout = 30,
+
+    -- Nerd Font: nf-md-file_multiple
+    count_icon = "\u{f0222}",
+
+    size_width = 7,
+}
+
+
+-- ============================================================
+-- 12. Custom Linemode
+-- ============================================================
+
+-- Alternative custom linemode.
+--
+-- To use this instead of detailed, configure in yazi.toml:
+--
+--   [mgr]
 --   linemode = "size_and_mtime"
 --
--- Displays file size and modification time.
+-- Note:
+--   Yazi uses one active linemode at a time.
+--   This function is retained as an alternative.
+--
+-- Displays:
+--   File size
+--   Modification time
 -- ============================================================
 
 function Linemode:size_and_mtime()
@@ -178,9 +265,15 @@ function Linemode:size_and_mtime()
     local stat = file and file.stat
     local mtime = stat and stat.mtime
 
-    local time = mtime and mtime:format("%b %d %H:%M") or "-"
+    local time =
+        mtime and mtime:format("%b %d %H:%M")
+        or "-"
+
     local size = file and file:size()
-    local readable_size = size and ya.readable_size(size) or "-"
+
+    local readable_size =
+        size and ya.readable_size(size)
+        or "-"
 
     return ui.Line(string.format(
         "%s %s",
@@ -191,7 +284,7 @@ end
 
 
 -- ============================================================
--- 11. Custom Status Extension
+-- 13. Custom Status Extension
 -- ============================================================
 
 -- Display the target path for symbolic links.
@@ -200,18 +293,20 @@ Status:children_add(function(self)
     local hovered = current and current.hovered
 
     if hovered and hovered.link_to then
-        return " -> " .. tostring(hovered.link_to)
+        return ui.Line(
+            " -> " .. tostring(hovered.link_to)
+        )
     end
 
-    return ""
+    return ui.Line("")
 end, 3300, Status.LEFT)
 
 
 -- ============================================================
--- 12. Plugin Initialization Notes
+-- 14. Plugin Initialization Notes
 -- ============================================================
 --
--- These plugins are activated through keymap.toml:
+-- The following plugins are activated through keymap.toml:
 --
 --   smart-tab
 --   smart-switch
@@ -229,11 +324,11 @@ end, 3300, Status.LEFT)
 --   mount
 --   rclone
 --   zoom
---   yafg
 --   search-leave
 --
--- They do not need to be called from init.lua unless their
--- individual README explicitly documents a setup() function.
+-- These do not need setup() calls here unless their
+-- individual README explicitly documents one.
+--
 --
 -- Previewer/fetcher plugins are configured in yazi.toml:
 --
@@ -241,15 +336,36 @@ end, 3300, Status.LEFT)
 --   piper
 --   types
 --   git
+--   vscode-git-colors
+--   duckdb
 --
--- full-border, starship, smart-enter, custom-shell,
--- folder-rules, yafg, and duckdb are initialized above.
+--
+-- Plugins initialized above:
+--
+--   smart-enter
+--   git
+--   vscode-git-colors
+--   full-border
+--   starship
+--   custom-shell
+--   session
+--   folder-rules
+--   yafg
+--   duckdb
+--   detailed
+--
+--
+-- Windows compatibility:
+--
+--   sduf is intentionally not initialized here.
+--   Its plugin requires df and explicitly does not
+--   support Windows.
 --
 -- ============================================================
 
 
 -- ============================================================
--- 13. Initialization Complete
+-- Initialization Complete
 -- ============================================================
 
 ya.dbg("Yazi: init.lua initialization complete")

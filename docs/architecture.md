@@ -20,7 +20,7 @@ The project targets PowerShell 7 or later.
 
 Repository:
 
-`https://github.com/hetfs/pwsh-config`
+<https://github.com/hetfs/pwsh-config>
 
 The architecture separates interactive shell initialization from operations that install applications, modify external configuration, or prepare application-specific environments.
 
@@ -71,7 +71,7 @@ Scripts and configuration files should have clear names, limited responsibilitie
 
 ## 3. Repository Structure
 
-The following tree reflects the current repository layout.
+The following tree reflects the repository layout provided for this architecture document. The directory names and script paths should be kept synchronized with the actual repository when files are renamed or reorganized.
 
 ```text
 pwsh-config/
@@ -98,6 +98,7 @@ pwsh-config/
 │   ├── pwsh-config-tools.md
 │   ├── roadmap.md
 │   ├── TODO.md
+│   ├── Yazi-CLI-package-management.md
 │   └── yazi-plugins.md
 │
 ├── duckdb/
@@ -118,87 +119,88 @@ pwsh-config/
 │   └── 11-help.ps1
 │
 ├── scripts/
-│   ├── install-tools/
-│   │   ├── install-yazi-alt.ps1
-│   │   └── install-yazi-dependencies.ps1
+│   ├── config-tools/
+│   │   ├── bat-config.ps1
+│   │   ├── duckdb-config.ps1
+│   │   ├── eza-config.ps1
+│   │   ├── fzf-config.ps1
+│   │   ├── git-config.ps1
+│   │   ├── starship-config.ps1
+│   │   ├── tldr-config.ps1
+│   │   ├── win-terminal-cfg.ps1
+│   │   ├── yt-dlp-config.ps1
+│   │   └── zoxide-config.ps1
 │   │
-│   └── toots-config/
-│       ├── bat-config.ps1
-│       ├── duckdb-config.ps1
-│       ├── eza-config.ps1
-│       ├── fzf-config.ps1
-│       ├── git-config.ps1
-│       ├── starship-config.ps1
-│       ├── tldr-config.ps1
-│       ├── win-terminal-cfg.ps1
-│       ├── yt-dlp-config.ps1
-│       └── zoxide-config.ps1
+│   └── install-tools/
+│       ├── usvg-win-64-install.ps1
+│       ├── yazi-alt-install.ps1
+│       ├── yazi-dependencies-instal.ps1
+│       └── yazi-plugins-install.ps1
 │
 ├── starship/
 │   ├── 01-starship.toml
 │   ├── 03-starship.toml
 │   └── default-starship.toml
 │
-└── yazi/
-    ├── cspell.json
-    ├── init.lua
-    ├── keymap.toml
-    ├── package.toml
-    ├── theme.toml
-    ├── yazi.toml
-    │
-    ├── config/
-    │   ├── init.lua
-    │   ├── keymap.toml
-    │   ├── package.toml
-    │   ├── theme.toml
-    │   ├── yazi.toml
-    │   │
-    │   ├── flavors/
-    │   │   ├── flavor.toml
-    │   │   └── tmtheme.xml
-    │   │
-    │   └── plugins/
-    │       └── plugin-name.yazi/
-    │           └── flavor.toml
-    │
-    ├── flavors/
-    │   └── catppuccin-mocha.yazi/
-    │       ├── flavor.toml
-    │       ├── LICENSE
-    │       ├── LICENSE-tmtheme
-    │       ├── preview.png
-    │       ├── README.md
-    │       └── tmtheme.xml
-    │
-    └── plugins/
-        ├── chmod.yazi/
-        ├── compress.yazi/
-        ├── confirm-quit.yazi/
-        ├── custom-shell.yazi/
-        ├── diff.yazi/
-        ├── duckdb.yazi/
-        ├── exiftool.yazi/
-        ├── folder-rules.yazi/
-        ├── full-border.yazi/
-        ├── git.yazi/
-        ├── mount.yazi/
-        ├── omni-trash.yazi/
-        ├── parent-arrow.yazi/
-        ├── piper.yazi/
-        ├── rclone.yazi/
-        ├── search-leave.yazi/
-        ├── smart-enter.yazi/
-        ├── smart-paste.yazi/
-        ├── smart-switch.yazi/
-        ├── smart-tab.yazi/
-        ├── starship.yazi/
-        ├── toggle-pane.yazi/
-        ├── types.yazi/
-        ├── vcs-files.yazi/
-        ├── yafg.yazi/
-        ├── yazip.yazi/
-        └── zoom.yazi/
+├── yazi/
+│   ├── cspell.json
+│   ├── init.lua
+│   ├── keymap.toml
+│   ├── theme.toml
+│   ├── yazi.toml
+│   │
+│   ├── config/
+│   │   ├── init.lua
+│   │   ├── keymap.toml
+│   │   ├── package.toml
+│   │   ├── theme.toml
+│   │   ├── yazi.toml
+│   │   │
+│   │   ├── flavors/
+│   │   │   ├── flavor.toml
+│   │   │   └── tmtheme.xml
+│   │   │
+│   │   └── plugins/
+│   │       └── plugin-name.yazi/
+│   │           └── flavor.toml
+│   │
+│   ├── flavors/
+│   │   └── catppuccin-mocha.yazi/
+│   │       ├── flavor.toml
+│   │       ├── LICENSE
+│   │       ├── LICENSE-tmtheme
+│   │       ├── preview.png
+│   │       ├── README.md
+│   │       └── tmtheme.xml
+│   │
+│   └── plugins/
+│       ├── chmod.yazi/
+│       ├── compress.yazi/
+│       ├── confirm-quit.yazi/
+│       ├── custom-shell.yazi/
+│       ├── diff.yazi/
+│       ├── duckdb.yazi/
+│       ├── exiftool.yazi/
+│       ├── folder-rules.yazi/
+│       ├── full-border.yazi/
+│       ├── git.yazi/
+│       ├── mount.yazi/
+│       ├── omni-trash.yazi/
+│       ├── parent-arrow.yazi/
+│       ├── piper.yazi/
+│       ├── rclone.yazi/
+│       ├── search-leave.yazi/
+│       ├── smart-enter.yazi/
+│       ├── smart-paste.yazi/
+│       ├── smart-switch.yazi/
+│       ├── smart-tab.yazi/
+│       ├── starship.yazi/
+│       ├── toggle-pane.yazi/
+│       ├── types.yazi/
+│       ├── vcs-files.yazi/
+│       ├── yafg.yazi/
+│       ├── yazip.yazi/
+│       └── zoom.yazi/
 ```
 
 The repository tree is the source of truth for the current project layout. Documentation should be updated when files or directories are renamed, added, or removed.
@@ -368,7 +370,7 @@ Detailed customization guidance is maintained in:
 
 ## 8. Tool Configuration Scripts
 
-The `scripts/toots-config/` directory contains dedicated configuration scripts for external command-line tools and terminal applications.
+The `scripts/config-tools/` directory contains dedicated configuration scripts for external command-line tools and terminal applications.
 
 Each script is responsible for configuring its corresponding tool.
 
@@ -396,7 +398,7 @@ Configuration scripts should:
 - Provide clear success, warning, and error messages.
 - Avoid silently overwriting unrelated user configuration.
 
-The directory name is currently `toots-config` in the repository. Documentation and scripts should use this exact path unless the directory is intentionally renamed.
+The directory name is `config-tools`. Documentation and scripts should use this exact path unless the directory is intentionally renamed.
 
 ---
 
@@ -406,8 +408,10 @@ The `scripts/install-tools/` directory contains scripts dedicated to installing 
 
 | Script | Responsibility |
 |---|---|
-| `install-yazi-alt.ps1` | Installs or prepares the alternate Yazi configuration environment. |
-| `install-yazi-dependencies.ps1` | Installs or prepares dependencies required by the Yazi configuration. |
+| `usvg-win-64-install.ps1` | Installs or prepares the Windows x64 usvg tool. |
+| `yazi-alt-install.ps1` | Installs or prepares the alternate Yazi configuration environment. |
+| `yazi-dependencies-instal.ps1` | Installs or prepares dependencies required by the Yazi configuration. |
+| `yazi-plugins-install.ps1` | Installs or recreates the configured Yazi plugin environment. |
 
 Tool installation scripts are separate from the PowerShell profile runtime because package installation and configuration changes should be explicit operations.
 
@@ -417,15 +421,17 @@ They should not be invoked automatically during normal profile startup.
 
 The alternate Yazi configuration is managed using `YAZI_CONFIG_HOME`.
 
-The installed alternate configuration directory is:
+The default alternate configuration directory is:
 
 ```text
 %USERPROFILE%\.config\yazi-alt
 ```
 
-The installation script should maintain the alternate configuration separately from Yazi's default configuration.
+The installation workflow should maintain the alternate configuration separately from Yazi's default configuration.
 
 This separation allows the project to manage its own configuration and packages without replacing unrelated user settings.
+
+The installer should preserve an existing `YAZI_CONFIG_HOME` value when that is part of its documented behavior.
 
 ---
 
@@ -445,13 +451,13 @@ The Starship setup script is responsible for configuring the relationship betwee
 
 The precise selection or merge behavior of these files should be defined by:
 
-`scripts/toots-config/starship-config.ps1`
+`scripts/config-tools/starship-config.ps1`
 
 ---
 
 ## 11. Yazi Configuration
 
-The `yazi/` directory contains the project's Yazi file-manager configuration, plugins, and flavors.
+The `yazi/` directory contains the project's Yazi file-manager configuration, plugins, flavors, and supporting assets.
 
 Yazi is maintained separately from the PowerShell profile because it has its own configuration formats, package system, plugin runtime, and application-specific behavior.
 
@@ -463,14 +469,13 @@ The root of `yazi/` contains:
 |---|---|
 | `init.lua` | Lua-based initialization. |
 | `keymap.toml` | Keybinding configuration. |
-| `package.toml` | Yazi package manifest. |
 | `theme.toml` | Theme configuration. |
 | `yazi.toml` | Main Yazi configuration. |
 | `cspell.json` | Spell-check configuration for Yazi-related source and documentation. |
 
-The root-level files are maintained as part of the repository's Yazi configuration.
+These files are maintained as part of the repository's Yazi configuration.
 
-The relationship between these files and the files under `yazi/config/` should be kept clear in the installation and maintenance documentation to avoid accidental divergence.
+The relationship between the root-level files and the files under `yazi/config/` should be documented according to the actual installation workflow. They should not be assumed to be interchangeable or automatically synchronized.
 
 ### 11.2 Yazi configuration source
 
@@ -514,7 +519,7 @@ Flavor assets control aspects of Yazi's appearance and may include theme definit
 
 The `yazi/plugins/` directory contains plugin implementations maintained or bundled with the repository.
 
-The current plugin inventory is:
+The plugin inventory includes:
 
 | Plugin | General purpose |
 |---|---|
@@ -566,7 +571,7 @@ The plugin inventory and usage details are documented in:
 
 The Yazi installation scripts prepare the alternate configuration environment using `YAZI_CONFIG_HOME`.
 
-The installed alternate configuration directory is:
+The default installed alternate configuration directory is:
 
 ```text
 %USERPROFILE%\.config\yazi-alt
@@ -579,6 +584,7 @@ This separation allows the project to manage its configuration, plugins, and pac
 Detailed Yazi documentation is maintained in:
 
 - `docs/yazi-plugins.md`
+- `docs/Yazi-CLI-package-management.md`
 - `docs/keybindings.md`
 
 ---
@@ -595,7 +601,7 @@ The DuckDB configuration is maintained separately from the PowerShell profile mo
 
 The dedicated configuration script is:
 
-`scripts/toots-config/duckdb-config.ps1`
+`scripts/config-tools/duckdb-config.ps1`
 
 This separation allows DuckDB-specific settings to evolve without changing the profile runtime.
 
@@ -625,6 +631,7 @@ The `docs/` directory contains detailed project documentation.
 | `pwsh-config-tools.md` | External tools and their configuration. |
 | `roadmap.md` | Planned project direction and future improvements. |
 | `TODO.md` | Outstanding tasks and maintenance items. |
+| `Yazi-CLI-package-management.md` | Yazi CLI, package management, and package workflow documentation. |
 | `yazi-plugins.md` | Yazi plugin and flavor documentation. |
 
 `README.md` should remain the primary entry point for users.
@@ -698,11 +705,11 @@ The project uses a modular PowerShell configuration with a clear separation of r
 - `Microsoft.PowerShell_profile.ps1` provides the shell startup entry point.
 - The numbered `profile/` modules provide the managed interactive runtime.
 - `HETFSCustom.ps1` provides a separate personal customization layer.
-- `scripts/toots-config/` contains explicit configuration workflows for external tools.
+- `scripts/config-tools/` contains explicit configuration workflows for external tools.
 - `scripts/install-tools/` contains tool installation and dependency preparation scripts.
 - `starship/` stores Starship configuration variants.
 - `yazi/` contains Yazi configuration, plugins, flavors, and supporting assets.
-- `%USERPROFILE%\.config\yazi-alt` is the installed alternate Yazi configuration directory.
+- `%USERPROFILE%\.config\yazi-alt` is the default installed alternate Yazi configuration directory.
 - `duckdb/` contains DuckDB startup configuration.
 - `assets/` stores project resources.
 - `docs/` contains architecture, usage, customization, and tool references.

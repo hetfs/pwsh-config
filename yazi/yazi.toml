@@ -5,21 +5,26 @@
 # Windows | PowerShell 7+ | Neovim
 # ============================================================
 #
-# Active configuration:
-#   %USERPROFILE%\.config\yazi-alt\yazi.toml
+# Configuration variants:
 #
-# Environment:
+#   Default:
+#     %USERPROFILE%\.config\yazi
+#
+#   Alternate:
+#     %USERPROFILE%\.config\yazi-alt
+#
+# Active configuration directory:
 #   YAZI_CONFIG_HOME
 #
-# YAZI_CONFIG_HOME should point to:
-#   %USERPROFILE%\.config\yazi-alt
+# Set YAZI_CONFIG_HOME to the configuration directory
+# you want Yazi to use before launching Yazi.
 #
-# This configuration overrides selected Yazi defaults.
+# This configuration is shared by both the default and
+# alternate Yazi environments.
+#
+# It overrides selected Yazi defaults.
 # Unspecified settings use Yazi's built-in presets.
 #
-# ============================================================
-
-
 # ============================================================
 # 01. File Manager
 # ============================================================
@@ -322,3 +327,4 @@ prepend_preloaders = [
   { url = "*.parquet", run = "duckdb" },
   { url = "*.xlsx", run = "duckdb" },
 ]
+

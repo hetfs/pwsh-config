@@ -2,7 +2,7 @@
 
 This document lists the developer tools and PowerShell module installed or configured by the Windows `setup.ps1` script in the current `pwsh-config` project.
 
-The script installs **16 developer tools through WinGet** and the **Terminal-Icons** PowerShell module through the PowerShell Gallery. It also configures Yazi's Windows MIME-detection dependency when the required executable is available.
+The script installs **16 developer tools through WinGet** and the **Terminal-Icons** PowerShell module through the PowerShell Gallery. It also attempts to configure Yazi's Windows MIME-detection dependency when the required executable is available.
 
 **Repository:** [hetfs/pwsh-config](https://github.com/hetfs/pwsh-config)
 
@@ -78,7 +78,7 @@ The `setup.ps1` script follows these installation and verification practices:
 - **Installation summary:** Reports installed, already-installed, failed, skipped, and previewed actions.
 - **WhatIf and Confirm:** Supports PowerShell's `-WhatIf` and `-Confirm` parameters.
 
-The script is intended to be safe to run repeatedly, while reporting the outcome of each installation or configuration action.
+The script is intended to be safe to run repeatedly while reporting the outcome of each installation or configuration action.
 
 ---
 

@@ -194,3 +194,104 @@ if ($script:PwshProfileLoadErrors.Count -gt 0) {
     )
 }
 
+# >>> Yazi Terminal Integration >>>
+
+# ============================================================
+# Yazi Terminal Integration
+# Windows-first | PowerShell 7+
+# ============================================================
+#
+# Configuration variants:
+#
+#   Default:
+#     %USERPROFILE%\.config\yazi
+#
+#   Alternate:
+#     %USERPROFILE%\.config\yazi-alt
+#
+# Environment:
+#   YAZI_CONFIG_HOME
+#
+# Select the configuration variant using:
+#   $YaziConfigVariant = 'default'
+#   $YaziConfigVariant = 'alternate'
+#
+# ============================================================
+# 00. Configuration
+# ============================================================
+
+# Select the Yazi configuration variant.
+# Valid values: 'default', 'alternate'
+
+$YaziConfigVariant = 'default'
+
+$YaziConfigHome = switch ($YaziConfigVariant.ToLowerInvariant()) {
+    'default' {
+        Join-Path $env:USERPROFILE '.config\yazi'
+    }
+
+    'alternate' {
+        Join-Path $env:USERPROFILE '.config\yazi-alt'
+    }
+
+    default {
+        throw "Invalid Yazi configuration variant: '$YaziConfigVariant'. Use 'default' or 'alternate'."
+    }
+}
+
+
+# ============================================================
+# 01. Environment
+# ============================================================
+
+# Apply to the current PowerShell session.
+$env:YAZI_CONFIG_HOME = $YaziConfigHome
+
+# Persist the selected configuration for future sessions.
+$PersistedYaziConfigHome = [Environment]::GetEnvironmentVariable(
+    'YAZI_CONFIG_HOME',
+    [EnvironmentVariableTarget]::User
+)
+
+if ($PersistedYaziConfigHome -ne $YaziConfigHome) {
+    [Environment]::SetEnvironmentVariable(
+        'YAZI_CONFIG_HOME',
+        $YaziConfigHome,
+        [EnvironmentVariableTarget]::User
+    )
+}
+
+
+# ============================================================
+# 02. Shell Integration
+# ============================================================
+
+function y {
+    $tmp = (New-TemporaryFile).FullName
+
+    try {
+        yazi.exe @args "--cwd-file=$tmp"
+
+        if ([IO.File]::Exists($tmp)) {
+            $cwd = [IO.File]::ReadAllText(
+                $tmp,
+                [Text.Encoding]::UTF8
+            ).Trim()
+
+            if (
+                -not [string]::IsNullOrWhiteSpace($cwd) -and
+                $cwd -ne $PWD.Path -and
+                (Test-Path -LiteralPath $cwd -PathType Container)
+            ) {
+                Set-Location -LiteralPath $cwd
+            }
+        }
+    }
+    finally {
+        Remove-Item -LiteralPath $tmp `
+            -Force `
+            -ErrorAction SilentlyContinue
+    }
+}
+
+# <<< Yazi Terminal Integration <<<

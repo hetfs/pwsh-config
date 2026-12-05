@@ -1,22 +1,28 @@
-#:schema https://yazi-rs.github.io/schemas/keymap.json
+# $schema https://yazi-rs.github.io/schemas/keymap.json
 
 # ============================================================
 # Yazi Custom Keybindings
 # Windows | PowerShell 7+
 # ============================================================
 #
-# Active configuration:
-#   %USERPROFILE%\.config\yazi-alt\keymap.toml
+# Configuration directories:
 #
-# YAZI_CONFIG_HOME should point to:
-#   %USERPROFILE%\.config\yazi-alt
+#   Default:
+#     %AppData%\yazi\config
+#
+#   Alternate:
+#     %USERPROFILE%\.config\yazi-alt
+#
+# Active configuration directory:
+#   YAZI_CONFIG_HOME
+#
+# This keymap is shared by both configuration variants.
+# Set YAZI_CONFIG_HOME to the desired configuration directory
+# before launching Yazi.
 #
 # Default keybindings are preserved where possible.
 # Custom bindings are prepended to the default keymap.
 #
-# ============================================================
-
-
 # ============================================================
 # 01. Shell Integration
 # ============================================================
@@ -98,11 +104,21 @@ desc = "Open ExifTool"
 # 03. Navigation
 # ============================================================
 
-# Enter directory or open file.
+# Enter directory or open file using smart-enter.
 [[mgr.prepend_keymap]]
-on   = "l"
+on   = "<Enter>"
 run  = "plugin smart-enter"
 desc = "Smart enter"
+
+# Fast-enter:
+#   - Enter directories quickly.
+#   - Open files directly.
+#   - Automatically enter archives.
+#   - Enter the deepest single-subfolder path.
+[[mgr.prepend_keymap]]
+on   = "l"
+run  = "plugin fast-enter"
+desc = "Fast enter or open file"
 
 # Create a tab and enter hovered directory.
 [[mgr.prepend_keymap]]
@@ -165,9 +181,11 @@ run  = "plugin smart-switch 8"
 desc = "Switch to or create tab 9"
 
 # Go to Git repository root.
+# Uses PowerShell syntax for Windows.
 [[mgr.prepend_keymap]]
 on   = [ "g", "r" ]
-run  = 'shell -- ya emit cd "$(git rev-parse --show-toplevel)"'
+for  = "windows"
+run  = 'shell --block "pwsh.exe -NoProfile -Command \"$root = git rev-parse --show-toplevel; if ($LASTEXITCODE -eq 0) { ya emit cd $root }\""'
 desc = "Go to Git repository root"
 
 
@@ -227,8 +245,9 @@ run  = "plugin yafg"
 desc = "Search files with YAFG"
 
 # Leave search and preserve hovered target.
+# Avoid binding this to h, which is used for navigation.
 [[mgr.prepend_keymap]]
-on   = "h"
+on   = [ "F", "H" ]
 run  = "plugin search-leave"
 desc = "Leave search and preserve target"
 
@@ -279,25 +298,25 @@ desc = "Zoom out"
 # Scroll DuckDB table left.
 [[mgr.prepend_keymap]]
 on   = "<A-h>"
-run  = "plugin duckdb -1"
+run  = "plugin duckdb -- -1"
 desc = "DuckDB: scroll left"
 
 # Scroll DuckDB table right.
 [[mgr.prepend_keymap]]
 on   = "<A-l>"
-run  = "plugin duckdb +1"
+run  = "plugin duckdb -- +1"
 desc = "DuckDB: scroll right"
 
 # Open selected file with DuckDB.
 [[mgr.prepend_keymap]]
 on   = [ "g", "o" ]
-run  = "plugin duckdb -open"
+run  = "plugin duckdb -- -open"
 desc = "Open with DuckDB"
 
 # Open DuckDB UI.
 [[mgr.prepend_keymap]]
 on   = [ "g", "u" ]
-run  = "plugin duckdb -ui"
+run  = "plugin duckdb -- -ui"
 desc = "Open DuckDB UI"
 
 
@@ -324,7 +343,30 @@ desc = "Confirm before quitting"
 
 
 # ============================================================
-# 14. Configuration
+# 14. Native Yazi Clipboard Operations
+# ============================================================
+
+# Copy selected files into Yazi's internal yank buffer.
+[[mgr.prepend_keymap]]
+on   = "y"
+run  = "yank"
+desc = "Yank selected files"
+
+# Cut selected files into Yazi's internal yank buffer.
+[[mgr.prepend_keymap]]
+on   = "x"
+run  = "yank --cut"
+desc = "Cut selected files"
+
+# Paste files from Yazi's internal yank buffer.
+[[mgr.prepend_keymap]]
+on   = "<C-p>"
+run  = "paste"
+desc = "Paste yanked files"
+
+
+# ============================================================
+# 15. Configuration
 # ============================================================
 
 # Keep this file focused on keybindings.
@@ -332,4 +374,23 @@ desc = "Confirm before quitting"
 #
 # Plugins configured as previewers or setup modules do not
 # require keybindings:
-#   full-border, starship, piper, exifaudio, git, types
+#
+#   full-border
+#   starship
+#   piper
+#   exifaudio
+#   git
+#   types
+#   detailed
+#   vscode-git-colors
+#
+# DuckDB previewer/preloader rules belong in yazi.toml.
+#
+# fast-enter is bound to l.
+# smart-enter is bound to Enter.
+#
+# Clipboard plugin integration is not enabled here because
+# the XYenon clipboard plugin documents Linux/macOS support,
+# not native Windows support.
+#
+# ============================================================

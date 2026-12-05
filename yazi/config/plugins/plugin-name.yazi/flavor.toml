@@ -1,6 +1,0 @@
-# theme.toml / flavor.toml
-[git]
-unknown_sign  = " "
-unstaged_sign = "M"
-deleted_sign  = "D"
-clean_sign    = "✔"
