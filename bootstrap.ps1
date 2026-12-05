@@ -1,4 +1,3 @@
-
 #Requires -Version 7.0
 
 <#
@@ -15,6 +14,9 @@
     directory or on the Git repository location.
 
     No Git installation is required to bootstrap the profile.
+
+    Compatible with:
+        irm https://raw.githubusercontent.com/hetfs/pwsh-config/main/bootstrap.ps1 | iex
 
 .PARAMETER Branch
     GitHub branch to download.
@@ -42,155 +44,159 @@
     Requires: Windows and PowerShell 7.0 or later
 #>
 
-[CmdletBinding(
-    SupportsShouldProcess,
-    ConfirmImpact = 'Medium'
-)]
-param(
-    [Parameter()]
-    [ValidatePattern('^[A-Za-z0-9._/-]+$')]
-    [string]$Branch = 'main',
-
-    [Parameter()]
-    [switch]$SkipDependencies,
-
-    [Parameter()]
-    [switch]$SkipProfile,
-
-    [Parameter()]
-    [switch]$KeepDownload
-)
-
-Set-StrictMode -Version Latest
-$ErrorActionPreference = 'Stop'
-
-# ============================================================
-# Platform and Configuration
-# ============================================================
-
-if (-not $IsWindows) {
-    throw 'This bootstrap script supports Windows only.'
-}
-
-if ($PSVersionTable.PSVersion.Major -lt 7) {
-    throw 'PowerShell 7.0 or later is required.'
-}
-
-if ($SkipDependencies -and $SkipProfile) {
-    throw 'Both dependency installation and profile deployment were skipped. Nothing to do.'
-}
-
-$RepositoryOwner = 'hetfs'
-$RepositoryName = 'pwsh-config'
-
-$ArchiveUri = 'https://codeload.github.com/{0}/{1}/zip/refs/heads/{2}' -f `
-    $RepositoryOwner,
-    $RepositoryName,
-    $Branch
-
-$ProjectUrl = 'https://github.com/{0}/{1}' -f `
-    $RepositoryOwner,
-    $RepositoryName
-
-# ============================================================
-# Preview
-# ============================================================
-
-if ($WhatIfPreference) {
-    Write-Host ''
-    Write-Host 'PowerShell Profile Bootstrap - WhatIf' -ForegroundColor Cyan
-    Write-Host ''
-    Write-Host "Repository: $ProjectUrl"
-    Write-Host "Branch:    $Branch"
-    Write-Host ''
-
-    if (-not $SkipDependencies) {
-        Write-Host 'Would download the project and run setup.ps1.'
-    }
-
-    if (-not $SkipProfile) {
-        Write-Host 'Would run setprofile.ps1 to deploy the profile.'
-    }
-
-    Write-Host ''
-    Write-Host 'No download, installation, or profile changes were performed.'
-    return
-}
-
-# ============================================================
-# Helper Functions
-# ============================================================
-
-#Requires -Version 7.0
-
 function Invoke-PwshConfigBootstrap {
-    [CmdletBinding(SupportsShouldProcess)]
-    param()
+    [CmdletBinding(
+        SupportsShouldProcess,
+        ConfirmImpact = 'Medium'
+    )]
+    param(
+        [Parameter()]
+        [ValidatePattern('^[A-Za-z0-9._/-]+$')]
+        [string]$Branch = 'main',
+
+        [Parameter()]
+        [switch]$SkipDependencies,
+
+        [Parameter()]
+        [switch]$SkipProfile,
+
+        [Parameter()]
+        [switch]$KeepDownload
+    )
 
     Set-StrictMode -Version Latest
     $ErrorActionPreference = 'Stop'
 
-    # Move the existing bootstrap logic into this function.
-    #
-    # Calls such as:
-    #
-    # $PSCmdlet.ShouldProcess(...)
-    #
-    # will now execute in the advanced function context.
-}
+    # ========================================================
+    # 00. Platform and Configuration
+    # ========================================================
 
-Invoke-PwshConfigBootstrap
-    $SetupFiles = @(
-        Get-ChildItem `
-            -LiteralPath $ExtractionDirectory `
-            -Filter 'setup.ps1' `
-            -File `
-            -Recurse
-    )
+    if (-not $IsWindows) {
+        throw 'This bootstrap script supports Windows only.'
+    }
 
-    $ValidRoots = foreach ($SetupFile in $SetupFiles) {
-        $CandidateRoot = $SetupFile.Directory.FullName
+    if ($PSVersionTable.PSVersion.Major -lt 7) {
+        throw 'PowerShell 7.0 or later is required.'
+    }
 
-        $RequiredFiles = @(
-            'setup.ps1'
-            'setprofile.ps1'
-            'Microsoft.PowerShell_profile.ps1'
-            'profile\00-core.ps1'
-            'profile\01-environment.ps1'
-            'profile\02-editor.ps1'
-            'profile\03-aliases.ps1'
-            'profile\04-functions.ps1'
-            'profile\05-navigation.ps1'
-            'profile\06-git.ps1'
-            'profile\07-psreadline.ps1'
-            'profile\08-completions.ps1'
-            'profile\09-prompt.ps1'
-            'profile\10-docker.ps1'
-            'profile\11-help.ps1'
+    if ($SkipDependencies -and $SkipProfile) {
+        throw 'Both dependency installation and profile deployment were skipped. Nothing to do.'
+    }
+
+    $RepositoryOwner = 'hetfs'
+    $RepositoryName = 'pwsh-config'
+
+    $ArchiveUri = 'https://codeload.github.com/{0}/{1}/zip/refs/heads/{2}' -f `
+        $RepositoryOwner,
+        $RepositoryName,
+        $Branch
+
+    $ProjectUrl = 'https://github.com/{0}/{1}' -f `
+        $RepositoryOwner,
+        $RepositoryName
+
+    # ========================================================
+    # 01. Preview
+    # ========================================================
+
+    if ($WhatIfPreference) {
+        Write-Host ''
+        Write-Host 'PowerShell Profile Bootstrap - WhatIf' -ForegroundColor Cyan
+        Write-Host ''
+        Write-Host "Repository: $ProjectUrl"
+        Write-Host "Branch:    $Branch"
+        Write-Host ''
+
+        if (-not $SkipDependencies) {
+            Write-Host 'Would download the project and run setup.ps1.'
+        }
+
+        if (-not $SkipProfile) {
+            Write-Host 'Would run setprofile.ps1 to deploy the profile.'
+        }
+
+        Write-Host ''
+        Write-Host 'No download, installation, or profile changes were performed.'
+        return
+    }
+
+    # ========================================================
+    # 02. Helper Functions
+    # ========================================================
+
+    function Find-PwshConfigProjectRoot {
+        [CmdletBinding()]
+        param(
+            [Parameter(Mandatory)]
+            [string]$ExtractionDirectory
         )
 
-        $AllFilesExist = $true
+        if (
+            -not (Test-Path -LiteralPath $ExtractionDirectory -PathType Container)
+        ) {
+            throw "Extraction directory not found: $ExtractionDirectory"
+        }
 
-        foreach ($RelativePath in $RequiredFiles) {
-            $CandidateFile = Join-Path `
-                -Path $CandidateRoot `
-                -ChildPath $RelativePath
+        $SetupFiles = @(
+            Get-ChildItem `
+                -LiteralPath $ExtractionDirectory `
+                -Filter 'setup.ps1' `
+                -File `
+                -Recurse `
+                -ErrorAction Stop
+        )
 
-            if (-not (Test-Path -LiteralPath $CandidateFile -PathType Leaf)) {
-                $AllFilesExist = $false
-                break
+        $ValidRoots = foreach ($SetupFile in $SetupFiles) {
+            $CandidateRoot = $SetupFile.Directory.FullName
+
+            $RequiredFiles = @(
+                'setup.ps1'
+                'setprofile.ps1'
+                'Microsoft.PowerShell_profile.ps1'
+                'profile\00-core.ps1'
+                'profile\01-environment.ps1'
+                'profile\02-editor.ps1'
+                'profile\03-aliases.ps1'
+                'profile\04-functions.ps1'
+                'profile\05-navigation.ps1'
+                'profile\06-git.ps1'
+                'profile\07-psreadline.ps1'
+                'profile\08-completions.ps1'
+                'profile\09-prompt.ps1'
+                'profile\10-docker.ps1'
+                'profile\11-help.ps1'
+            )
+
+            $AllFilesExist = $true
+
+            foreach ($RelativePath in $RequiredFiles) {
+                $CandidateFile = Join-Path `
+                    -Path $CandidateRoot `
+                    -ChildPath $RelativePath
+
+                if (
+                    -not (
+                        Test-Path `
+                            -LiteralPath $CandidateFile `
+                            -PathType Leaf
+                    )
+                ) {
+                    $AllFilesExist = $false
+                    break
+                }
+            }
+
+            if ($AllFilesExist) {
+                $CandidateRoot
             }
         }
 
-        if ($AllFilesExist) {
-            $CandidateRoot
-        }
-    }
+        $ValidRoots = @(
+            $ValidRoots | Select-Object -Unique
+        )
 
-    $ValidRoots = @($ValidRoots | Select-Object -Unique)
-
-    if ($ValidRoots.Count -ne 1) {
-        throw @"
+        if ($ValidRoots.Count -ne 1) {
+            throw @"
 Unable to identify a single valid pwsh-config project root
 inside the downloaded archive.
 
@@ -202,156 +208,222 @@ Expected project files:
 
 The downloaded archive may be incomplete or have an unexpected layout.
 "@
-    }
-
-    return $ValidRoots[0]
-
-# ============================================================
-# Download and Extract
-# ============================================================
-
-if (-not $PSCmdlet.ShouldProcess(
-    $ArchiveUri,
-    'Download and extract the pwsh-config project archive'
-)) {
-    return
-}
-
-$TemporaryRoot = Join-Path `
-    -Path ([System.IO.Path]::GetTempPath()) `
-    -ChildPath ('pwsh-config-bootstrap-{0}' -f [guid]::NewGuid().ToString('N'))
-
-$ArchivePath = Join-Path -Path $TemporaryRoot -ChildPath 'pwsh-config.zip'
-$ExtractionDirectory = Join-Path -Path $TemporaryRoot -ChildPath 'extracted'
-
-$OriginalProgressPreference = $ProgressPreference
-$BootstrapCompleted = $false
-
-try {
-    New-Item `
-        -Path $ExtractionDirectory `
-        -ItemType Directory `
-        -Force |
-        Out-Null
-
-    Write-Host ''
-    Write-Host 'Downloading pwsh-config...' -ForegroundColor Cyan
-    Write-Host "Source: $ArchiveUri"
-
-    $ProgressPreference = 'SilentlyContinue'
-
-    Invoke-WebRequest `
-        -Uri $ArchiveUri `
-        -OutFile $ArchivePath `
-        -MaximumRedirection 5
-
-    if (-not (Test-Path -LiteralPath $ArchivePath -PathType Leaf)) {
-        throw 'The project archive was not downloaded.'
-    }
-
-    $ArchiveItem = Get-Item -LiteralPath $ArchivePath
-
-    if ($ArchiveItem.Length -le 0) {
-        throw 'The downloaded project archive is empty.'
-    }
-
-    Write-Host 'Extracting project archive...' -ForegroundColor Cyan
-
-    Expand-Archive `
-        -LiteralPath $ArchivePath `
-        -DestinationPath $ExtractionDirectory `
-        -Force
-
-    $ProjectRoot = Find-BootstrapProjectRoot `
-        -ExtractionDirectory $ExtractionDirectory
-
-    Write-Host ''
-    Write-Host 'Project archive verified.' -ForegroundColor Green
-    Write-Host "Project root: $ProjectRoot"
-
-    # ========================================================
-    # Install Developer Dependencies
-    # ========================================================
-
-    if (-not $SkipDependencies) {
-        $SetupPath = Join-Path `
-            -Path $ProjectRoot `
-            -ChildPath 'setup.ps1'
-
-        if ($PSCmdlet.ShouldProcess(
-            $SetupPath,
-            'Install pwsh-config developer dependencies'
-        )) {
-            Write-Host ''
-            Write-Host 'Installing developer dependencies...' -ForegroundColor Cyan
-
-            & $SetupPath
-
-            if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) {
-                throw "setup.ps1 failed with exit code $LASTEXITCODE."
-            }
         }
-        else {
-            Write-Host 'Dependency installation was skipped.'
+
+        return $ValidRoots[0]
+    }
+
+    function Invoke-BootstrapProjectScript {
+        [CmdletBinding()]
+        param(
+            [Parameter(Mandatory)]
+            [string]$ScriptPath,
+
+            [Parameter(Mandatory)]
+            [string]$Description
+        )
+
+        if (-not (Test-Path -LiteralPath $ScriptPath -PathType Leaf)) {
+            throw "Required script not found: $ScriptPath"
         }
-    }
-    else {
-        Write-Host ''
-        Write-Host 'Skipping dependency installation.'
-    }
 
-    # ========================================================
-    # Deploy PowerShell Profile
-    # ========================================================
-
-    if (-not $SkipProfile) {
-        $ProfileInstallerPath = Join-Path `
-            -Path $ProjectRoot `
-            -ChildPath 'setprofile.ps1'
-
-        if ($PSCmdlet.ShouldProcess(
-            $ProfileInstallerPath,
-            'Deploy the pwsh-config PowerShell profile'
-        )) {
-            Write-Host ''
-            Write-Host 'Deploying PowerShell profile...' -ForegroundColor Cyan
-
-            & $ProfileInstallerPath
-
-            if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) {
-                throw "setprofile.ps1 failed with exit code $LASTEXITCODE."
-            }
-        }
-        else {
-            Write-Host 'Profile deployment was skipped.'
-        }
-    }
-    else {
-        Write-Host ''
-        Write-Host 'Skipping profile deployment.'
-    }
-
-    $BootstrapCompleted = $true
-
-    Write-Host ''
-    Write-Host 'pwsh-config bootstrap completed.' -ForegroundColor Green
-
-    if (-not $SkipProfile) {
-        Write-Host 'Restart PowerShell to load the installed profile.'
-    }
-}
-finally {
-    $ProgressPreference = $OriginalProgressPreference
-
-    if ($KeepDownload) {
-        Write-Host ''
-        Write-Host "Temporary project files retained: $TemporaryRoot"
-    }
-    elseif (Test-Path -LiteralPath $TemporaryRoot -PathType Container) {
-        Remove-Item `
-            -LiteralPath $TemporaryRoot `
-            -Recurse `
-            -Force `
+        # Prevent a stale LASTEXITCODE from causing a false failure.
+        $PreviousLastExitCode = Get-Variable `
+            -Name LASTEXITCODE `
+            -Scope Global `
             -ErrorAction SilentlyContinue
+
+        $HadPreviousLastExitCode = $null -ne $PreviousLastExitCode
+
+        if ($HadPreviousLastExitCode) {
+            $SavedLastExitCode = $PreviousLastExitCode.Value
+        }
+
+        $global:LASTEXITCODE = 0
+
+        try {
+            & $ScriptPath
+
+            if (-not $?) {
+                throw "$Description failed."
+            }
+
+            if ($global:LASTEXITCODE -ne 0) {
+                throw "$Description failed with exit code $global:LASTEXITCODE."
+            }
+        }
+        finally {
+            if ($HadPreviousLastExitCode) {
+                $global:LASTEXITCODE = $SavedLastExitCode
+            }
+            else {
+                Remove-Variable `
+                    -Name LASTEXITCODE `
+                    -Scope Global `
+                    -ErrorAction SilentlyContinue
+            }
+        }
+    }
+
+    # ========================================================
+    # 03. Download and Extract
+    # ========================================================
+
+    if (-not $PSCmdlet.ShouldProcess(
+        $ArchiveUri,
+        'Download and extract the pwsh-config project archive'
+    )) {
+        return
+    }
+
+    $TemporaryRoot = Join-Path `
+        -Path ([System.IO.Path]::GetTempPath()) `
+        -ChildPath (
+            'pwsh-config-bootstrap-{0}' -f
+            [guid]::NewGuid().ToString('N')
+        )
+
+    $ArchivePath = Join-Path `
+        -Path $TemporaryRoot `
+        -ChildPath 'pwsh-config.zip'
+
+    $ExtractionDirectory = Join-Path `
+        -Path $TemporaryRoot `
+        -ChildPath 'extracted'
+
+    $OriginalProgressPreference = $ProgressPreference
+
+    try {
+        New-Item `
+            -Path $ExtractionDirectory `
+            -ItemType Directory `
+            -Force |
+            Out-Null
+
+        Write-Host ''
+        Write-Host 'Downloading pwsh-config...' -ForegroundColor Cyan
+        Write-Host "Source: $ArchiveUri"
+
+        $ProgressPreference = 'SilentlyContinue'
+
+        Invoke-WebRequest `
+            -Uri $ArchiveUri `
+            -OutFile $ArchivePath `
+            -MaximumRedirection 5
+
+        if (
+            -not (Test-Path -LiteralPath $ArchivePath -PathType Leaf)
+        ) {
+            throw 'The project archive was not downloaded.'
+        }
+
+        $ArchiveItem = Get-Item -LiteralPath $ArchivePath
+
+        if ($ArchiveItem.Length -le 0) {
+            throw 'The downloaded project archive is empty.'
+        }
+
+        Write-Host 'Extracting project archive...' -ForegroundColor Cyan
+
+        Expand-Archive `
+            -LiteralPath $ArchivePath `
+            -DestinationPath $ExtractionDirectory `
+            -Force
+
+        $ProjectRoot = Find-PwshConfigProjectRoot `
+            -ExtractionDirectory $ExtractionDirectory
+
+        Write-Host ''
+        Write-Host 'Project archive verified.' -ForegroundColor Green
+        Write-Host "Project root: $ProjectRoot"
+
+        # ====================================================
+        # 04. Install Developer Dependencies
+        # ====================================================
+
+        if (-not $SkipDependencies) {
+            $SetupPath = Join-Path `
+                -Path $ProjectRoot `
+                -ChildPath 'setup.ps1'
+
+            if ($PSCmdlet.ShouldProcess(
+                $SetupPath,
+                'Install pwsh-config developer dependencies'
+            )) {
+                Write-Host ''
+                Write-Host 'Installing developer dependencies...' -ForegroundColor Cyan
+
+                Invoke-BootstrapProjectScript `
+                    -ScriptPath $SetupPath `
+                    -Description 'setup.ps1'
+            }
+            else {
+                Write-Host 'Dependency installation was skipped.'
+            }
+        }
+        else {
+            Write-Host ''
+            Write-Host 'Skipping dependency installation.'
+        }
+
+        # ====================================================
+        # 05. Deploy PowerShell Profile
+        # ====================================================
+
+        if (-not $SkipProfile) {
+            $ProfileInstallerPath = Join-Path `
+                -Path $ProjectRoot `
+                -ChildPath 'setprofile.ps1'
+
+            if ($PSCmdlet.ShouldProcess(
+                $ProfileInstallerPath,
+                'Deploy the pwsh-config PowerShell profile'
+            )) {
+                Write-Host ''
+                Write-Host 'Deploying PowerShell profile...' -ForegroundColor Cyan
+
+                Invoke-BootstrapProjectScript `
+                    -ScriptPath $ProfileInstallerPath `
+                    -Description 'setprofile.ps1'
+            }
+            else {
+                Write-Host 'Profile deployment was skipped.'
+            }
+        }
+        else {
+            Write-Host ''
+            Write-Host 'Skipping profile deployment.'
+        }
+
+        Write-Host ''
+        Write-Host 'pwsh-config bootstrap completed.' -ForegroundColor Green
+
+        if (-not $SkipProfile) {
+            Write-Host 'Restart PowerShell to load the installed profile.'
+        }
+    }
+    finally {
+        $ProgressPreference = $OriginalProgressPreference
+
+        if ($KeepDownload) {
+            Write-Host ''
+            Write-Host "Temporary project files retained: $TemporaryRoot"
+        }
+        elseif (
+            Test-Path -LiteralPath $TemporaryRoot -PathType Container
+        ) {
+            Remove-Item `
+                -LiteralPath $TemporaryRoot `
+                -Recurse `
+                -Force `
+                -ErrorAction SilentlyContinue
+        }
     }
 }
+
+# ============================================================
+# 04. Execute Bootstrap
+# ============================================================
+
+Invoke-PwshConfigBootstrap
+
