@@ -121,13 +121,25 @@ if ($WhatIfPreference) {
 # Helper Functions
 # ============================================================
 
-function Find-BootstrapProjectRoot {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)]
-        [string]$ExtractionDirectory
-    )
+#Requires -Version 7.0
 
+function Invoke-PwshConfigBootstrap {
+    [CmdletBinding(SupportsShouldProcess)]
+    param()
+
+    Set-StrictMode -Version Latest
+    $ErrorActionPreference = 'Stop'
+
+    # Move the existing bootstrap logic into this function.
+    #
+    # Calls such as:
+    #
+    # $PSCmdlet.ShouldProcess(...)
+    #
+    # will now execute in the advanced function context.
+}
+
+Invoke-PwshConfigBootstrap
     $SetupFiles = @(
         Get-ChildItem `
             -LiteralPath $ExtractionDirectory `
@@ -193,7 +205,6 @@ The downloaded archive may be incomplete or have an unexpected layout.
     }
 
     return $ValidRoots[0]
-}
 
 # ============================================================
 # Download and Extract
