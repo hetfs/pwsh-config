@@ -5,22 +5,25 @@
     Installs or updates the modular PowerShell profile runtime.
 
 .DESCRIPTION
-    Deploys the managed runtime to:
+    Deploys managed profile files to:
         <current-host profile directory>\pwsh-config
 
     Installs a stable loader at $PROFILE. The loader resolves the
-    runtime relative to its own directory and does not depend on the
-    Git repository's location.
+    runtime relative to its own directory.
 
-    All managed source scripts are parser-checked before deployment.
-    A SHA-256 manifest records the managed runtime files.
+    Managed source scripts are parser-checked before deployment.
+    A SHA-256 manifest tracks installed managed files.
+
     Modified or untracked managed files are not overwritten.
 
-    Existing managed files and the current-host loader are backed up.
+    Existing managed files and the current-host profile are backed up.
     Deployment is rolled back if a commit operation fails.
 
-    HETFSCustom.ps1, Modules, Scripts, other profile files, and
-    unrelated files are preserved.
+    An existing stable loader followed by user customizations is
+    recognized and preserved. The installer does not overwrite
+    custom profile content.
+
+    HETFSCustom.ps1, Modules, Scripts, and unrelated files are preserved.
 
     Profile startup remains offline. Run this script explicitly
     to install or update the profile.
@@ -41,12 +44,16 @@ $ErrorActionPreference = 'Stop'
 # ============================================================
 
 $ProjectRoot = [System.IO.Path]::GetFullPath($PSScriptRoot)
-$ProfilePath = [System.IO.Path]::GetFullPath($PROFILE)
+
+if ([string]::IsNullOrWhiteSpace([string]$PROFILE)) {
+    throw 'The current-host PowerShell profile path is not available.'
+}
+
+$ProfilePath = [System.IO.Path]::GetFullPath([string]$PROFILE)
 $ProfileDirectory = Split-Path -Path $ProfilePath -Parent
 
-if ([string]::IsNullOrWhiteSpace($ProfilePath) -or
-    [string]::IsNullOrWhiteSpace($ProfileDirectory)) {
-    throw 'Unable to determine the current-host PowerShell profile path.'
+if ([string]::IsNullOrWhiteSpace($ProfileDirectory)) {
+    throw 'Unable to determine the current-host profile directory.'
 }
 
 $SourceEntryPoint = Join-Path -Path $ProjectRoot -ChildPath 'Microsoft.PowerShell_profile.ps1'
@@ -142,6 +149,35 @@ if (-not (Test-Path -LiteralPath $ProfileEntryPoint -PathType Leaf)) {
 '@
 }
 
+function Test-ProfileHasStableLoaderPrefix {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Content,
+
+        [Parameter(Mandatory)]
+        [string]$StableLoader
+    )
+
+    $NormalizedContent = ConvertTo-NormalizedText -Text $Content
+    $NormalizedLoader = ConvertTo-NormalizedText -Text $StableLoader
+
+    if ([string]::Equals(
+        $NormalizedContent,
+        $NormalizedLoader,
+        [System.StringComparison]::Ordinal
+    )) {
+        return $true
+    }
+
+    $ExpectedPrefix = $NormalizedLoader + "`n"
+
+    return $NormalizedContent.StartsWith(
+        $ExpectedPrefix,
+        [System.StringComparison]::Ordinal
+    )
+}
+
 function Test-PathIsWithinDirectory {
     [CmdletBinding()]
     param(
@@ -156,6 +192,7 @@ function Test-PathIsWithinDirectory {
         [System.IO.Path]::DirectorySeparatorChar,
         [System.IO.Path]::AltDirectorySeparatorChar
     )
+
     $ChildFull = [System.IO.Path]::GetFullPath($ChildPath)
     $Prefix = $ParentFull + [System.IO.Path]::DirectorySeparatorChar
 
@@ -165,7 +202,7 @@ function Test-PathIsWithinDirectory {
     )
 }
 
-function Test-RecognizedLegacyLoader {
+function Test-RecognizedManagedLoader {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -174,16 +211,56 @@ function Test-RecognizedLegacyLoader {
 
     $Normalized = ConvertTo-NormalizedText -Text $Content
 
-    $CommonHeader = '\A#Requires -Version 7\.0\s*\n\s*# Managed by hetfs/pwsh-config\s*\n\s*# https://github\.com/hetfs/pwsh-config\s*\n\s*\$ProfileProjectRoot = ''(?:[^'']|'')*''\s*\n'
-    $CommonTail = '\s*if \(-not \(Test-Path -LiteralPath \$ProfileEntryPoint -PathType Leaf\)\) \{\s*\n\s*Write-Warning "PowerShell profile project not found: \$ProfileEntryPoint"\s*\n\s*return\s*\n\s*\}\s*\n\s*\. \$ProfileEntryPoint\s*\z'
+    if ($Normalized -notmatch '(?m)^# Managed by hetfs/pwsh-config$') {
+        return $false
+    }
 
-    $CorrectJoin = '\s*\$ProfileEntryPoint = Join-Path -Path \$ProfileProjectRoot -ChildPath ''Microsoft\.PowerShell_profile\.ps1''\s*\n'
-    $KnownBrokenJoin = '\s*\$ProfileEntryPoint = Join-Path -Path \$ProfileProjectRoot\s*\n\s*-ChildPath ''Microsoft\.PowerShell_profile\.ps1''\s*\n'
+    if ($Normalized -notmatch '(?m)^# https://github\.com/hetfs/pwsh-config$') {
+        return $false
+    }
 
-    return (
-        ($Normalized -match ($CommonHeader + $CorrectJoin + $CommonTail)) -or
-        ($Normalized -match ($CommonHeader + $KnownBrokenJoin + $CommonTail))
-    )
+    if ($Normalized -notmatch '(?m)^\s*\$ProfileEntryPoint\s*=\s*Join-Path\b') {
+        return $false
+    }
+
+    if ($Normalized -notmatch '(?m)^\s*\.\s*\$ProfileEntryPoint\s*$') {
+        return $false
+    }
+
+    # Permit only known loader statements, comments, and blank lines.
+    # Customizations are handled separately by prefix recognition.
+    $Lines = $Normalized -split "`n"
+
+    foreach ($Line in $Lines) {
+        $Trimmed = $Line.Trim()
+
+        if ([string]::IsNullOrWhiteSpace($Trimmed)) {
+            continue
+        }
+
+        if ($Trimmed.StartsWith('#')) {
+            continue
+        }
+
+        $AllowedLine =
+            $Trimmed -match '^#Requires -Version 7\.0$' -or
+            $Trimmed -match '^\$Profile(Runtime|Project)Root\s*=\s*Join-Path\b' -or
+            $Trimmed -match '^\$ProfileProjectRoot\s*=\s*[''"].*[''"]$' -or
+            $Trimmed -match '^\$ProfileEntryPoint\s*=\s*Join-Path\b' -or
+            $Trimmed -match '^if\s*\(-not\s*\(Test-Path\b' -or
+            $Trimmed -match '^\}\s*$' -or
+            $Trimmed -match '^Write-Warning\b' -or
+            $Trimmed -match '^return\s*$' -or
+            $Trimmed -match '^\.\s*\$ProfileEntryPoint\s*$' -or
+            $Trimmed -match '^-ChildPath\s+[''"]Microsoft\.PowerShell_profile\.ps1[''"]$' -or
+            $Trimmed -match '^-ChildPath\s+[''"]pwsh-config[''"]$'
+
+        if (-not $AllowedLine) {
+            return $false
+        }
+    }
+
+    return $true
 }
 
 function Write-AtomicTextFile {
@@ -226,12 +303,29 @@ function Write-AtomicTextFile {
     }
 }
 
+function Test-ManifestContainsPath {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [System.Collections.IDictionary]$Files,
+
+        [Parameter(Mandatory)]
+        [string]$RelativePath
+    )
+
+    return $Files.Contains($RelativePath)
+}
+
 # ============================================================
 # Validate Source Before Changing the Installation
 # ============================================================
 
 if (-not (Test-Path -LiteralPath $SourceEntryPoint -PathType Leaf)) {
     throw "Required managed source file is missing: $SourceEntryPoint"
+}
+
+if (-not (Test-Path -LiteralPath $SourceProfileDirectory -PathType Container)) {
+    throw "Required profile source directory is missing: $SourceProfileDirectory"
 }
 
 $SourceFiles = foreach ($RelativePath in $ManagedRelativePaths) {
@@ -303,8 +397,8 @@ if ($ManifestExists) {
         throw "The installation manifest is not recognized: $ManifestPath"
     }
 
-    foreach ($RelativePath in $OldManifest.Files.Keys) {
-        $RelativePath = [string]$RelativePath
+    foreach ($ManifestKey in $OldManifest.Files.Keys) {
+        $RelativePath = [string]$ManifestKey
 
         if ($RelativePath -notin $ManagedRelativePaths) {
             throw "The manifest contains an unexpected managed path: $RelativePath"
@@ -350,8 +444,10 @@ $LoaderNormalized = ConvertTo-NormalizedText -Text $LoaderContent
 
 $ProfileExists = Test-Path -LiteralPath $ProfilePath -PathType Leaf
 $ExistingProfileContent = $null
+
 $LoaderIsExact = $false
 $LoaderIsRecognizedLegacy = $false
+$PreserveExistingLoader = $false
 
 if ($ProfileExists) {
     $ExistingProfileContent = Get-Content -LiteralPath $ProfilePath -Raw
@@ -364,22 +460,39 @@ if ($ProfileExists) {
     )) {
         $LoaderIsExact = $true
     }
-    elseif ($ExistingProfileContent -match '(?m)^# Managed by hetfs/pwsh-config$') {
-        if (Test-RecognizedLegacyLoader -Content $ExistingProfileContent) {
-            $LoaderIsRecognizedLegacy = $true
-        }
-        else {
+    elseif (
+        Test-ProfileHasStableLoaderPrefix `
+            -Content $ExistingProfileContent `
+            -StableLoader $LoaderContent
+    ) {
+        $LoaderIsExact = $true
+        $PreserveExistingLoader = $true
+
+        Write-Host 'Recognized stable loader with user customizations; preserving profile.' `
+            -ForegroundColor Cyan
+    }
+    elseif (
+        Test-RecognizedManagedLoader -Content $ExistingProfileContent
+    ) {
+        $LoaderIsRecognizedLegacy = $true
+    }
+    else {
+        $HasManagedMarker = $ExistingProfileContent -match '(?m)^# Managed by hetfs/pwsh-config$'
+
+        if ($HasManagedMarker) {
             throw @"
 The current-host profile contains the project-managed marker,
-but it is not the expected stable loader or a recognized legacy loader.
+but it is not a recognized managed loader.
 
-It may have been customized. No files were changed.
+It may contain custom commands or user modifications.
+The installer will not replace it automatically.
+
+No files were changed.
 
 Profile: $ProfilePath
 "@
         }
-    }
-    else {
+
         throw @"
 The current-host profile already exists but is not a recognized
 pwsh-config loader.
@@ -388,13 +501,11 @@ To protect your existing profile, the installer will not replace it.
 
 Profile: $ProfilePath
 
-Move or back up your existing profile content and configure it
-to load HETFSCustom.ps1 or the installed runtime as appropriate,
-then run the installer again.
+Back up your existing profile and configure it to load the managed
+runtime or HETFSCustom.ps1 as appropriate, then run the installer again.
 "@
     }
 }
-
 # ============================================================
 # Determine Whether an Update Is Required
 # ============================================================
@@ -417,8 +528,12 @@ if ($RuntimeMatchesSource) {
             break
         }
 
-        if (-not $OldManifest.Files.Contains($RelativePath) -or
-            [string]$OldManifest.Files[$RelativePath] -ne $SourceHashes[$RelativePath]) {
+        if (-not (Test-ManifestContainsPath -Files $OldManifest.Files -RelativePath $RelativePath)) {
+            $RuntimeMatchesSource = $false
+            break
+        }
+
+        if ([string]$OldManifest.Files[$RelativePath] -ne $SourceHashes[$RelativePath]) {
             $RuntimeMatchesSource = $false
             break
         }
@@ -430,7 +545,7 @@ if ($RuntimeMatchesSource) {
     }
 }
 
-if ($LoaderIsExact -and $RuntimeMatchesSource) {
+if (($LoaderIsExact -or $LoaderIsRecognizedLegacy) -and $RuntimeMatchesSource) {
     Write-Host 'The PowerShell profile runtime is already up to date.' -ForegroundColor Green
     Write-Host "Loader:  $ProfilePath"
     Write-Host "Runtime: $RuntimeDirectory"
@@ -494,14 +609,16 @@ if ($ProfileExists -or $RuntimeExists) {
     }
 
     if ($RuntimeExists -and $OldManifest) {
-        foreach ($RelativePath in $OldManifest.Files.Keys) {
-            $RelativePath = [string]$RelativePath
+        foreach ($ManifestKey in $OldManifest.Files.Keys) {
+            $RelativePath = [string]$ManifestKey
             $InstalledFile = Join-Path -Path $RuntimeDirectory -ChildPath $RelativePath
 
             if (Test-Path -LiteralPath $InstalledFile -PathType Leaf) {
                 $BackupFile = Join-Path -Path $BackupDirectory -ChildPath $RelativePath
+
                 New-Item -Path (Split-Path -Path $BackupFile -Parent) -ItemType Directory -Force |
                     Out-Null
+
                 Copy-Item -LiteralPath $InstalledFile -Destination $BackupFile
 
                 if ((Get-FileSha256 -Path $InstalledFile) -ne (Get-FileSha256 -Path $BackupFile)) {
@@ -556,11 +673,11 @@ try {
     }
 
     $Manifest = @{
-        Project        = 'hetfs/pwsh-config'
-        Version        = 1
-        InstalledAt    = (Get-Date).ToString('o')
+        Project          = 'hetfs/pwsh-config'
+        Version          = 1
+        InstalledAt      = (Get-Date).ToString('o')
         SourceRepository = 'https://github.com/hetfs/pwsh-config'
-        Files          = $NewManifestFiles
+        Files            = $NewManifestFiles
     }
 
     $ManifestJson = $Manifest | ConvertTo-Json -Depth 5
@@ -594,7 +711,8 @@ try {
                 $CurrentHash = Get-FileSha256 -Path $DestinationFile
                 $KnownHash = $null
 
-                if ($OldManifest -and $OldManifest.Files.Contains($RelativePath)) {
+                if ($OldManifest -and
+                    (Test-ManifestContainsPath -Files $OldManifest.Files -RelativePath $RelativePath)) {
                     $KnownHash = [string]$OldManifest.Files[$RelativePath]
                 }
 
@@ -603,22 +721,30 @@ try {
                 }
             }
 
-            [System.IO.File]::Copy($StagedFile, $DestinationFile, $true)
-
+            # Record the destination before copying so rollback can
+            # recover even if the copy operation fails partway through.
             $CommittedPaths += [pscustomobject]@{
                 Path        = $DestinationFile
                 HadOriginal = $HadOriginal
             }
+
+            [System.IO.File]::Copy($StagedFile, $DestinationFile, $true)
         }
 
-        # Commit the manifest after all managed runtime files.
+        # Commit manifest after all managed runtime files.
         $StagedManifest = Get-Content -LiteralPath $StagedManifestPath -Raw
-        Write-AtomicTextFile -Path $ManifestPath -Content $StagedManifest
-        $ManifestCommitted = $true
 
-        # Install the stable loader last.
-        Write-AtomicTextFile -Path $ProfilePath -Content $LoaderContent
-        $LoaderCommitted = $true
+        # Set before writing in case the atomic operation partially commits.
+        $ManifestCommitted = $true
+        Write-AtomicTextFile -Path $ManifestPath -Content $StagedManifest
+
+        # Install the stable loader last, unless an existing
+        # stable loader has user customizations after it.
+        if (-not $PreserveExistingLoader) {
+            # Set before writing in case the atomic operation partially commits.
+            $LoaderCommitted = $true
+            Write-AtomicTextFile -Path $ProfilePath -Content $LoaderContent
+        }
     }
     catch {
         $CommitError = $_
@@ -638,7 +764,7 @@ try {
             }
         }
 
-        # Restore or remove the manifest as appropriate.
+        # Restore or remove manifest.
         if ($ManifestCommitted) {
             if ($ManifestExists) {
                 $ManifestBackup = Join-Path -Path $BackupDirectory -ChildPath '.pwsh-config-manifest.json'
@@ -649,7 +775,7 @@ try {
             }
         }
 
-        # Restore or remove the stable loader as appropriate.
+        # Restore or remove loader.
         if ($LoaderCommitted) {
             if ($ProfileExists) {
                 $LoaderBackup = $BackupFiles |
@@ -680,11 +806,20 @@ finally {
 
 $InstalledLoader = Get-Content -LiteralPath $ProfilePath -Raw
 
-if (-not [string]::Equals(
-    (ConvertTo-NormalizedText -Text $InstalledLoader),
-    (ConvertTo-NormalizedText -Text $LoaderContent),
-    [System.StringComparison]::Ordinal
-)) {
+if ($PreserveExistingLoader) {
+    $LoaderVerified = Test-ProfileHasStableLoaderPrefix `
+        -Content $InstalledLoader `
+        -StableLoader $LoaderContent
+}
+else {
+    $LoaderVerified = [string]::Equals(
+        (ConvertTo-NormalizedText -Text $InstalledLoader),
+        (ConvertTo-NormalizedText -Text $LoaderContent),
+        [System.StringComparison]::Ordinal
+    )
+}
+
+if (-not $LoaderVerified) {
     throw "Stable profile loader verification failed: $ProfilePath"
 }
 
@@ -711,6 +846,10 @@ Write-Host ''
 Write-Host 'PowerShell profile runtime installed successfully.' -ForegroundColor Green
 Write-Host "Loader:  $ProfilePath"
 Write-Host "Runtime: $RuntimeDirectory"
+
+if ($PreserveExistingLoader) {
+    Write-Host 'Profile: existing loader and customizations preserved.' -ForegroundColor Cyan
+}
 
 if ($BackupDirectory) {
     Write-Host "Backup:  $BackupDirectory"
