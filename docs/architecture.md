@@ -7,6 +7,8 @@
 The project combines:
 
 - A managed PowerShell profile runtime
+- Shared native PowerShell modules
+- Operating-system-specific profile configuration
 - Personal profile customization
 - Lifecycle and installation scripts
 - External tool configuration scripts
@@ -20,9 +22,11 @@ The project targets PowerShell 7 or later.
 
 Repository:
 
-<https://github.com/hetfs/pwsh-config>
+https://github.com/hetfs/pwsh-config
 
 The architecture separates interactive shell initialization from operations that install applications, modify external configuration, or prepare application-specific environments.
+
+The shared profile is designed to work across Windows, Linux, and macOS wherever functionality is supported. The project remains Windows-oriented, with Windows-specific configuration maintained separately from shared PowerShell functionality.
 
 ---
 
@@ -42,17 +46,28 @@ The profile loads foundational modules before dependent modules.
 
 Normal profile startup should remain lightweight and should not perform package installation, downloads, software updates, or destructive configuration operations.
 
-### 2.3 Managed and personal configuration separation
+### 2.3 Shared and platform-specific configuration
+
+The profile architecture separates shared PowerShell functionality from operating-system-specific behavior.
+
+- `profile/` contains shared native PowerShell modules.
+- `profile.d/windows.ps1` contains Windows-specific configuration.
+- `profile.d/linux.ps1` contains Linux-specific configuration.
+- `profile.d/macos.ps1` contains macOS-specific configuration.
+
+The loader selects only the platform module appropriate to the current PowerShell session.
+
+### 2.4 Managed and personal configuration separation
 
 Managed profile modules and personal customization are maintained separately.
 
 This allows the project to evolve without requiring personal settings to be embedded into the managed runtime.
 
-### 2.4 Explicit lifecycle operations
+### 2.5 Explicit lifecycle operations
 
 Installation, setup, profile registration, tool installation, tool configuration, and removal are performed through dedicated scripts rather than automatically during every PowerShell session.
 
-### 2.5 Configuration ownership
+### 2.6 Configuration ownership
 
 The project distinguishes between:
 
@@ -63,7 +78,7 @@ The project distinguishes between:
 
 Updates and uninstallation should respect these ownership boundaries.
 
-### 2.6 Maintainability
+### 2.7 Maintainability
 
 Scripts and configuration files should have clear names, limited responsibilities, consistent formatting, and documented behavior.
 
@@ -71,7 +86,7 @@ Scripts and configuration files should have clear names, limited responsibilitie
 
 ## 3. Repository Structure
 
-The following tree reflects the repository layout provided for this architecture document. The directory names and script paths should be kept synchronized with the actual repository when files are renamed or reorganized.
+The following tree reflects the repository layout provided for this architecture document, including the agreed platform-specific profile layer.
 
 ```text
 pwsh-config/
@@ -117,6 +132,11 @@ pwsh-config/
 │   ├── 09-prompt.ps1
 │   ├── 10-docker.ps1
 │   └── 11-help.ps1
+│
+├── profile.d/
+│   ├── windows.ps1
+│   ├── linux.ps1
+│   └── macos.ps1
 │
 ├── scripts/
 │   ├── config-tools/
@@ -217,7 +237,7 @@ Root-level files provide project entry points, lifecycle operations, and primary
 | `setup.ps1` | Coordinates project setup and preparation. |
 | `setprofile.ps1` | Installs or registers the PowerShell profile entry point. |
 | `uninstall.ps1` | Removes the installed project configuration according to the documented uninstall procedure. |
-| `Microsoft.PowerShell_profile.ps1` | PowerShell profile entry point that loads the managed runtime. |
+| `Microsoft.PowerShell_profile.ps1` | PowerShell profile entry point that loads the managed runtime and matching platform configuration. |
 | `HETFSCustom.ps1` | Personal customization entry point, loaded separately from managed profile modules. |
 | `README.md` | Project introduction, usage overview, and primary documentation entry point. |
 | `CONTRIBUTING.md` | Contribution guidelines and repository development conventions. |
@@ -233,11 +253,14 @@ The responsibilities of `bootstrap.ps1`, `setup.ps1`, and `setprofile.ps1` shoul
 
 ## 5. Profile Runtime
 
-The `profile/` directory contains the managed PowerShell runtime.
+The profile runtime consists of two layers:
 
-The numbered modules establish a stable loading sequence and communicate their intended responsibilities.
+1. Shared native PowerShell modules under `profile/`.
+2. Operating-system-specific configuration under `profile.d/`.
 
-### 5.1 Module loading order
+The numbered shared modules establish a stable loading sequence and communicate their intended responsibilities.
+
+### 5.1 Shared module loading order
 
 | Order | Module | Responsibility |
 |---:|---|---|
@@ -288,17 +311,93 @@ It should document the profile's own functionality rather than replace PowerShel
 
 ---
 
-## 6. Profile Initialization
+## 6. Platform-Specific Profile Configuration
+
+The `profile.d/` directory is the platform extension layer for the shared native PowerShell profile.
+
+It contains configuration that should only be loaded on the operating system for which it is intended.
+
+The platform layer does not replace or duplicate the shared numbered modules.
+
+### 6.1 Windows configuration
+
+File:
+
+`profile.d/windows.ps1`
+
+This module contains Windows-specific configuration, including:
+
+- Windows-specific environment variables.
+- Windows application and executable paths.
+- Windows Terminal integration.
+- Windows-specific command helpers.
+- Windows-only CLI integrations.
+- Windows-specific system behavior.
+
+Windows-specific configuration should not be placed in shared modules unless the behavior is genuinely cross-platform and can be handled safely.
+
+### 6.2 Linux configuration
+
+File:
+
+`profile.d/linux.ps1`
+
+This module contains Linux-specific configuration, including:
+
+- Linux-specific environment variables.
+- Linux executable and application paths.
+- Linux terminal integration.
+- Linux-specific package-manager helpers, if retained.
+- Linux-only CLI integrations.
+- Linux-specific system behavior.
+
+Linux-specific commands should not be loaded on Windows or macOS.
+
+### 6.3 macOS configuration
+
+File:
+
+`profile.d/macos.ps1`
+
+This module contains macOS-specific configuration, including:
+
+- Homebrew environment initialization.
+- macOS application paths.
+- macOS-specific environment variables.
+- macOS terminal integration.
+- macOS-specific command helpers.
+- macOS-only CLI integrations.
+
+macOS-specific commands should not be loaded on Windows or Linux.
+
+### 6.4 Platform module standards
+
+Platform modules should:
+
+- Remain limited to their operating system's configuration.
+- Avoid duplicating shared functionality.
+- Detect optional commands before configuring integrations.
+- Avoid installing or updating external tools.
+- Avoid destructive maintenance.
+- Use repeatable environment setup.
+- Avoid duplicate PATH entries.
+- Report platform-specific failures through profile diagnostics.
+- Remain separate from personal customization.
+
+---
+
+## 7. Profile Initialization
 
 The profile initialization sequence is designed to be predictable and consistent.
 
 The intended flow is:
 
 1. PowerShell starts and loads `Microsoft.PowerShell_profile.ps1`.
-2. The profile entry point locates and loads the managed profile runtime.
-3. The numbered modules are loaded in their defined order.
-4. Managed profile initialization completes.
-5. `HETFSCustom.ps1` is loaded last, allowing personal configuration to override or extend managed defaults.
+2. The profile entry point locates the installed managed runtime.
+3. The numbered shared modules are loaded in their defined order.
+4. The current operating system is detected.
+5. Exactly one matching platform module is loaded.
+6. `HETFSCustom.ps1` is loaded last, allowing personal configuration to override or extend managed defaults.
 
 ```text
 PowerShell session
@@ -309,18 +408,25 @@ Microsoft.PowerShell_profile.ps1
        ▼
 Managed profile runtime
        │
-       ├── 00-core.ps1
-       ├── 01-environment.ps1
-       ├── 02-editor.ps1
-       ├── 03-aliases.ps1
-       ├── 04-functions.ps1
-       ├── 05-navigation.ps1
-       ├── 06-git.ps1
-       ├── 07-psreadline.ps1
-       ├── 08-completions.ps1
-       ├── 09-prompt.ps1
-       ├── 10-docker.ps1
-       └── 11-help.ps1
+       ├── profile/00-core.ps1
+       ├── profile/01-environment.ps1
+       ├── profile/02-editor.ps1
+       ├── profile/03-aliases.ps1
+       ├── profile/04-functions.ps1
+       ├── profile/05-navigation.ps1
+       ├── profile/06-git.ps1
+       ├── profile/07-psreadline.ps1
+       ├── profile/08-completions.ps1
+       ├── profile/09-prompt.ps1
+       ├── profile/10-docker.ps1
+       └── profile/11-help.ps1
+       │
+       ▼
+Platform detection
+       │
+       ├── Windows → profile.d/windows.ps1
+       ├── Linux  → profile.d/linux.ps1
+       └── macOS  → profile.d/macos.ps1
        │
        ▼
 HETFSCustom.ps1
@@ -329,7 +435,19 @@ HETFSCustom.ps1
 Interactive PowerShell session
 ```
 
-### 6.1 Startup restrictions
+### 7.1 Platform selection
+
+The loader should use PowerShell 7 platform variables:
+
+- `$IsWindows`
+- `$IsLinux`
+- `$IsMacOS`
+
+Only the matching platform module should be loaded.
+
+If a platform module is missing, the shared profile should remain usable. The missing module should be reported through the profile's diagnostic mechanism.
+
+### 7.2 Startup restrictions
 
 Profile startup should not:
 
@@ -344,11 +462,11 @@ External tools may be detected or invoked when their associated profile function
 
 ---
 
-## 7. Personal Customization
+## 8. Personal Customization
 
 `HETFSCustom.ps1` provides a separate location for personal shell customization.
 
-It is intentionally kept outside the numbered managed runtime.
+It is intentionally kept outside the numbered managed runtime and outside the platform modules.
 
 Personal customization may include:
 
@@ -357,10 +475,11 @@ Personal customization may include:
 - Local command preferences.
 - Additional tool integrations.
 - Overrides of managed defaults.
+- Personal Windows, Linux, or macOS preferences.
 
 The managed profile should not overwrite this file during routine updates.
 
-The customization file should be loaded after the managed modules so that personal settings can take precedence where appropriate.
+The customization file should be loaded after the shared modules and matching platform module so that personal settings can take precedence where appropriate.
 
 Detailed customization guidance is maintained in:
 
@@ -368,7 +487,7 @@ Detailed customization guidance is maintained in:
 
 ---
 
-## 8. Tool Configuration Scripts
+## 9. Tool Configuration Scripts
 
 The `scripts/config-tools/` directory contains dedicated configuration scripts for external command-line tools and terminal applications.
 
@@ -402,7 +521,7 @@ The directory name is `config-tools`. Documentation and scripts should use this 
 
 ---
 
-## 9. Tool Installation Scripts
+## 10. Tool Installation Scripts
 
 The `scripts/install-tools/` directory contains scripts dedicated to installing or preparing external tools.
 
@@ -417,7 +536,7 @@ Tool installation scripts are separate from the PowerShell profile runtime becau
 
 They should not be invoked automatically during normal profile startup.
 
-### 9.1 Yazi alternate configuration
+### 10.1 Yazi alternate configuration
 
 The alternate Yazi configuration is managed using `YAZI_CONFIG_HOME`.
 
@@ -435,7 +554,7 @@ The installer should preserve an existing `YAZI_CONFIG_HOME` value when that is 
 
 ---
 
-## 10. Starship Configuration
+## 11. Starship Configuration
 
 The `starship/` directory contains Starship prompt configuration files.
 
@@ -455,13 +574,13 @@ The precise selection or merge behavior of these files should be defined by:
 
 ---
 
-## 11. Yazi Configuration
+## 12. Yazi Configuration
 
 The `yazi/` directory contains the project's Yazi file-manager configuration, plugins, flavors, and supporting assets.
 
 Yazi is maintained separately from the PowerShell profile because it has its own configuration formats, package system, plugin runtime, and application-specific behavior.
 
-### 11.1 Yazi root configuration files
+### 12.1 Yazi root configuration files
 
 The root of `yazi/` contains:
 
@@ -477,7 +596,7 @@ These files are maintained as part of the repository's Yazi configuration.
 
 The relationship between the root-level files and the files under `yazi/config/` should be documented according to the actual installation workflow. They should not be assumed to be interchangeable or automatically synchronized.
 
-### 11.2 Yazi configuration source
+### 12.2 Yazi configuration source
 
 The `yazi/config/` directory contains a separate set of configuration files:
 
@@ -496,7 +615,7 @@ The directory also contains:
 
 The root and `config/` copies should not be assumed to be interchangeable without verifying how the installation scripts use them.
 
-### 11.3 Yazi flavors
+### 12.3 Yazi flavors
 
 The `yazi/flavors/` directory contains flavor assets maintained by the project.
 
@@ -515,7 +634,7 @@ Its files include:
 
 Flavor assets control aspects of Yazi's appearance and may include theme definitions or supporting preview assets.
 
-### 11.4 Yazi plugins
+### 12.4 Yazi plugins
 
 The `yazi/plugins/` directory contains plugin implementations maintained or bundled with the repository.
 
@@ -567,7 +686,7 @@ The plugin inventory and usage details are documented in:
 
 `docs/yazi-plugins.md`
 
-### 11.5 Alternate configuration environment
+### 12.5 Alternate configuration environment
 
 The Yazi installation scripts prepare the alternate configuration environment using `YAZI_CONFIG_HOME`.
 
@@ -589,7 +708,7 @@ Detailed Yazi documentation is maintained in:
 
 ---
 
-## 12. DuckDB Configuration
+## 13. DuckDB Configuration
 
 The `duckdb/` directory contains the DuckDB configuration file.
 
@@ -607,7 +726,7 @@ This separation allows DuckDB-specific settings to evolve without changing the p
 
 ---
 
-## 13. Assets
+## 14. Assets
 
 The `assets/` directory contains project resources used by documentation and other repository content.
 
@@ -619,7 +738,7 @@ Assets should be referenced using repository-relative paths where appropriate.
 
 ---
 
-## 14. Documentation
+## 15. Documentation
 
 The `docs/` directory contains detailed project documentation.
 
@@ -640,7 +759,7 @@ It should provide a concise overview of the project, basic usage, and links to d
 
 ---
 
-## 15. Installation and Maintenance
+## 16. Installation and Maintenance
 
 Installation and maintenance operations are handled through explicit root-level and tool-specific scripts.
 
@@ -656,11 +775,19 @@ The project lifecycle should follow these general boundaries:
 
 The scripts should clearly distinguish between managed project files and user-owned configuration.
 
+The profile installation workflow should deploy:
+
+- `Microsoft.PowerShell_profile.ps1`
+- The managed `profile/` directory
+- The managed `profile.d/` directory
+
+The installed profile should resolve its runtime relative to the installed profile location rather than relying on the original repository path.
+
 Uninstallation should avoid deleting unrelated user data or personal configuration unless the user explicitly requests that behavior.
 
 ---
 
-## 16. Error Handling and Reliability
+## 17. Error Handling and Reliability
 
 All project scripts should use consistent error handling appropriate to their operation.
 
@@ -677,15 +804,17 @@ Recommended standards include:
 
 Scripts intended to be run independently should initialize their required variables and helpers or import shared functionality through an explicit mechanism.
 
+Profile modules should fail independently where possible. A missing optional tool or platform-specific integration should not prevent unrelated shared modules from loading.
+
 ---
 
-## 17. Configuration Ownership
+## 18. Configuration Ownership
 
 The project distinguishes between three primary configuration ownership categories.
 
 | Category | Examples | Ownership |
 |---|---|---|
-| Managed runtime | `profile/*.ps1` | Maintained by the project. |
+| Managed runtime | `profile/`, `profile.d/` | Maintained by the project. |
 | Managed application configuration | `starship/`, `yazi/`, `duckdb/` | Maintained by the project, subject to each application's configuration strategy. |
 | Personal customization | `HETFSCustom.ps1` and user-specific settings | Maintained by the user. |
 
@@ -697,13 +826,16 @@ Managed files may be updated through the project lifecycle scripts. Personal con
 
 ---
 
-## 18. Architectural Summary
+## 19. Architectural Summary
 
 The project uses a modular PowerShell configuration with a clear separation of responsibilities:
 
 - Root scripts manage project lifecycle operations.
 - `Microsoft.PowerShell_profile.ps1` provides the shell startup entry point.
-- The numbered `profile/` modules provide the managed interactive runtime.
+- The numbered `profile/` modules provide the shared managed interactive runtime.
+- `profile.d/windows.ps1` provides Windows-specific configuration.
+- `profile.d/linux.ps1` provides Linux-specific configuration.
+- `profile.d/macos.ps1` provides macOS-specific configuration.
 - `HETFSCustom.ps1` provides a separate personal customization layer.
 - `scripts/config-tools/` contains explicit configuration workflows for external tools.
 - `scripts/install-tools/` contains tool installation and dependency preparation scripts.
@@ -714,4 +846,4 @@ The project uses a modular PowerShell configuration with a clear separation of r
 - `assets/` stores project resources.
 - `docs/` contains architecture, usage, customization, and tool references.
 
-This structure keeps the PowerShell profile organized, separates startup from system modification, respects configuration ownership, and provides a maintainable foundation for future extensions.
+This structure keeps the PowerShell profile organized, separates shared functionality from operating-system-specific configuration, separates startup from system modification, respects configuration ownership, and provides a maintainable foundation for future extensions.

@@ -2,15 +2,27 @@
 
 ## Project Objective
 
-Complete `pwsh-config` as a modular, Windows-oriented PowerShell configuration that provides a stable installed profile, predictable startup, independent personal customization, and safe installation and removal.
+Complete `pwsh-config` as a modular, native PowerShell configuration that provides a stable installed profile, predictable startup, independent personal customization, and safe installation and removal.
 
 The project is currently working. The objective is to **audit, complete, and improve the existing implementation without breaking its working behavior**.
 
 The Git repository is the development and distribution source. PowerShell loads the installed profile from the user's PowerShell profile directory, not directly from the repository.
 
+The project uses a shared native PowerShell profile architecture with operating-system-specific extensions:
+
+- `profile/` contains shared PowerShell functionality.
+- `profile.d/windows.ps1` contains Windows-specific configuration.
+- `profile.d/linux.ps1` contains Linux-specific configuration.
+- `profile.d/macos.ps1` contains macOS-specific configuration.
+- `HETFSCustom.ps1` contains personal customization and overrides.
+
+The project is Windows-oriented, but the shared profile must remain compatible with PowerShell 7+ on Windows, Linux, and macOS wherever functionality is supported.
+
 The project must preserve its modular architecture while retaining the most useful productivity, customization, diagnostics, and system utility features from the previous profile.
 
 The legacy profile is a feature reference. Each feature must be audited individually and retained, redesigned, replaced by an external tool configuration, or intentionally dropped with a documented reason.
+
+Do not replace the current module structure with an alternative profile layout. Preserve existing filenames and responsibilities unless a change is explicitly approved.
 
 ---
 
@@ -47,6 +59,12 @@ Do not mark a feature PASS merely because it is mentioned in documentation.
 - [x] Create `HETFSCustom.ps1` only when it does not already exist.
 - [x] Preserve unrelated files under the user's PowerShell profile directory.
 - [ ] VERIFY the final installed layout against the current installer.
+- [ ] VERIFY the installed runtime includes the `profile.d/` directory.
+- [ ] VERIFY all platform modules are deployed when present in the repository.
+- [ ] VERIFY the installed loader resolves platform modules relative to the installed profile.
+- [ ] VERIFY platform modules are treated as managed files.
+- [ ] VERIFY updates preserve personal customization and unrelated platform files.
+- [ ] VERIFY installation does not deploy a second or alternative profile architecture.
 
 ### Profile entry point
 
@@ -60,12 +78,23 @@ Do not mark a feature PASS merely because it is mentioned in documentation.
 - [x] Avoid network access during normal startup.
 - [ ] IMPROVE missing-module diagnostics while allowing remaining modules to load.
 - [ ] VERIFY startup remains lightweight with optional tools unavailable.
+- [ ] VERIFY shared modules load before platform-specific configuration.
+- [ ] VERIFY platform detection selects exactly one matching file.
+- [ ] VERIFY Windows loads `profile.d/windows.ps1`.
+- [ ] VERIFY Linux loads `profile.d/linux.ps1`.
+- [ ] VERIFY macOS loads `profile.d/macos.ps1`.
+- [ ] VERIFY unsupported or unknown platform conditions are handled safely.
+- [ ] VERIFY missing platform files are reported without preventing shared modules from loading.
+- [ ] VERIFY `HETFSCustom.ps1` loads after shared and platform-specific modules.
+- [ ] VERIFY platform module errors are recorded in profile diagnostics.
 
 ---
 
 ## 2. Profile Module Architecture
 
-Maintain the numbered modular structure under `profile/`.
+Maintain the existing numbered modular structure under `profile/`.
+
+### Shared modules
 
 - [x] `00-core.ps1` — shared infrastructure and common helpers.
 - [x] `01-environment.ps1` — environment configuration.
@@ -79,6 +108,82 @@ Maintain the numbered modular structure under `profile/`.
 - [x] `09-prompt.ps1` — prompt initialization.
 - [x] `10-docker.ps1` — Docker integration.
 - [x] `11-help.ps1` — profile help and command discovery.
+
+The existing module names and responsibilities are the current architecture. Do not replace them with another numbered layout.
+
+### Platform-specific modules
+
+Use `profile.d/` for operating-system-specific configuration.
+
+- [ ] ADD `profile.d/windows.ps1` — Windows-specific configuration.
+- [ ] ADD `profile.d/linux.ps1` — Linux-specific configuration.
+- [ ] ADD `profile.d/macos.ps1` — macOS-specific configuration.
+- [ ] VERIFY each platform file contains only configuration appropriate to its operating system.
+- [ ] VERIFY exactly one platform file is loaded during startup.
+- [ ] VERIFY platform detection uses PowerShell 7 platform variables.
+- [ ] VERIFY platform files are optional and safely handled if missing.
+- [ ] VERIFY platform-specific commands are detected before use.
+- [ ] VERIFY shared modules do not contain unnecessary platform-specific behavior.
+
+### Shared module responsibilities
+
+Shared functionality belongs in `profile/`.
+
+- Environment variables and common PATH configuration.
+- Editor selection and fallback behavior.
+- Common aliases and utility functions.
+- Navigation and Git workflows.
+- PSReadLine and command completions.
+- Prompt initialization and shared prompt behavior.
+- Docker helpers and optional integration.
+- Profile help and command discovery.
+
+### Platform-specific responsibilities
+
+#### Windows — `profile.d/windows.ps1`
+
+- [ ] VERIFY Windows-specific environment variables.
+- [ ] VERIFY Windows-specific PATH entries.
+- [ ] VERIFY Windows Terminal integration.
+- [ ] VERIFY Windows application and executable paths.
+- [ ] VERIFY Windows-specific aliases and functions.
+- [ ] VERIFY Windows-only CLI integrations.
+- [ ] VERIFY Windows-specific system utilities.
+- [ ] VERIFY no Windows-only commands are loaded on Linux or macOS.
+
+#### Linux — `profile.d/linux.ps1`
+
+- [ ] VERIFY Linux-specific environment variables.
+- [ ] VERIFY Linux-specific PATH entries.
+- [ ] VERIFY Linux terminal integration.
+- [ ] VERIFY Linux-specific application and executable paths.
+- [ ] VERIFY Linux package-manager helpers if retained.
+- [ ] VERIFY Linux-specific aliases and functions.
+- [ ] VERIFY Linux-only CLI integrations.
+- [ ] VERIFY no Linux-only commands are loaded on Windows or macOS.
+
+#### macOS — `profile.d/macos.ps1`
+
+- [ ] VERIFY Homebrew environment initialization.
+- [ ] VERIFY macOS-specific environment variables.
+- [ ] VERIFY macOS-specific PATH entries.
+- [ ] VERIFY macOS application paths.
+- [ ] VERIFY macOS terminal integration.
+- [ ] VERIFY macOS-specific aliases and functions.
+- [ ] VERIFY macOS-only CLI integrations.
+- [ ] VERIFY no macOS-only commands are loaded on Windows or Linux.
+
+### Platform module standards
+
+- [ ] VERIFY platform files are safe to load only on their intended operating system.
+- [ ] VERIFY platform files do not duplicate shared functionality unnecessarily.
+- [ ] VERIFY platform files do not install or update external tools.
+- [ ] VERIFY platform files do not perform destructive maintenance.
+- [ ] VERIFY optional commands are checked before configuration.
+- [ ] VERIFY environment setup is repeatable.
+- [ ] VERIFY PATH additions do not create duplicate entries.
+- [ ] VERIFY platform-specific failures are recorded accurately.
+- [ ] VERIFY platform configuration remains separate from personal customization.
 
 ### Module standards
 
@@ -115,6 +220,8 @@ Maintain the numbered modular structure under `profile/`.
 - [ ] ADD a profile status command if not already available.
 - [ ] ADD optional tool availability diagnostics if not already available.
 - [ ] Ensure help includes commands restored from the legacy profile.
+- [ ] VERIFY platform module status is included in profile diagnostics.
+- [ ] VERIFY platform module failures can be inspected without restarting.
 
 ---
 
@@ -132,6 +239,11 @@ Maintain the numbered modular structure under `profile/`.
 - [ ] VERIFY customization errors are reported clearly.
 - [ ] VERIFY personal functions can intentionally replace or extend managed functions.
 - [ ] Document supported override patterns and naming conventions.
+- [ ] VERIFY personal customization loads after all shared modules.
+- [ ] VERIFY personal customization loads after the matching platform module.
+- [ ] VERIFY personal overrides can intentionally extend or replace shared functions.
+- [ ] VERIFY personal customization can add platform-specific preferences without modifying managed modules.
+- [ ] VERIFY customization remains independent of the repository.
 
 Documentation: `docs/HETFScustom.md`
 
@@ -366,6 +478,9 @@ For each legacy feature:
 - [ ] VERIFY repository and developer tools remain untouched.
 - [ ] Never remove the entire PowerShell profile directory.
 - [ ] VERIFY confirmation and removal reporting.
+- [ ] VERIFY only project-owned platform modules are removed.
+- [ ] VERIFY unrelated files in the installed profile directory are preserved.
+- [ ] VERIFY `HETFSCustom.ps1` remains untouched.
 
 ---
 
@@ -449,6 +564,9 @@ Maintain independent configuration scripts under `scripts/toots-config/`.
 - [ ] Document managed versus user-owned files.
 - [ ] Document startup versus maintenance operations.
 - [ ] Document legacy features retained, redesigned, or removed.
+- [ ] Document the shared `profile/` and platform-specific `profile.d/` responsibilities.
+- [ ] Document platform detection and module selection.
+- [ ] Document the custom profile loading order.
 
 ### Tool documentation
 
@@ -465,6 +583,7 @@ Maintain independent configuration scripts under `scripts/toots-config/`.
 - [ ] Document loading order and override behavior.
 - [ ] Document preservation during updates and uninstallation.
 - [ ] Document editor, prompt, aliases, functions, and update customization.
+- [ ] Document how to add platform-specific preferences without modifying managed modules.
 
 ### Maintenance
 
@@ -489,6 +608,10 @@ Maintain independent configuration scripts under `scripts/toots-config/`.
 - [ ] Test from a different repository location.
 - [ ] Test with optional tools missing.
 - [ ] Test without administrator privileges where supported.
+- [ ] Verify the installed `profile/` directory contains the expected shared modules.
+- [ ] Verify the installed `profile.d/` directory contains the expected platform modules.
+- [ ] Verify the installed loader uses the installed runtime location.
+- [ ] Verify installation does not depend on the repository's original location.
 
 ### Startup
 
@@ -502,6 +625,14 @@ Maintain independent configuration scripts under `scripts/toots-config/`.
 - [ ] Verify no destructive maintenance occurs.
 - [ ] Verify one optional integration failure does not block unrelated modules.
 - [ ] Verify diagnostics accurately report failures.
+- [ ] Test Windows platform module selection.
+- [ ] Test Linux platform module selection.
+- [ ] Test macOS platform module selection.
+- [ ] Verify only one platform module loads per session.
+- [ ] Verify missing platform modules do not prevent shared modules from loading.
+- [ ] Verify platform module errors are recorded.
+- [ ] Verify shared modules remain usable when optional platform integrations are unavailable.
+- [ ] Verify `HETFSCustom.ps1` loads last on each supported platform.
 
 ### Uninstallation
 
@@ -574,6 +705,14 @@ Maintain independent configuration scripts under `scripts/toots-config/`.
 - [ ] Document intentionally redesigned or removed features.
 - [ ] Verify startup remains lightweight and side-effect-free.
 - [ ] Ensure all PASS statuses have supporting source or test evidence.
+- [ ] Verify the existing numbered shared module structure remains intact.
+- [ ] Verify platform-specific configuration is separated into `profile.d/`.
+- [ ] Verify Windows, Linux, and macOS platform modules are implemented or intentionally deferred.
+- [ ] Verify exactly one platform module loads during startup.
+- [ ] Verify platform-specific configuration does not break shared functionality.
+- [ ] Verify personal customization loads after shared and platform modules.
+- [ ] Verify no alternative native profile architecture has been introduced.
+- [ ] Verify platform configuration is documented and tested.
 
 ---
 
@@ -588,4 +727,3 @@ The best legacy features should remain available, but they belong in the appropr
 Profile startup configures the shell. Maintenance commands maintain the system. Tool scripts configure external applications. Personal customization remains independent and protected.
 
 **Preserve what works. Verify before changing. Add only confirmed missing features.**
-
