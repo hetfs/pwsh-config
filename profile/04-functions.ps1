@@ -43,23 +43,88 @@ function Edit-Profile {
     [CmdletBinding()]
     param()
 
-    $ProfilePath = Get-ProfilePath -RelativePath 'Microsoft.PowerShell_profile.ps1'
+    # Use the shared path helper when it is available. Fall back to
+    # PowerShell's current-user/current-host profile path so this
+    # function does not fail because a helper module was not loaded.
+    $ProfilePath = $PROFILE
+
+    if (Get-Command -Name Get-ProfilePath -ErrorAction SilentlyContinue) {
+        try {
+            $ResolvedProfilePath = Get-ProfilePath -RelativePath 'Microsoft.PowerShell_profile.ps1'
+
+            if (-not [string]::IsNullOrWhiteSpace([string]$ResolvedProfilePath)) {
+                $ProfilePath = [string]$ResolvedProfilePath
+            }
+        }
+        catch {
+            Write-Verbose "Get-ProfilePath failed; using the active profile path. $($_.Exception.Message)"
+        }
+    }
 
     if (-not (Test-Path -LiteralPath $ProfilePath -PathType Leaf)) {
         throw "Profile entry point was not found: $ProfilePath"
     }
 
-    $Editor = Get-ProfileEditor
+    $Editor = $null
+
+    if (Get-Command -Name Get-ProfileEditor -ErrorAction SilentlyContinue) {
+        try {
+            $Editor = Get-ProfileEditor
+        }
+        catch {
+            Write-Verbose "Get-ProfileEditor failed; selecting an available editor. $($_.Exception.Message)"
+        }
+    }
+
+    if ($null -eq $Editor) {
+        $EditorCandidates = @()
+
+        foreach ($EnvironmentVariable in @('VISUAL', 'EDITOR')) {
+            $EnvironmentEditor = [Environment]::GetEnvironmentVariable($EnvironmentVariable)
+
+            if (-not [string]::IsNullOrWhiteSpace($EnvironmentEditor)) {
+                $EditorCandidates += $EnvironmentEditor
+            }
+        }
+
+        $EditorCandidates += @('nvim', 'vim', 'vi', 'notepad')
+
+        foreach ($Candidate in $EditorCandidates) {
+            $EditorCommand = Get-Command -Name $Candidate -ErrorAction SilentlyContinue
+
+            if ($null -ne $EditorCommand) {
+                $Editor = $EditorCommand
+                break
+            }
+        }
+    }
 
     if ($null -eq $Editor) {
         throw 'No supported profile editor is available.'
     }
 
+    if ($Editor -is [string]) {
+        $EditorCommand = Get-Command -Name $Editor -ErrorAction SilentlyContinue
+
+        if ($null -eq $EditorCommand) {
+            throw "The configured profile editor was not found: $Editor"
+        }
+
+        $Editor = $EditorCommand
+    }
+
     $EditorPath = if ($Editor.Source) {
         $Editor.Source
     }
+    elseif ($Editor.Path) {
+        $Editor.Path
+    }
     else {
         $Editor.Name
+    }
+
+    if ([string]::IsNullOrWhiteSpace([string]$EditorPath)) {
+        throw 'The profile editor could not be resolved to an executable.'
     }
 
     & $EditorPath $ProfilePath
@@ -110,8 +175,16 @@ function touch {
             }
 
             try {
-                if (Test-Path -LiteralPath $FilePath) {
-                    $Item = Get-Item -LiteralPath $FilePath -ErrorAction Stop
+                if ((Get-Location).Provider.Name -ne 'FileSystem') {
+                    throw 'touch requires a FileSystem location.'
+                }
+
+                $ResolvedPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath(
+                    $FilePath
+                )
+
+                if (Test-Path -LiteralPath $ResolvedPath) {
+                    $Item = Get-Item -LiteralPath $ResolvedPath -ErrorAction Stop
 
                     if ($Item.PSIsContainer) {
                         Write-Warning "Skipping directory: $FilePath"
@@ -122,19 +195,41 @@ function touch {
                         $Item.FullName,
                         'Update file timestamp'
                     )) {
-                        $Item.LastWriteTime = Get-Date
+                        [System.IO.File]::SetLastWriteTime(
+                            $Item.FullName,
+                            [DateTime]::Now
+                        )
                     }
                 }
                 else {
                     if ($PSCmdlet.ShouldProcess(
-                        $FilePath,
+                        $ResolvedPath,
                         'Create empty file'
                     )) {
-                        New-Item `
-                            -ItemType File `
-                            -Path $FilePath `
-                            -ErrorAction Stop |
-                            Out-Null
+                        $ParentPath = [System.IO.Path]::GetDirectoryName($ResolvedPath)
+
+                        if (
+                            -not [string]::IsNullOrWhiteSpace($ParentPath) -and
+                            -not (Test-Path -LiteralPath $ParentPath -PathType Container)
+                        ) {
+                            throw "Parent directory does not exist: $ParentPath"
+                        }
+
+                        # CreateNew is atomic and prevents overwriting a file
+                        # created by another process after the existence check.
+                        $Stream = [System.IO.File]::Open(
+                            $ResolvedPath,
+                            [System.IO.FileMode]::CreateNew,
+                            [System.IO.FileAccess]::Write,
+                            [System.IO.FileShare]::None
+                        )
+
+                        try {
+                            # The file is intentionally empty.
+                        }
+                        finally {
+                            $Stream.Dispose()
+                        }
                     }
                 }
             }
@@ -283,6 +378,12 @@ if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) {
             [switch]$Force
         )
 
+        $CurrentLocation = Get-Location
+
+        if ($CurrentLocation.Provider.Name -ne 'FileSystem') {
+            throw 'ZIP extraction requires a FileSystem location.'
+        }
+
         $Archive = Get-Item -LiteralPath $Path -ErrorAction Stop
 
         if ($Archive.PSIsContainer) {
@@ -293,6 +394,7 @@ if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) {
             throw "Expected a .zip archive: $Path"
         }
 
+        $ArchivePath = $Archive.FullName
         $Destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath(
             $DestinationPath
         )
@@ -330,7 +432,7 @@ if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) {
 
         if ($PSCmdlet.ShouldProcess(
             $Destination,
-            "$Action ($($Archive.FullName))"
+            "$Action ($ArchivePath)"
         )) {
             if (-not $DestinationExists) {
                 New-Item `
@@ -342,7 +444,7 @@ if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) {
             }
 
             $ExpandParameters = @{
-                LiteralPath     = $Archive.FullName
+                LiteralPath     = $ArchivePath
                 DestinationPath = $Destination
                 ErrorAction     = 'Stop'
             }
@@ -376,10 +478,17 @@ function Get-PublicIP {
     param()
 
     try {
-        Invoke-RestMethod `
+        $PublicIP = Invoke-RestMethod `
             -Uri 'https://api.ipify.org' `
+            -Method Get `
             -TimeoutSec 10 `
             -ErrorAction Stop
+
+        if ([string]::IsNullOrWhiteSpace([string]$PublicIP)) {
+            throw 'The IP lookup service returned an empty response.'
+        }
+
+        [string]$PublicIP
     }
     catch {
         Write-Error "Could not retrieve the public IP address: $($_.Exception.Message)"
@@ -444,7 +553,7 @@ function Get-SystemInfo {
         [PSCustomObject]@{
             ComputerName    = [Environment]::MachineName
             UserName        = [Environment]::UserName
-            OperatingSystem = [Environment]::OSVersion.Platform.ToString()
+            OperatingSystem = [System.Runtime.InteropServices.RuntimeInformation]::OSDescription
             OSVersion       = [Environment]::OSVersion.Version.ToString()
             Architecture    = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
             PowerShell      = $PSVersionTable.PSVersion.ToString()

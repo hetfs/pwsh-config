@@ -2,29 +2,102 @@
 
 <#
 .SYNOPSIS
-    Provides help, command discovery, and status diagnostics for the profile.
+    Provides profile help, command discovery, and local diagnostics.
 
 .DESCRIPTION
-    Defines commands for displaying profile help, discovering commands,
-    and checking profile modules, recorded load errors, command groups,
-    and optional external tools.
+    Keeps a complete documented command inventory while reporting only
+    commands currently available in the session. Module diagnostics use
+    the profile loader's state when available and never install tools or
+    access the network.
 
-    Design principles:
-      - Discover commands dynamically rather than maintaining stale lists.
-      - Display only commands that currently exist.
-      - Preserve existing commands and aliases.
-      - Avoid network access and installation during profile startup.
-      - Keep help and status output categorized and concise.
-      - Distinguish module-file presence from successful module loading.
-      - Treat optional tools as diagnostics, not profile failures.
+    This module is portable across Windows, Linux, and macOS.
 #>
+
+# ---------------------------------------------------------------------------
+# Inventory
+# ---------------------------------------------------------------------------
+
+$script:PwshProfileHelpModules = @(
+    '00-core.ps1'
+    '01-environment.ps1'
+    '02-editor.ps1'
+    '03-aliases.ps1'
+    '04-functions.ps1'
+    '05-navigation.ps1'
+    '06-git.ps1'
+    '07-psreadline.ps1'
+    '08-completions.ps1'
+    '09-prompt.ps1'
+    '10-eza.ps1'
+    '11-docker.ps1'
+    '12-bat.ps1'
+    '13-ripgrep.ps1'
+    '14-delta.ps1'
+    '15-fzf.ps1'
+    '16-zoxide.ps1'
+    '17-help.ps1'
+)
+
+# This catalog is intentionally complete. Do not delete entries merely
+# because a command is optional, platform-specific, or not loaded now.
+$script:PwshProfileHelpCommands = @(
+    [pscustomobject]@{ Name = 'Edit-Profile';        Description = 'Edit the PowerShell profile'; Group = 'CORE & UTILITIES'; Availability = 'Core' }
+    [pscustomobject]@{ Name = 'touch';               Description = 'Create a file'; Group = 'CORE & UTILITIES'; Availability = 'Core' }
+    [pscustomobject]@{ Name = 'Find-File';           Description = 'Search for files'; Group = 'CORE & UTILITIES'; Availability = 'Core' }
+    [pscustomobject]@{ Name = 'Remove-ToRecycleBin'; Description = 'Move files to the Windows Recycle Bin'; Group = 'CORE & UTILITIES'; Availability = 'Windows' }
+    [pscustomobject]@{ Name = 'Remove-ToTrash';       Description = 'Move files to the desktop Trash'; Group = 'CORE & UTILITIES'; Availability = 'Linux/macOS' }
+    [pscustomobject]@{ Name = 'Get-PublicIP';        Description = 'Retrieve the public IP address'; Group = 'CORE & UTILITIES'; Availability = 'Core' }
+    [pscustomobject]@{ Name = 'Get-Uptime';          Description = 'Display system uptime'; Group = 'CORE & UTILITIES'; Availability = 'Platform' }
+    [pscustomobject]@{ Name = 'Get-SystemInfo';      Description = 'Display system information'; Group = 'CORE & UTILITIES'; Availability = 'Platform' }
+    [pscustomobject]@{ Name = 'Clear-DnsCache';      Description = 'Clear the DNS cache'; Group = 'CORE & UTILITIES'; Availability = 'Platform' }
+    [pscustomobject]@{ Name = 'Start-AdminShell';    Description = 'Start an elevated shell'; Group = 'CORE & UTILITIES'; Availability = 'Platform' }
+
+    [pscustomobject]@{ Name = 'home';                Description = 'Navigate to the home directory'; Group = 'NAVIGATION'; Availability = 'Core' }
+    [pscustomobject]@{ Name = 'desktop';             Description = 'Navigate to the Desktop'; Group = 'NAVIGATION'; Availability = 'Core' }
+    [pscustomobject]@{ Name = 'documents';           Description = 'Navigate to Documents'; Group = 'NAVIGATION'; Availability = 'Core' }
+    [pscustomobject]@{ Name = 'downloads';           Description = 'Navigate to Downloads'; Group = 'NAVIGATION'; Availability = 'Core' }
+    [pscustomobject]@{ Name = 'temp';                Description = 'Navigate to the temporary directory'; Group = 'NAVIGATION'; Availability = 'Core' }
+    [pscustomobject]@{ Name = 'up';                  Description = 'Navigate to a parent directory'; Group = 'NAVIGATION'; Availability = 'Core' }
+    [pscustomobject]@{ Name = 'mkcd';                Description = 'Create and enter a directory'; Group = 'NAVIGATION'; Availability = 'Core' }
+    [pscustomobject]@{ Name = 'croot';               Description = 'Navigate to the project or Git root'; Group = 'NAVIGATION'; Availability = 'Core' }
+
+    [pscustomobject]@{ Name = 'gst';                 Description = 'Show Git status'; Group = 'GIT'; Availability = 'Optional' }
+    [pscustomobject]@{ Name = 'gbr';                 Description = 'List Git branches'; Group = 'GIT'; Availability = 'Optional' }
+    [pscustomobject]@{ Name = 'glog';                Description = 'Show Git log'; Group = 'GIT'; Availability = 'Optional' }
+    [pscustomobject]@{ Name = 'gdiff';               Description = 'Show Git diff'; Group = 'GIT'; Availability = 'Optional' }
+    [pscustomobject]@{ Name = 'gds';                 Description = 'Show staged Git changes'; Group = 'GIT'; Availability = 'Optional' }
+    [pscustomobject]@{ Name = 'groot';               Description = 'Navigate to the Git root'; Group = 'GIT'; Availability = 'Optional' }
+
+    [pscustomobject]@{ Name = 'd';                   Description = 'Run Docker commands'; Group = 'DOCKER'; Availability = 'Optional' }
+    [pscustomobject]@{ Name = 'dc';                  Description = 'Run Docker Compose'; Group = 'DOCKER'; Availability = 'Optional' }
+    [pscustomobject]@{ Name = 'dps';                 Description = 'List Docker containers'; Group = 'DOCKER'; Availability = 'Optional' }
+    [pscustomobject]@{ Name = 'dpsa';                Description = 'List all Docker containers'; Group = 'DOCKER'; Availability = 'Optional' }
+    [pscustomobject]@{ Name = 'dlog';                Description = 'Show Docker container logs'; Group = 'DOCKER'; Availability = 'Optional' }
+    [pscustomobject]@{ Name = 'dexec';               Description = 'Execute a command in a container'; Group = 'DOCKER'; Availability = 'Optional' }
+    [pscustomobject]@{ Name = 'dstart';              Description = 'Start a Docker container'; Group = 'DOCKER'; Availability = 'Optional' }
+    [pscustomobject]@{ Name = 'dstop';               Description = 'Stop a Docker container'; Group = 'DOCKER'; Availability = 'Optional' }
+    [pscustomobject]@{ Name = 'drestart';            Description = 'Restart a Docker container'; Group = 'DOCKER'; Availability = 'Optional' }
+    [pscustomobject]@{ Name = 'di';                  Description = 'List Docker images'; Group = 'DOCKER'; Availability = 'Optional' }
+    [pscustomobject]@{ Name = 'dclean';              Description = 'Clean unused Docker resources'; Group = 'DOCKER'; Availability = 'Optional' }
+
+    [pscustomobject]@{ Name = 'Get-ProfileHelp';     Description = 'Display this help'; Group = 'HELP & DISCOVERY'; Availability = 'Core' }
+    [pscustomobject]@{ Name = 'Find-ProfileCommand'; Description = 'Search available commands'; Group = 'HELP & DISCOVERY'; Availability = 'Core' }
+    [pscustomobject]@{ Name = 'Get-ProfileStatus';   Description = 'Show profile status and diagnostics'; Group = 'HELP & DISCOVERY'; Availability = 'Core' }
+    [pscustomobject]@{ Name = 'Get-ProfileEditor';   Description = 'Show the configured editor'; Group = 'HELP & DISCOVERY'; Availability = 'Core' }
+)
+
+$script:PwshProfileHelpAliases = @('g', 'lg', 'n', 'which', 'ph', 'pc', 'pss', 'd')
+$script:PwshProfileHelpTools = @(
+    'git', 'lazygit', 'nvim', 'eza', 'fzf', 'bat', 'fd', 'rg', 'delta',
+    'zoxide', 'starship', 'gsudo', 'curl', 'wget2', 'node', 'npm',
+    'python', 'py', 'docker'
+)
 
 function Get-ProfileHelp {
     <#
     .SYNOPSIS
-        Displays an overview of the custom PowerShell profile.
+        Displays profile help and the complete command inventory.
     #>
-
     [CmdletBinding()]
     param()
 
@@ -32,101 +105,13 @@ function Get-ProfileHelp {
         $script:PwshProfileDirectory
     }
     else {
-        $PSScriptRoot
+        Join-Path -Path $PSScriptRoot -ChildPath '.'
     }
-
-    $ProfileModules = @(
-        '00-core.ps1'
-        '01-environment.ps1'
-        '02-editor.ps1'
-        '03-aliases.ps1'
-        '04-functions.ps1'
-        '05-navigation.ps1'
-        '06-git.ps1'
-        '07-psreadline.ps1'
-        '08-completions.ps1'
-        '09-prompt.ps1'
-        '13-docker.ps1'
-        '14-help.ps1'
-    )
-
-    $ProfileCommands = @(
-        [pscustomobject]@{ Name = 'Edit-Profile';        Description = 'Edit the PowerShell profile' }
-        [pscustomobject]@{ Name = 'touch';               Description = 'Create a file' }
-        [pscustomobject]@{ Name = 'Find-File';           Description = 'Search for files' }
-        [pscustomobject]@{ Name = 'Remove-ToRecycleBin'; Description = 'Move files to the Recycle Bin' }
-        [pscustomobject]@{ Name = 'Get-PublicIP';        Description = 'Retrieve the public IP address' }
-        [pscustomobject]@{ Name = 'Get-Uptime';          Description = 'Display system uptime' }
-        [pscustomobject]@{ Name = 'Get-SystemInfo';      Description = 'Display system information' }
-        [pscustomobject]@{ Name = 'Clear-DnsCache';      Description = 'Clear the DNS cache' }
-        [pscustomobject]@{ Name = 'Start-AdminShell';    Description = 'Start an elevated shell' }
-
-        [pscustomobject]@{ Name = 'home';                Description = 'Navigate to the home directory' }
-        [pscustomobject]@{ Name = 'desktop';             Description = 'Navigate to the Desktop' }
-        [pscustomobject]@{ Name = 'documents';           Description = 'Navigate to Documents' }
-        [pscustomobject]@{ Name = 'downloads';           Description = 'Navigate to Downloads' }
-        [pscustomobject]@{ Name = 'temp';                Description = 'Navigate to the temporary directory' }
-        [pscustomobject]@{ Name = 'up';                  Description = 'Navigate to a parent directory' }
-        [pscustomobject]@{ Name = 'mkcd';                Description = 'Create and enter a directory' }
-        [pscustomobject]@{ Name = 'croot';               Description = 'Navigate to the project or Git root' }
-
-        [pscustomobject]@{ Name = 'gst';                 Description = 'Show Git status' }
-        [pscustomobject]@{ Name = 'gbr';                 Description = 'List Git branches' }
-        [pscustomobject]@{ Name = 'glog';                Description = 'Show Git log' }
-        [pscustomobject]@{ Name = 'gdiff';               Description = 'Show Git diff' }
-        [pscustomobject]@{ Name = 'gds';                 Description = 'Show staged Git changes' }
-        [pscustomobject]@{ Name = 'groot';               Description = 'Navigate to the Git root' }
-
-        [pscustomobject]@{ Name = 'dc';                  Description = 'Run Docker Compose' }
-        [pscustomobject]@{ Name = 'dps';                 Description = 'List Docker containers' }
-        [pscustomobject]@{ Name = 'dpsa';                Description = 'List all Docker containers' }
-        [pscustomobject]@{ Name = 'dlog';                Description = 'Show Docker container logs' }
-        [pscustomobject]@{ Name = 'dexec';               Description = 'Execute a command in a container' }
-        [pscustomobject]@{ Name = 'dstart';              Description = 'Start a Docker container' }
-        [pscustomobject]@{ Name = 'dstop';               Description = 'Stop a Docker container' }
-        [pscustomobject]@{ Name = 'drestart';            Description = 'Restart a Docker container' }
-        [pscustomobject]@{ Name = 'di';                  Description = 'List Docker images' }
-        [pscustomobject]@{ Name = 'dclean';              Description = 'Clean unused Docker resources' }
-
-        [pscustomobject]@{ Name = 'Get-ProfileHelp';     Description = 'Display this help' }
-        [pscustomobject]@{ Name = 'Find-ProfileCommand'; Description = 'Search available commands' }
-        [pscustomobject]@{ Name = 'Get-ProfileStatus';   Description = 'Show profile status and diagnostics' }
-        [pscustomobject]@{ Name = 'Get-ProfileEditor';   Description = 'Show the configured editor' }
-    )
-
-    $CommonAliases = @(
-        'g'
-        'lg'
-        'n'
-        'which'
-        'ph'
-        'pc'
-        'pss'
-        'd'
-    )
-
-    $ExternalTools = @(
-        'git'
-        'lazygit'
-        'nvim'
-        'eza'
-        'fzf'
-        'bat'
-        'fd'
-        'rg'
-        'delta'
-        'zoxide'
-        'starship'
-        'gsudo'
-        'curl'
-        'wget2'
-    )
 
     Write-Host ''
     Write-Host 'PowerShell Profile Help' -ForegroundColor Cyan
     Write-Host '=======================' -ForegroundColor Cyan
 
-    # QUICK COMMANDS
     Write-Host "`nQuick commands" -ForegroundColor Yellow
     Write-Host '  ph                 Display profile help'
     Write-Host '  pc <name>           Search for a command'
@@ -135,76 +120,54 @@ function Get-ProfileHelp {
     Write-Host '                     Search for an application'
     Write-Host '  pss                Display profile status'
 
-    # MODULES
-    Write-Host "`nProfile modules" -ForegroundColor Yellow
-
-    foreach ($Module in $ProfileModules) {
+    Write-Host "`nProfile modules (expected load order)" -ForegroundColor Yellow
+    foreach ($Module in $script:PwshProfileHelpModules) {
         $ModulePath = Join-Path -Path $ProfileDirectory -ChildPath $Module
-
-        $Status = if (Test-Path -LiteralPath $ModulePath -PathType Leaf) {
-            'Available'
-        }
-        else {
-            'Missing'
-        }
-
-        $Color = if ($Status -eq 'Available') {
-            'Green'
-        }
-        else {
-            'Red'
-        }
-
-        Write-Host ('  {0,-28} {1}' -f $Module, $Status) -ForegroundColor $Color
+        $Exists = Test-Path -LiteralPath $ModulePath -PathType Leaf
+        $Color = if ($Exists) { 'Green' } else { 'Red' }
+        $Status = if ($Exists) { 'Present' } else { 'Missing' }
+        Write-Host ('  {0,-24} {1}' -f $Module, $Status) -ForegroundColor $Color
     }
 
-    # ALIASES
+    Write-Host "`nProfile command inventory" -ForegroundColor Yellow
+    foreach ($GroupName in ($script:PwshProfileHelpCommands.Group | Select-Object -Unique)) {
+        Write-Host ('  {0}' -f $GroupName) -ForegroundColor Cyan
+        foreach ($Item in ($script:PwshProfileHelpCommands | Where-Object Group -eq $GroupName)) {
+            $Command = Get-Command -Name $Item.Name -ErrorAction SilentlyContinue | Select-Object -First 1
+            $Status = if ($Command) { 'Available' } else { "Not loaded ($($Item.Availability))" }
+            $Color = if ($Command) { 'Green' } elseif ($Item.Availability -eq 'Core') { 'Yellow' } else { 'DarkGray' }
+            Write-Host ('    {0,-24} {1,-24} {2}' -f $Item.Name, $Status, $Item.Description) -ForegroundColor $Color
+        }
+    }
+
     Write-Host "`nCommon aliases" -ForegroundColor Yellow
-
-    foreach ($AliasName in $CommonAliases) {
-        $AliasCommand = Get-Command -Name $AliasName -CommandType Alias -ErrorAction SilentlyContinue
-
+    foreach ($AliasName in $script:PwshProfileHelpAliases) {
+        $AliasCommand = Get-Command -Name $AliasName -CommandType Alias -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($AliasCommand) {
             Write-Host ('  {0,-12} {1}' -f $AliasName, $AliasCommand.Definition)
         }
     }
 
-    # PROFILE FUNCTIONS
-    Write-Host "`nProfile functions" -ForegroundColor Yellow
-
-    foreach ($ProfileCommand in $ProfileCommands) {
-        $FunctionCommand = Get-Command -Name $ProfileCommand.Name -CommandType Function -ErrorAction SilentlyContinue
-
-        if ($FunctionCommand) {
-            Write-Host ('  {0,-24} {1}' -f $ProfileCommand.Name, $ProfileCommand.Description)
-        }
-    }
-
-    # OPTIONAL TOOLS
-    Write-Host "`nOptional external tools" -ForegroundColor Yellow
-
-    foreach ($Tool in $ExternalTools) {
-        if (Get-Command -Name $Tool -ErrorAction SilentlyContinue) {
+    Write-Host "`nAvailable optional external tools" -ForegroundColor Yellow
+    foreach ($Tool in $script:PwshProfileHelpTools) {
+        $ToolCommand = Get-Command -Name $Tool -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($ToolCommand) {
             Write-Host ('  {0}' -f $Tool) -ForegroundColor Green
         }
     }
-
     Write-Host ''
 }
 
 function Get-ProfileStatus {
     <#
     .SYNOPSIS
-        Displays categorized PowerShell profile status.
+        Displays profile loader, module, command, and optional-tool status.
 
     .DESCRIPTION
-        Reports profile directory, module files, recorded load errors,
-        profile command groups, and optional external tools.
-
-        Performs local checks only. It does not install tools,
-        modify configuration, or access the network.
+        Performs local-only diagnostics. Missing optional tools and
+        platform-specific commands are informational and do not alone
+        change the overall profile status to REVIEW.
     #>
-
     [CmdletBinding()]
     param()
 
@@ -212,286 +175,154 @@ function Get-ProfileStatus {
         $script:PwshProfileDirectory
     }
     else {
-        $PSScriptRoot
+        Join-Path -Path $PSScriptRoot -ChildPath '.'
     }
-
-    $ProfileModules = @(
-        '00-core.ps1'
-        '01-environment.ps1'
-        '02-editor.ps1'
-        '03-aliases.ps1'
-        '04-functions.ps1'
-        '05-navigation.ps1'
-        '06-git.ps1'
-        '07-psreadline.ps1'
-        '08-completions.ps1'
-        '09-prompt.ps1'
-        '10-docker.ps1'
-        '11-help.ps1'
-    )
-
-    $CommandGroups = @(
-        @{
-            Name     = 'CORE & UTILITIES'
-            Commands = @(
-                'Edit-Profile'
-                'touch'
-                'Find-File'
-                'Remove-ToRecycleBin'
-                'Get-PublicIP'
-                'Get-Uptime'
-                'Get-SystemInfo'
-                'Clear-DnsCache'
-                'Start-AdminShell'
-            )
-        }
-        @{
-            Name     = 'NAVIGATION'
-            Commands = @(
-                'home'
-                'desktop'
-                'documents'
-                'downloads'
-                'temp'
-                'up'
-                'mkcd'
-                'croot'
-            )
-        }
-        @{
-            Name     = 'GIT'
-            Commands = @(
-                'gst'
-                'gbr'
-                'glog'
-                'gdiff'
-                'gds'
-                'groot'
-            )
-        }
-        @{
-            Name     = 'DOCKER'
-            Commands = @(
-                'd'
-                'dc'
-                'dps'
-                'dpsa'
-                'dlog'
-                'dexec'
-                'dstart'
-                'dstop'
-                'drestart'
-                'di'
-                'dclean'
-            )
-        }
-        @{
-            Name     = 'HELP & DISCOVERY'
-            Commands = @(
-                'Get-ProfileHelp'
-                'Find-ProfileCommand'
-                'Get-ProfileStatus'
-                'ph'
-                'pc'
-                'pss'
-            )
-        }
-    )
-
-    $ToolGroups = @(
-        @{
-            Name  = 'DEVELOPMENT'
-            Tools = @('git', 'lazygit', 'nvim', 'node', 'npm', 'python', 'py')
-        }
-        @{
-            Name  = 'SEARCH & FILES'
-            Tools = @('eza', 'fzf', 'bat', 'fd', 'rg', 'delta')
-        }
-        @{
-            Name  = 'SHELL & PROMPT'
-            Tools = @('zoxide', 'starship', 'gsudo')
-        }
-        @{
-            Name  = 'NETWORK'
-            Tools = @('curl', 'wget2')
-        }
-        @{
-            Name  = 'CONTAINERS'
-            Tools = @('docker')
-        }
-    )
 
     Write-Host ''
     Write-Host 'PowerShell Profile Status' -ForegroundColor Cyan
     Write-Host '=========================' -ForegroundColor Cyan
 
-    # PROFILE
     Write-Host "`nPROFILE" -ForegroundColor Yellow
-    Write-Host ('  Path: {0}' -f $ProfileDirectory)
+    Write-Host ('  Profile module directory: {0}' -f $ProfileDirectory)
+    $DirectoryExists = Test-Path -LiteralPath $ProfileDirectory -PathType Container
+    Write-Host ('  Directory: {0}' -f $(if ($DirectoryExists) { 'Available' } else { 'Missing' })) -ForegroundColor $(if ($DirectoryExists) { 'Green' } else { 'Red' })
 
-    if (Test-Path -LiteralPath $ProfileDirectory -PathType Container) {
-        Write-Host '  Directory: Available' -ForegroundColor Green
-    }
-    else {
-        Write-Host '  Directory: Missing' -ForegroundColor Red
+    $LoadedModules = @()
+    $SkippedModules = @()
+    $FailedModules = @()
+    foreach ($StateName in @('PwshProfileLoadedModules', 'PwshProfileSkippedModules', 'PwshProfileFailedModules')) {
+        $StateVariable = Get-Variable -Name $StateName -Scope Script -ErrorAction SilentlyContinue
+        if ($StateVariable) {
+            switch ($StateName) {
+                'PwshProfileLoadedModules'  { $LoadedModules = @($StateVariable.Value) }
+                'PwshProfileSkippedModules' { $SkippedModules = @($StateVariable.Value) }
+                'PwshProfileFailedModules' { $FailedModules = @($StateVariable.Value) }
+            }
+        }
     }
 
-    # MODULE FILES
     Write-Host "`nMODULES" -ForegroundColor Yellow
-
     $MissingModules = @()
-
-    foreach ($Module in $ProfileModules) {
+    foreach ($Module in $script:PwshProfileHelpModules) {
         $ModulePath = Join-Path -Path $ProfileDirectory -ChildPath $Module
+        $Exists = Test-Path -LiteralPath $ModulePath -PathType Leaf
+        $Loaded = $Module -in $LoadedModules
+        $Failed = $Module -in $FailedModules
+        $Skipped = $Module -in $SkippedModules
+        if (-not $Exists) { $MissingModules += $Module }
 
-        if (Test-Path -LiteralPath $ModulePath -PathType Leaf) {
-            Write-Host ('  [OK]      {0}' -f $Module) -ForegroundColor Green
+        if ($Failed) {
+            $Status = 'FAILED'; $Color = 'Red'
+        }
+        elseif ($Loaded) {
+            $Status = 'LOADED'; $Color = 'Green'
+        }
+        elseif ($Skipped) {
+            $Status = 'SKIPPED'; $Color = 'Yellow'
+        }
+        elseif ($Exists) {
+            $Status = 'PRESENT / NOT REPORTED LOADED'; $Color = 'DarkYellow'
         }
         else {
-            Write-Host ('  [MISSING] {0}' -f $Module) -ForegroundColor Red
-            $MissingModules += $Module
+            $Status = 'MISSING'; $Color = 'Red'
         }
+        Write-Host ('  {0,-24} {1}' -f $Module, $Status) -ForegroundColor $Color
     }
 
-    $PresentModuleCount = $ProfileModules.Count - $MissingModules.Count
+    Write-Host "`nPLATFORM & PERSONAL CUSTOMIZATION" -ForegroundColor Yellow
+    $PlatformNameVariable = Get-Variable -Name PwshProfilePlatform -Scope Script -ErrorAction SilentlyContinue
+    $PlatformStatusVariable = Get-Variable -Name PwshProfilePlatformStatus -Scope Script -ErrorAction SilentlyContinue
+    $CustomizationStatusVariable = Get-Variable -Name PwshProfileCustomizationStatus -Scope Script -ErrorAction SilentlyContinue
+    $PlatformName = if ($PlatformNameVariable) { $PlatformNameVariable.Value } else { 'Unknown (loader state unavailable)' }
+    $PlatformStatus = if ($PlatformStatusVariable) { $PlatformStatusVariable.Value } else { 'Not reported' }
+    $CustomizationStatus = if ($CustomizationStatusVariable) { $CustomizationStatusVariable.Value } else { 'Not reported' }
+    Write-Host ('  Platform: {0} ({1})' -f $PlatformName, $PlatformStatus)
+    Write-Host ('  HETFSCustom.ps1: {0}' -f $CustomizationStatus)
 
-    Write-Host ('  Files present: {0}/{1}' -f $PresentModuleCount, $ProfileModules.Count)
-
-    # LOAD ERRORS
     Write-Host "`nLOAD ERRORS" -ForegroundColor Yellow
-
-    $LoadErrors = @()
-    $LoadErrorVariable = Get-Variable -Name PwshProfileLoadErrors -Scope Script -ErrorAction SilentlyContinue
-
-    if ($LoadErrorVariable) {
-        $LoadErrors = @($LoadErrorVariable.Value)
-    }
-
-    $LoadErrors = @(
-        $LoadErrors | Where-Object { $null -ne $_ }
-    )
-
+    $LoadErrorsVariable = Get-Variable -Name PwshProfileLoadErrors -Scope Script -ErrorAction SilentlyContinue
+    $LoadErrors = if ($LoadErrorsVariable) { @($LoadErrorsVariable.Value | Where-Object { $null -ne $_ }) } else { @() }
     if ($LoadErrors.Count -eq 0) {
         Write-Host '  No recorded profile load errors.' -ForegroundColor Green
     }
     else {
-        Write-Host ('  {0} error(s) recorded:' -f $LoadErrors.Count) -ForegroundColor Red
-
         foreach ($LoadError in $LoadErrors) {
             Write-Host ('  - {0}' -f $LoadError) -ForegroundColor Red
         }
     }
 
-    # PROFILE COMMAND GROUPS
-    Write-Host "`nCOMMAND GROUPS" -ForegroundColor Yellow
-
-    $MissingCommandCount = 0
-
-    foreach ($Group in $CommandGroups) {
-        $AvailableCommands = @()
-
-        foreach ($CommandName in $Group.Commands) {
-            if (Get-Command -Name $CommandName -ErrorAction SilentlyContinue) {
-                $AvailableCommands += $CommandName
-            }
+    $LoadWarningsVariable = Get-Variable -Name PwshProfileLoadWarnings -Scope Script -ErrorAction SilentlyContinue
+    $LoadWarnings = if ($LoadWarningsVariable) { @($LoadWarningsVariable.Value | Where-Object { $null -ne $_ }) } else { @() }
+    if ($LoadWarnings.Count -gt 0) {
+        Write-Host ('  Recorded loader warnings: {0}' -f $LoadWarnings.Count) -ForegroundColor Yellow
+        foreach ($LoadWarning in $LoadWarnings) {
+            Write-Host ('  - {0}' -f $LoadWarning) -ForegroundColor DarkYellow
         }
+    }
 
-        $MissingCommands = @(
-            $Group.Commands | Where-Object {
-                $_ -notin $AvailableCommands
-            }
-        )
+    Write-Host "`nCOMMAND GROUPS" -ForegroundColor Yellow
+    $MissingCoreCommands = @()
+    foreach ($GroupName in ($script:PwshProfileHelpCommands.Group | Select-Object -Unique)) {
+        $GroupItems = @($script:PwshProfileHelpCommands | Where-Object Group -eq $GroupName)
+        $AvailableItems = @($GroupItems | Where-Object { Get-Command -Name $_.Name -ErrorAction SilentlyContinue })
+        $MissingItems = @($GroupItems | Where-Object { -not (Get-Command -Name $_.Name -ErrorAction SilentlyContinue) })
+        $CoreMissing = @($MissingItems | Where-Object Availability -eq 'Core')
+        $MissingCoreCommands += $CoreMissing.Name
+        $Color = if ($MissingItems.Count -eq 0) { 'Green' } elseif ($CoreMissing.Count -gt 0) { 'Yellow' } else { 'DarkYellow' }
+        Write-Host ('  {0,-22} {1}/{2} available' -f $GroupName, $AvailableItems.Count, $GroupItems.Count) -ForegroundColor $Color
+        if ($MissingItems.Count -gt 0) {
+            $Details = @($MissingItems | ForEach-Object { '{0} [{1}]' -f $_.Name, $_.Availability })
+            Write-Host ('    Not currently available: {0}' -f ($Details -join ', ')) -ForegroundColor DarkYellow
+        }
+    }
 
-        $MissingCommandCount += $MissingCommands.Count
-
-        $Color = if ($MissingCommands.Count -eq 0) {
-            'Green'
+    Write-Host "`nOPTIONAL EXTERNAL TOOLS" -ForegroundColor Yellow
+    $AvailableToolCount = 0
+    foreach ($Tool in $script:PwshProfileHelpTools) {
+        $ToolCommand = Get-Command -Name $Tool -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($ToolCommand) {
+            $AvailableToolCount++
+            Write-Host ('  [OK]      {0}' -f $Tool) -ForegroundColor Green
         }
         else {
-            'Yellow'
-        }
-
-        Write-Host ('  {0,-22} {1}/{2}' -f $Group.Name, $AvailableCommands.Count, $Group.Commands.Count) -ForegroundColor $Color
-
-        if ($MissingCommands.Count -gt 0) {
-            Write-Host ('    Missing: {0}' -f ($MissingCommands -join ', ')) -ForegroundColor DarkYellow
+            Write-Host ('  [OPTIONAL] {0} not found' -f $Tool) -ForegroundColor DarkYellow
         }
     }
 
-    # OPTIONAL TOOLS
-    Write-Host "`nOPTIONAL TOOLS" -ForegroundColor Yellow
-
-    $MissingTools = @()
-    $AvailableToolCount = 0
-    $TotalToolCount = 0
-
-    foreach ($Group in $ToolGroups) {
-        Write-Host ('  {0}' -f $Group.Name) -ForegroundColor Cyan
-
-        foreach ($Tool in $Group.Tools) {
-            $TotalToolCount++
-
-            $ToolCommand = Get-Command -Name $Tool -ErrorAction SilentlyContinue
-
-            if ($ToolCommand) {
-                $AvailableToolCount++
-                Write-Host ('    [OK]      {0}' -f $Tool) -ForegroundColor Green
-            }
-            else {
-                $MissingTools += $Tool
-                Write-Host ('    [MISSING] {0}' -f $Tool) -ForegroundColor DarkYellow
-            }
-        }
-    }
-
-    # SUMMARY
     Write-Host "`nSUMMARY" -ForegroundColor Yellow
-
     $SummaryStatus = if (
-        $MissingModules.Count -eq 0 -and
-        $LoadErrors.Count -eq 0 -and
-        $MissingCommandCount -eq 0
-    ) {
-        'OK'
-    }
-    else {
-        'REVIEW'
-    }
-
-    $SummaryColor = if ($SummaryStatus -eq 'OK') {
-        'Green'
-    }
-    else {
-        'Yellow'
-    }
-
+        -not $DirectoryExists -or
+        $MissingModules.Count -gt 0 -or
+        $FailedModules.Count -gt 0 -or
+        $LoadErrors.Count -gt 0 -or
+        $MissingCoreCommands.Count -gt 0
+    ) { 'REVIEW' } else { 'OK' }
+    $SummaryColor = if ($SummaryStatus -eq 'OK') { 'Green' } else { 'Yellow' }
     Write-Host ('  Status: {0}' -f $SummaryStatus) -ForegroundColor $SummaryColor
     Write-Host ('  Missing module files: {0}' -f $MissingModules.Count)
+    Write-Host ('  Failed modules: {0}' -f $FailedModules.Count)
     Write-Host ('  Recorded load errors: {0}' -f $LoadErrors.Count)
-    Write-Host ('  Missing profile commands: {0}' -f $MissingCommandCount)
-    Write-Host ('  Optional tools available: {0}/{1}' -f $AvailableToolCount, $TotalToolCount)
-    Write-Host ('  Optional tools missing: {0}' -f $MissingTools.Count)
-    Write-Host '  Note: module file presence does not confirm successful loading.'
+    Write-Host ('  Missing core commands: {0}' -f $MissingCoreCommands.Count)
+    Write-Host ('  Optional tools available: {0}/{1}' -f $AvailableToolCount, $script:PwshProfileHelpTools.Count)
+    Write-Host '  Module file presence alone does not confirm successful loading.'
     Write-Host ''
 }
 
 function Find-ProfileCommand {
     <#
     .SYNOPSIS
-        Searches for commands available in the current session.
+        Searches commands available in the current session.
 
     .DESCRIPTION
-        Searches command names and definitions, including functions,
-        aliases, cmdlets, scripts, and external applications.
-
-        By default, returns the effective command. Use -All to include
-        duplicate or shadowed commands with the same name.
+        Searches command names and definitions across functions, aliases,
+        cmdlets, scripts, and external applications. By default, returns
+        the effective command; -All includes duplicate or shadowed names.
 
     .PARAMETER Name
-        The command name or wildcard pattern to search for.
+        Command name or wildcard pattern.
 
     .PARAMETER CommandType
-        Restricts the search to one or more command types.
+        Restricts results to one or more command types.
 
     .PARAMETER All
         Includes duplicate or shadowed commands.
@@ -505,7 +336,6 @@ function Find-ProfileCommand {
     .EXAMPLE
         pc git -All
     #>
-
     [CmdletBinding()]
     param(
         [Parameter(Mandatory, Position = 0)]
@@ -523,11 +353,9 @@ function Find-ProfileCommand {
         Name        = $Name
         ErrorAction = 'SilentlyContinue'
     }
-
     if ($PSBoundParameters.ContainsKey('CommandType')) {
         $SearchParameters.CommandType = $CommandType
     }
-
     if ($All) {
         $SearchParameters.All = $true
     }
@@ -537,26 +365,13 @@ function Find-ProfileCommand {
         Select-Object Name, CommandType, Source, Definition
 }
 
-# Register short interactive aliases without replacing existing commands.
-$ProfileHelpAliases = @(
-    @{
-        Name   = 'ph'
-        Target = 'Get-ProfileHelp'
-    }
-    @{
-        Name   = 'pc'
-        Target = 'Find-ProfileCommand'
-    }
-    @{
-        Name   = 'pss'
-        Target = 'Get-ProfileStatus'
-    }
-)
-
-foreach ($ProfileHelpAlias in $ProfileHelpAliases) {
-    $ExistingCommand = Get-Command -Name $ProfileHelpAlias.Name -ErrorAction SilentlyContinue
-
-    if (-not $ExistingCommand) {
-        Set-Alias -Name $ProfileHelpAlias.Name -Value $ProfileHelpAlias.Target -Scope Global
+# Register help aliases only when their names are not already in use.
+foreach ($AliasDefinition in @(
+    @{ Name = 'ph'; Target = 'Get-ProfileHelp' }
+    @{ Name = 'pc'; Target = 'Find-ProfileCommand' }
+    @{ Name = 'pss'; Target = 'Get-ProfileStatus' }
+)) {
+    if (-not (Get-Command -Name $AliasDefinition.Name -ErrorAction SilentlyContinue)) {
+        Set-Alias -Name $AliasDefinition.Name -Value $AliasDefinition.Target -Scope Global
     }
 }
