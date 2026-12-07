@@ -33,9 +33,13 @@ if (-not (Get-Command -Name 'Invoke-PwshConfigDockerCommand' -ErrorAction Silent
             [string[]]$Arguments
         )
 
+        # Request an external application specifically so an alias or function
+        # named 'docker' cannot redirect these profile shortcuts.
         $DockerCommand = Get-Command `
             -Name 'docker' `
-            -ErrorAction SilentlyContinue
+            -CommandType Application `
+            -ErrorAction SilentlyContinue |
+            Select-Object -First 1
 
         if (-not $DockerCommand) {
             Write-Warning 'Docker CLI was not found. Install Docker and ensure it is available in PATH.'
@@ -43,13 +47,17 @@ if (-not (Get-Command -Name 'Invoke-PwshConfigDockerCommand' -ErrorAction Silent
         }
 
         try {
-            & $DockerCommand @Arguments
+            $DockerPath = $DockerCommand.Source
+
+            if ([string]::IsNullOrWhiteSpace($DockerPath)) {
+                & $DockerCommand @Arguments
+            }
+            else {
+                & $DockerPath @Arguments
+            }
         }
         catch {
-            Write-Warning (
-                'Unable to invoke Docker: ' +
-                $_.Exception.Message
-            )
+            Write-Warning ('Unable to invoke Docker: ' + $_.Exception.Message)
         }
     }
 }
@@ -75,9 +83,7 @@ function Register-ProfileDockerFunction {
         return
     }
 
-    Set-Item `
-        -Path "Function:Global:$Name" `
-        -Value $ScriptBlock
+    Set-Item -Path "Function:Global:$Name" -Value $ScriptBlock
 }
 
 # ---------------------------------------------------------------------------
@@ -85,10 +91,7 @@ function Register-ProfileDockerFunction {
 # ---------------------------------------------------------------------------
 
 if (-not (Get-Command -Name 'd' -ErrorAction SilentlyContinue)) {
-    Set-Alias `
-        -Name 'd' `
-        -Value 'docker' `
-        -Scope Global
+    Set-Alias -Name 'd' -Value 'docker' -Scope Global
 }
 
 # ---------------------------------------------------------------------------
@@ -226,6 +229,5 @@ Register-ProfileDockerFunction -Name 'dclean' -ScriptBlock {
 # Cleanup registration helper
 # ---------------------------------------------------------------------------
 
-Remove-Item `
-    -Path 'Function:\Register-ProfileDockerFunction' `
-    -ErrorAction SilentlyContinue
+Remove-Item -Path 'Function:\Register-ProfileDockerFunction' -ErrorAction SilentlyContinue
+

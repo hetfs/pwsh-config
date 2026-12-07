@@ -63,7 +63,12 @@ function Remove-ToRecycleBin {
             throw 'Remove-ToRecycleBin is supported only on Windows.'
         }
 
-        Add-Type -AssemblyName Microsoft.VisualBasic -ErrorAction Stop
+        try {
+            Add-Type -AssemblyName Microsoft.VisualBasic -ErrorAction Stop
+        }
+        catch {
+            throw "Could not load Microsoft.VisualBasic for Recycle Bin operations: $($_.Exception.Message)"
+        }
     }
 
     process {
@@ -240,6 +245,7 @@ function Clear-DnsCache {
     try {
         $DnsCommand = Get-Command `
             -Name Clear-DnsClientCache `
+            -CommandType Cmdlet `
             -ErrorAction SilentlyContinue
 
         if ($null -ne $DnsCommand) {
@@ -318,3 +324,4 @@ function Start-AdminShell {
         -WorkingDirectory $WorkingDirectory `
         -Verb RunAs
 }
+

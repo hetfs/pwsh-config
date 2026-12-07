@@ -26,7 +26,15 @@ if ([string]::IsNullOrWhiteSpace($env:EZA_CONFIG_DIR)) {
     $EzaConfigDirectory = Join-Path -Path $HOME -ChildPath '.config'
     $EzaConfigDirectory = Join-Path -Path $EzaConfigDirectory -ChildPath 'eza'
 
-    $env:EZA_CONFIG_DIR = $EzaConfigDirectory
+    try {
+        $env:EZA_CONFIG_DIR = $EzaConfigDirectory
+    }
+    catch {
+        Write-Verbose (
+            'Unable to set the process EZA_CONFIG_DIR variable: ' +
+            $_.Exception.Message
+        )
+    }
 }
 
 # Preserve existing LS_COLORS and EZA_COLORS values.
@@ -49,10 +57,15 @@ function Test-PwshConfigEzaAvailable {
 function Invoke-PwshConfigEza {
     [CmdletBinding()]
     param(
+        [Parameter(Position = 0)]
+        [AllowEmptyCollection()]
         [string[]]$EzaArguments = @()
     )
 
-    $EzaCommand = Get-Command -Name 'eza' -CommandType Application -ErrorAction SilentlyContinue |
+    $EzaCommand = Get-Command `
+        -Name 'eza' `
+        -CommandType Application `
+        -ErrorAction SilentlyContinue |
         Select-Object -First 1
 
     if (-not $EzaCommand) {
@@ -60,7 +73,7 @@ function Invoke-PwshConfigEza {
         return
     }
 
-    & $EzaCommand.Path @EzaArguments
+    & $EzaCommand.Source @EzaArguments
 }
 
 # ---------------------------------------------------------------------------
@@ -70,12 +83,14 @@ function Invoke-PwshConfigEza {
 $EzaAvailable = Test-PwshConfigEzaAvailable
 
 if ($EzaAvailable) {
-
     # Replace only PowerShell's built-in ls alias.
     # Preserve user-defined functions, aliases, and external commands.
     $LsAlias = Get-Alias -Name 'ls' -ErrorAction SilentlyContinue
 
-    if ($LsAlias -and $LsAlias.Definition -in @('Get-ChildItem', 'gci')) {
+    if (
+        $LsAlias -and
+        $LsAlias.Definition -in @('Get-ChildItem', 'gci')
+    ) {
         Remove-Item -Path 'Alias:\ls' -Force -ErrorAction SilentlyContinue
     }
 
@@ -162,12 +177,15 @@ if (-not (Get-Command -Name 'eza-info' -ErrorAction SilentlyContinue)) {
             Write-Host 'Theme file:      Configuration directory not set'
         }
 
-        $EzaCommand = Get-Command -Name 'eza' -CommandType Application -ErrorAction SilentlyContinue |
+        $EzaCommand = Get-Command `
+            -Name 'eza' `
+            -CommandType Application `
+            -ErrorAction SilentlyContinue |
             Select-Object -First 1
 
         if ($EzaCommand) {
-            Write-Host "Executable:      $($EzaCommand.Path)"
-            & $EzaCommand.Path --version
+            Write-Host "Executable:      $($EzaCommand.Source)"
+            & $EzaCommand.Source --version
         }
         else {
             Write-Warning 'eza is not installed or is not available on PATH.'
@@ -185,7 +203,10 @@ if (-not (Get-Command -Name 'eza-test' -ErrorAction SilentlyContinue)) {
         [CmdletBinding()]
         param()
 
-        $EzaCommand = Get-Command -Name 'eza' -CommandType Application -ErrorAction SilentlyContinue |
+        $EzaCommand = Get-Command `
+            -Name 'eza' `
+            -CommandType Application `
+            -ErrorAction SilentlyContinue |
             Select-Object -First 1
 
         if (-not $EzaCommand) {
@@ -195,7 +216,7 @@ if (-not (Get-Command -Name 'eza-test' -ErrorAction SilentlyContinue)) {
 
         Write-Host 'Checking eza version...'
 
-        & $EzaCommand.Path --version
+        & $EzaCommand.Source --version
 
         if ($LASTEXITCODE -ne 0) {
             Write-Warning 'eza version check failed.'
@@ -204,7 +225,7 @@ if (-not (Get-Command -Name 'eza-test' -ErrorAction SilentlyContinue)) {
 
         Write-Host 'Testing directory listing...'
 
-        & $EzaCommand.Path --color=never --icons=never .
+        & $EzaCommand.Source --color=never --icons=never .
 
         if ($LASTEXITCODE -eq 0) {
             Write-Host 'eza test: PASS'
@@ -226,3 +247,4 @@ Remove-Variable -Name @(
     'LsAlias',
     'ThemeFile'
 ) -ErrorAction SilentlyContinue
+

@@ -1,165 +1,214 @@
 #Requires -Version 7.0
 
-# profile/13-bat.ps1
-# Shared BAT integration for Windows, Linux, and macOS.
-#
-# Responsibilities:
-# - Detect the optional bat/batcat executable.
-# - Provide optional BAT helper functions.
-# - Preserve existing commands and user configuration.
-# - Avoid installation, downloads, and persistent environment changes.
+<#
+.SYNOPSIS
+    Provides optional bat helpers for the PowerShell profile.
+
+.DESCRIPTION
+    Detects bat or batcat at invocation time and provides helpers for viewing
+    PowerShell help, Git diffs, and BAT diagnostics.
+
+    This module is shared across Windows, Linux, and macOS. It does not install
+    software, download files, or make persistent environment changes.
+#>
 
 # ---------------------------------------------------------------------------
-# BAT executable detection
+# BAT command detection and invocation
 # ---------------------------------------------------------------------------
 
-function Get-PwshConfigBatCommand {
-    foreach ($CommandName in @('bat', 'batcat')) {
-        $Command = Get-Command -Name $CommandName -CommandType Application -ErrorAction SilentlyContinue |
-            Select-Object -First 1
+if (-not (Get-Command -Name 'Get-PwshConfigBatCommand' -ErrorAction SilentlyContinue)) {
+    function global:Get-PwshConfigBatCommand {
+        [CmdletBinding()]
+        param()
 
-        if ($null -ne $Command) {
-            return $Command.Source
+        foreach ($CommandName in @('bat', 'batcat')) {
+            $Command = Get-Command `
+                -Name $CommandName `
+                -CommandType Application `
+                -ErrorAction SilentlyContinue |
+                Select-Object -First 1
+
+            if ($null -ne $Command -and -not [string]::IsNullOrWhiteSpace($Command.Source)) {
+                return $Command.Source
+            }
         }
+
+        return $null
     }
-
-    return $null
 }
 
-function Test-PwshConfigBatAvailable {
-    return $null -ne (Get-PwshConfigBatCommand)
+if (-not (Get-Command -Name 'Test-PwshConfigBatAvailable' -ErrorAction SilentlyContinue)) {
+    function global:Test-PwshConfigBatAvailable {
+        [CmdletBinding()]
+        param()
+
+        return $null -ne (Get-PwshConfigBatCommand)
+    }
 }
 
-function Invoke-PwshConfigBat {
+if (-not (Get-Command -Name 'Invoke-PwshConfigBat' -ErrorAction SilentlyContinue)) {
+    function global:Invoke-PwshConfigBat {
+        [CmdletBinding()]
+        param(
+            [Parameter(ValueFromRemainingArguments)]
+            [AllowEmptyCollection()]
+            [string[]] $Arguments
+        )
+
+        $BatCommand = Get-PwshConfigBatCommand
+
+        if (-not $BatCommand) {
+            Write-Warning 'BAT was not found. Install bat or batcat and ensure it is available in PATH.'
+            return
+        }
+
+        & $BatCommand @Arguments
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Command registration helper
+# ---------------------------------------------------------------------------
+
+function Register-PwshConfigBatFunction {
     [CmdletBinding()]
     param(
-        [Parameter(ValueFromRemainingArguments)]
-        [string[]] $Arguments
+        [Parameter(Mandatory)]
+        [ValidateNotNullOrEmpty()]
+        [string] $Name,
+
+        [Parameter(Mandatory)]
+        [ValidateNotNull()]
+        [scriptblock] $ScriptBlock
     )
 
-    $BatCommand = Get-PwshConfigBatCommand
-
-    if (-not $BatCommand) {
-        Write-Warning 'BAT is not installed or could not be found. Install bat or batcat to use this integration.'
+    if (Get-Command -Name $Name -ErrorAction SilentlyContinue) {
+        Write-Verbose "Command '$Name' already exists. BAT function was not registered."
         return
     }
 
-    & $BatCommand @Arguments
+    Set-Item -Path "Function:Global:$Name" -Value $ScriptBlock
 }
 
 # ---------------------------------------------------------------------------
 # BAT help viewer
 # ---------------------------------------------------------------------------
 
-if (-not (Get-Command -Name 'bathelp' -ErrorAction SilentlyContinue)) {
-    function bathelp {
-        [CmdletBinding()]
-        param(
-            [Parameter(Mandatory, Position = 0)]
-            [string] $Name
-        )
+Register-PwshConfigBatFunction -Name 'bathelp' -ScriptBlock {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory, Position = 0)]
+        [ValidateNotNullOrEmpty()]
+        [string] $Name
+    )
 
-        $BatCommand = Get-PwshConfigBatCommand
+    $BatCommand = Get-PwshConfigBatCommand
 
-        if (-not $BatCommand) {
-            Write-Warning 'BAT is not installed or could not be found.'
-            return
-        }
-
-        $HelpText = Get-Help -Name $Name -Full -ErrorAction SilentlyContinue |
-            Out-String -Width 240
-
-        if ([string]::IsNullOrWhiteSpace($HelpText)) {
-            Write-Warning "No PowerShell help was found for '$Name'."
-            return
-        }
-
-        $HelpText | & $BatCommand `
-            --language=help `
-            --style=plain `
-            --paging=never
+    if (-not $BatCommand) {
+        Write-Warning 'BAT was not found. Install bat or batcat and ensure it is available in PATH.'
+        return
     }
+
+    $HelpText = Get-Help -Name $Name -Full -ErrorAction SilentlyContinue |
+        Out-String -Width 240
+
+    if ([string]::IsNullOrWhiteSpace($HelpText)) {
+        Write-Warning "No PowerShell help was found for '$Name'."
+        return
+    }
+
+    $HelpText | & $BatCommand `
+        --language=help `
+        --style=plain `
+        --paging=never
 }
 
 # ---------------------------------------------------------------------------
 # Git diff viewer
 # ---------------------------------------------------------------------------
 
-if (-not (Get-Command -Name 'batdiff' -ErrorAction SilentlyContinue)) {
-    function batdiff {
-        [CmdletBinding()]
-        param(
-            [Parameter(ValueFromRemainingArguments)]
-            [string[]] $GitDiffArguments
-        )
+Register-PwshConfigBatFunction -Name 'batdiff' -ScriptBlock {
+    [CmdletBinding()]
+    param(
+        [Parameter(ValueFromRemainingArguments)]
+        [AllowEmptyCollection()]
+        [string[]] $GitDiffArguments
+    )
 
-        $BatCommand = Get-PwshConfigBatCommand
+    $BatCommand = Get-PwshConfigBatCommand
 
-        if (-not $BatCommand) {
-            Write-Warning 'BAT is not installed or could not be found.'
-            return
-        }
-
-        $GitCommand = Get-Command -Name 'git' -CommandType Application -ErrorAction SilentlyContinue |
-            Select-Object -First 1
-
-        if ($null -eq $GitCommand) {
-            Write-Warning 'Git is not installed or could not be found.'
-            return
-        }
-
-        & $GitCommand.Source diff @GitDiffArguments --color=always |
-            & $BatCommand --language=diff --paging=never
+    if (-not $BatCommand) {
+        Write-Warning 'BAT was not found. Install bat or batcat and ensure it is available in PATH.'
+        return
     }
+
+    $GitCommand = Get-Command `
+        -Name 'git' `
+        -CommandType Application `
+        -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+
+    if ($null -eq $GitCommand -or [string]::IsNullOrWhiteSpace($GitCommand.Source)) {
+        Write-Warning 'Git was not found. Install Git and ensure it is available in PATH.'
+        return
+    }
+
+    & $GitCommand.Source diff --color=always @GitDiffArguments |
+        & $BatCommand --language=diff --paging=never
 }
 
 # ---------------------------------------------------------------------------
 # BAT diagnostics
 # ---------------------------------------------------------------------------
 
-if (-not (Get-Command -Name 'bat-info' -ErrorAction SilentlyContinue)) {
-    function bat-info {
-        [CmdletBinding()]
-        param()
+Register-PwshConfigBatFunction -Name 'bat-info' -ScriptBlock {
+    [CmdletBinding()]
+    param()
 
-        $BatCommand = Get-PwshConfigBatCommand
+    $BatCommand = Get-PwshConfigBatCommand
 
-        if (-not $BatCommand) {
-            Write-Warning 'BAT is not installed or could not be found.'
-            return
-        }
-
-        Write-Host "Executable: $BatCommand"
-
-        & $BatCommand --version
-
-        Write-Host ''
-        Write-Host 'Available themes:'
-
-        & $BatCommand --list-themes
+    if (-not $BatCommand) {
+        Write-Warning 'BAT was not found. Install bat or batcat and ensure it is available in PATH.'
+        return
     }
+
+    Write-Host "Executable: $BatCommand"
+
+    & $BatCommand --version
+
+    Write-Host ''
+    Write-Host 'Available themes:'
+
+    & $BatCommand --list-themes
 }
 
-if (-not (Get-Command -Name 'bat-test' -ErrorAction SilentlyContinue)) {
-    function bat-test {
-        [CmdletBinding()]
-        param()
+Register-PwshConfigBatFunction -Name 'bat-test' -ScriptBlock {
+    [CmdletBinding()]
+    param()
 
-        $BatCommand = Get-PwshConfigBatCommand
+    $BatCommand = Get-PwshConfigBatCommand
 
-        if (-not $BatCommand) {
-            Write-Warning 'BAT is not installed or could not be found.'
-            return
-        }
-
-        $VersionOutput = & $BatCommand --version 2>&1
-
-        if ($LASTEXITCODE -ne 0) {
-            Write-Warning 'BAT version check failed.'
-            return
-        }
-
-        Write-Host "BAT test: PASS"
-        Write-Host $VersionOutput
+    if (-not $BatCommand) {
+        Write-Warning 'BAT was not found. Install bat or batcat and ensure it is available in PATH.'
+        return
     }
+
+    $VersionOutput = & $BatCommand --version 2>&1
+
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning 'BAT version check failed.'
+        return
+    }
+
+    Write-Host 'BAT test: PASS'
+    $VersionOutput
 }
+
+# ---------------------------------------------------------------------------
+# Cleanup registration helper
+# ---------------------------------------------------------------------------
+
+Remove-Item `
+    -Path 'Function:\Register-PwshConfigBatFunction' `
+    -ErrorAction SilentlyContinue
+
