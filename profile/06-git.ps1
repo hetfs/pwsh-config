@@ -25,8 +25,11 @@
 # Git Availability
 # ============================================================
 
-if (-not (Test-ProfileCommand -Name git)) {
-    Write-Warning 'Git was not found. Git profile functions were not loaded.'
+# Keep this module independent of optional shared profile helpers.
+$GitCommand = Get-Command -Name git -CommandType Application -ErrorAction SilentlyContinue
+
+if ($null -eq $GitCommand) {
+    Write-Warning 'Git was not found on PATH. Git profile functions were not loaded.'
     return
 }
 
@@ -48,7 +51,14 @@ if (-not (Get-Command -Name Invoke-PwshConfigGit -ErrorAction SilentlyContinue))
             [string[]]$Arguments
         )
 
-        & git @Arguments
+        $GitCommand = Get-Command -Name git -CommandType Application -ErrorAction SilentlyContinue
+
+        if ($null -eq $GitCommand) {
+            Write-Error 'Git is no longer available on PATH.' -ErrorAction Continue
+            return
+        }
+
+        & $GitCommand.Source @Arguments
     }
 }
 
@@ -80,7 +90,13 @@ if (-not (Get-Command -Name Get-PwshConfigGitRoot -ErrorAction SilentlyContinue)
             throw 'Git operations require a FileSystem location.'
         }
 
-        $RepositoryRoot = & git rev-parse --show-toplevel 2>$null
+        $GitCommand = Get-Command -Name git -CommandType Application -ErrorAction SilentlyContinue
+
+        if ($null -eq $GitCommand) {
+            throw 'Git is no longer available on PATH.'
+        }
+
+        $RepositoryRoot = & $GitCommand.Source rev-parse --show-toplevel 2>$null
         $GitExitCode = $LASTEXITCODE
 
         if (
