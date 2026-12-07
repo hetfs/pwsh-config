@@ -1,0 +1,480 @@
+pwsh-config — Implementation Plan
+
+1. Purpose
+
+This document defines the implementation strategy, sequencing, dependencies, and validation gates for "pwsh-config".
+
+It translates the project roadmap into an ordered engineering workflow. It does not replace the active task list in ""todo.md"" (./todo.md) or the milestone definitions in ""roadmap.md"" (./roadmap.md).
+
+The implementation must preserve the established native PowerShell profile architecture:
+
+- "profile/" contains shared PowerShell functionality.
+- "profile.d/" contains operating-system-specific extensions.
+- "Microsoft.PowerShell_profile.ps1" is the central profile loader.
+- "HETFSCustom.ps1" is the independent personal customization layer.
+- Lifecycle scripts manage installation, setup, deployment, and removal.
+- Tool configuration scripts remain separate from profile startup.
+
+The target runtime is PowerShell 7+ on Windows, Linux, and macOS. Individual scripts and integrations must declare their actual platform requirements.
+
+2. Implementation principles
+
+1. Preserve the established repository structure and filenames unless an approved change requires otherwise.
+2. Review the current implementation before modifying a file.
+3. Keep shared functionality in "profile/".
+4. Keep operating-system-specific functionality in "profile.d/".
+5. Load personal customization after managed configuration.
+6. Keep profile startup lightweight, predictable, and offline-capable.
+7. Do not install, download, update, or persist configuration during normal startup.
+8. Keep optional tool integrations independent of the core runtime.
+9. Preserve user-owned files during installation, updates, and removal.
+10. Do not silently overwrite modified or unrecognized files.
+11. Keep setup, deployment, startup, and uninstallation responsibilities separate.
+12. Validate each change before proceeding to dependent work.
+13. Document only behavior supported by the implementation or actual test evidence.
+
+3. Agreed architecture
+
+3.1 Runtime layers
+
+Layer| Location| Responsibility
+Profile entry point| "Microsoft.PowerShell_profile.ps1"| Load and coordinate managed runtime components
+Shared runtime| "profile/"| Portable PowerShell functionality
+Platform extensions| "profile.d/"| Operating-system-specific configuration
+Personal customization| "HETFSCustom.ps1"| User-owned functions, aliases, and preferences
+Lifecycle management| Root scripts| Install, configure, deploy, and remove managed components
+Tool configuration| "scripts/config-tools/"| Configure external applications
+Tool installation| "scripts/install-tools/"| Install selected tools and dependencies
+
+3.2 Shared module inventory
+
+The current shared module sequence is:
+
+profile/
+├── 00-core.ps1
+├── 01-environment.ps1
+├── 02-editor.ps1
+├── 03-aliases.ps1
+├── 04-functions.ps1
+├── 05-navigation.ps1
+├── 06-git.ps1
+├── 07-psreadline.ps1
+├── 08-completions.ps1
+├── 09-prompt.ps1
+├── 10-eza.ps1
+├── 11-docker.ps1
+├── 12-bat.ps1
+├── 13-ripgrep.ps1
+├── 14-delta.ps1
+├── 15-fzf.ps1
+├── 16-zoxide.ps1
+└── 17-help.ps1
+
+This inventory reflects the current agreed module structure. Older planning material may contain a different ordering. Use the current loader and repository files as the implementation reference.
+
+3.3 Platform extensions
+
+profile.d/
+├── windows.ps1
+├── linux.ps1
+└── macOS.ps1
+
+Use PowerShell 7 platform variables to select the matching extension:
+
+- "$IsWindows"
+- "$IsLinux"
+- "$IsMacOS"
+
+Only the matching platform extension should load during a session. Preserve the exact "macOS.ps1" filename casing.
+
+3.4 Personal customization
+
+"HETFSCustom.ps1" remains outside the managed runtime ownership boundary.
+
+It must:
+
+- Load after shared and platform configuration.
+- Remain independent of the repository location.
+- Be preserved during deployment and updates.
+- Remain untouched by uninstallation.
+- Allow users to extend or override managed behavior intentionally.
+
+4. Work sequencing
+
+Implementation is organized around dependencies and validation gates. A phase should not be considered complete until its gate has been satisfied.
+
+Phase 1 — Deployment and ownership
+
+Objective: Establish a safe and predictable managed runtime deployment process.
+
+Primary file:
+
+- "setprofile.ps1"
+
+Work:
+
+- Review source validation and required-file checks.
+- Verify current-host "$PROFILE" resolution.
+- Validate manifest structure and version handling.
+- Verify managed-file ownership and hash checks.
+- Review destination conflict detection.
+- Verify staging and backup behavior.
+- Ensure final verification is within the transaction and rollback boundary.
+- Review reparse-point and junction handling.
+- Preserve personal customization and unrelated files.
+- Verify "-WhatIf" and "-Confirm" behavior.
+
+Validation gate:
+
+- Fresh deployment succeeds.
+- An existing managed installation updates safely.
+- Modified managed files are not silently overwritten.
+- Untracked destination conflicts are detected.
+- Backup and rollback behavior is verified.
+- User-owned files remain intact.
+
+Phase 2 — Central profile loader
+
+Objective: Establish a predictable startup sequence independent of the source repository.
+
+Primary file:
+
+- "Microsoft.PowerShell_profile.ps1"
+
+Work:
+
+- Resolve the runtime relative to the installed profile.
+- Initialize shared diagnostics.
+- Load "00-core.ps1" before dependent modules.
+- Load the remaining shared modules in explicit order.
+- Select exactly one platform extension.
+- Load "HETFSCustom.ps1" last.
+- Handle missing and failed optional modules.
+- Keep Yazi terminal integration out of the central loader.
+- Remove installation, download, and persistent configuration behavior from startup.
+
+Validation gate:
+
+- Startup works without the source repository.
+- Startup works without network access.
+- Shared modules load in the documented order.
+- Only the matching platform extension loads.
+- Optional failures do not block unrelated modules.
+- Personal customization is attempted last.
+- Startup does not perform installation or persistent system changes.
+
+Phase 3 — Shared runtime modules
+
+Objective: Validate the complete shared profile implementation.
+
+Review modules in dependency order:
+
+1. "00-core.ps1"
+2. "01-environment.ps1"
+3. "02-editor.ps1"
+4. "03-aliases.ps1"
+5. "04-functions.ps1"
+6. "05-navigation.ps1"
+7. "06-git.ps1"
+8. "07-psreadline.ps1"
+9. "08-completions.ps1"
+10. "09-prompt.ps1"
+11. "10-eza.ps1"
+12. "11-docker.ps1"
+13. "12-bat.ps1"
+14. "13-ripgrep.ps1"
+15. "14-delta.ps1"
+16. "15-fzf.ps1"
+17. "16-zoxide.ps1"
+18. "17-help.ps1"
+
+Work:
+
+- Confirm each module's responsibility.
+- Validate PowerShell syntax.
+- Review dependency checks and command conflicts.
+- Verify optional integrations are isolated.
+- Check PATH handling and repeated initialization.
+- Review error reporting and startup performance.
+- Verify help and command discovery against actual functions.
+
+Validation gate:
+
+- All shared modules pass the required parser checks.
+- Relevant functions and integrations pass runtime tests.
+- Missing optional tools do not block unrelated functionality.
+- The documented module inventory matches the loader.
+
+Phase 4 — Platform extensions
+
+Objective: Validate platform-specific behavior independently of the shared runtime.
+
+Work:
+
+- Review "profile.d/windows.ps1".
+- Review "profile.d/linux.ps1".
+- Review "profile.d/macOS.ps1".
+- Verify platform detection and extension selection.
+- Check command and executable availability.
+- Validate path handling and environment configuration.
+- Review desktop-specific dependencies.
+- Ensure server and headless Linux environments remain supported where the functionality permits.
+- Confirm platform failures are represented in diagnostics.
+
+Validation gate:
+
+- Windows behavior is tested on Windows.
+- Linux behavior is tested on Linux.
+- macOS behavior is tested on macOS.
+- The wrong platform extension is never loaded.
+- Missing optional platform dependencies are handled safely.
+- Shared functionality remains available when platform-specific functionality is unavailable.
+
+Phase 5 — Bootstrap and setup
+
+Objective: Separate project bootstrap and dependency installation from profile deployment.
+
+Primary files:
+
+- "bootstrap.ps1"
+- "setup.ps1"
+
+Work:
+
+- Review bootstrap download and extraction behavior.
+- Verify branch and source validation.
+- Align bootstrap project-root validation with the current repository structure.
+- Verify temporary-file cleanup.
+- Review child-script error and exit-code handling.
+- Validate "-SkipDependencies", "-SkipProfile", and "-WhatIf".
+- Verify setup package declarations and installation results.
+- Distinguish installed, unavailable, and unknown package states.
+- Keep Windows-specific dependency installation explicitly Windows-oriented.
+- Preserve valid user-defined environment settings.
+
+Validation gate:
+
+- Bootstrap uses the current repository layout.
+- Setup and deployment remain separate operations.
+- Preview mode does not perform unintended operations.
+- Failed package queries are not treated as proof that a package is absent.
+- Installation results and failures are reported accurately.
+
+Phase 6 — Uninstallation
+
+Objective: Remove only the managed profile entry point while protecting user-owned data.
+
+Primary file:
+
+- "uninstall.ps1"
+
+Work:
+
+- Verify managed loader identification.
+- Review modified-loader handling.
+- Ensure user-added profile content is preserved.
+- Create and verify a backup before removal.
+- Review reparse-point handling.
+- Verify removal results and error reporting.
+- Keep runtime cleanup separate from loader removal.
+
+Validation gate:
+
+- An unchanged managed loader can be removed.
+- Modified or unrecognized content is protected.
+- User customizations and unrelated files remain intact.
+- Backup and removal results are verifiable.
+- The repository and installed runtime are not deleted.
+
+Phase 7 — Optional tools and Yazi
+
+Objective: Validate tool integrations and configuration ownership.
+
+Review:
+
+- "scripts/config-tools/"
+- "scripts/install-tools/"
+- "starship/"
+- "yazi/"
+- "duckdb/"
+
+Work:
+
+- Review configuration scripts individually.
+- Verify installation and configuration are separate operations.
+- Check repeatable execution and preservation of user settings.
+- Validate external command detection.
+- Review Starship selection and deployment behavior.
+- Review both Yazi terminal integration scripts.
+- Verify "YAZI_CONFIG_HOME" ownership and persistence.
+- Verify "YAZI_FILE_ONE" preservation.
+- Ensure Yazi integration does not leak into the central loader.
+- Document platform requirements for each script.
+
+Validation gate:
+
+- Tool configuration scripts modify only intended files.
+- Missing tools are handled clearly.
+- Repeated execution is safe where the script claims to support it.
+- Persistent settings are changed only by explicit configuration operations.
+- Documentation matches the actual implementation.
+
+Phase 8 — Documentation and release readiness
+
+Objective: Align the documentation with the validated repository.
+
+Work:
+
+- Complete architecture documentation.
+- Complete installation, update, uninstall, and troubleshooting guides.
+- Complete cross-platform and customization guides.
+- Complete tool documentation.
+- Complete contribution documentation.
+- Review planning documents and their references.
+- Validate internal links and navigation.
+- Review changelog generation and release guidance.
+- Remove obsolete documentation only after references are updated.
+
+Validation gate:
+
+- Documented commands match the actual scripts.
+- Platform support and limitations are accurately described.
+- All internal links resolve.
+- No unverified implementation or testing claims remain.
+- Contributors can understand the architecture and validation workflow without relying on conversation history.
+
+5. Cross-module implementation contracts
+
+The following contracts apply throughout implementation.
+
+Concern| Contract
+PowerShell version| PowerShell 7+
+Runtime root| Resolve from the installed profile location
+Module order| Explicit order from "00-core.ps1" through "17-help.ps1"
+Platform selection| Load only the matching platform extension
+Personal customization| Load "HETFSCustom.ps1" last
+Diagnostics| Use the agreed shared diagnostic mechanism
+Missing optional tools| Handle without blocking unrelated modules
+PATH| Avoid duplicates and persistent changes during startup
+Command conflicts| Preserve existing commands unless replacement is intentional
+Repository dependency| Installed runtime must not depend on the source checkout
+Startup behavior| No installation, downloads, updates, or destructive maintenance
+Tool configuration| Explicit operations outside normal profile startup
+Ownership| Never silently overwrite modified or unrecognized user-owned files
+
+6. Testing strategy
+
+Testing must cover both individual components and the complete profile lifecycle.
+
+6.1 Static validation
+
+- Run PowerShell parser checks on modified scripts.
+- Check required parameters and script help.
+- Review path handling and platform-specific assumptions.
+- Review error handling and command conflicts.
+- Run documentation lint and link checks where configured.
+
+6.2 Runtime validation
+
+- Load individual modules in an isolated PowerShell session.
+- Test shared functions and aliases.
+- Test optional integrations with dependencies present and absent.
+- Verify diagnostics for failed and skipped modules.
+- Test repeated profile loading.
+- Test platform-specific functions on their intended operating systems.
+
+6.3 Lifecycle validation
+
+Test:
+
+- Fresh installation.
+- Update of an existing installation.
+- Modified managed files.
+- Untracked files at managed destinations.
+- Appended user customization.
+- Backup creation and verification.
+- Deployment failure and rollback.
+- Uninstallation.
+- Reinstallation after uninstallation.
+- Preservation of user-owned files and directories.
+
+6.4 Platform matrix
+
+Validation area| Windows| Linux| macOS
+Shared runtime| Required| Required| Required
+Platform extension| Required| Required| Required
+Personal customization| Required| Required| Required
+Profile diagnostics| Required| Required| Required
+Optional tool handling| Required| Required| Required
+Deployment lifecycle| Required| Required| Required
+Platform-specific dependencies| Required| Required| Required
+
+A platform test must be performed on that platform. Do not infer macOS or Linux behavior from a Windows test.
+
+6.5 Validation records
+
+For every modified file, record:
+
+- File path.
+- Operating system and PowerShell version.
+- Parser validation result.
+- Static checks performed.
+- Runtime tests performed.
+- Dependencies available during testing.
+- Tests not performed.
+- Remaining issues.
+
+Do not report a validation gate as passed until its required tests have been completed.
+
+7. Change management
+
+Implement one focused change at a time.
+
+For each change:
+
+1. Inspect the current source.
+2. Identify the exact defect or approved improvement.
+3. Confirm the change respects the architecture.
+4. Make the smallest appropriate correction.
+5. Run relevant static and runtime checks.
+6. Review the resulting behavior and diff.
+7. Update affected documentation.
+8. Record unresolved issues in "todo.md".
+9. Proceed only when the change is stable.
+
+Avoid:
+
+- Broad rewrites without a concrete requirement.
+- Unreviewed filename changes.
+- Duplicate implementations of existing functionality.
+- New dependencies without a clear benefit.
+- Treating documentation as proof of implementation.
+- Marking work complete without validation evidence.
+
+8. Current known implementation issue
+
+The bootstrap project-root validation has been identified as inconsistent with the current managed module inventory. It must be reconciled with "setprofile.ps1" before bootstrap is treated as validated.
+
+Track this issue in ""todo.md"" (./todo.md). Do not assume bootstrap is production-ready until the corrected workflow has been tested.
+
+Other implementation status claims must be checked against the current repository and actual test results. This plan is a sequencing document, not a declaration that every phase is complete or currently active.
+
+9. Completion definition
+
+Implementation is ready for release when:
+
+- The installed profile is independent of the repository.
+- Deployment and removal protect user-owned data.
+- Shared modules load predictably.
+- Windows, Linux, and macOS behavior is validated or explicitly documented as unsupported.
+- Personal customization remains independent and protected.
+- Optional tool integrations do not compromise core startup.
+- Bootstrap, setup, deployment, and uninstall responsibilities are clear.
+- Documentation matches the validated implementation.
+- All release claims have supporting test evidence.
+
+Guiding principle
+
+Inspect first. Change deliberately. Validate before advancing.
+
+The repository defines the managed source. The installed profile provides the runtime. Platform extensions isolate operating-system-specific behavior. Personal customization remains under the user's control.
