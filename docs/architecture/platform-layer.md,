@@ -1,0 +1,195 @@
+Platform Layer
+
+1. Purpose
+
+The platform layer provides operating-system-specific PowerShell functions without placing platform-dependent logic in the shared profile modules.
+
+It lives in "profile.d/" and contains one extension for each supported operating system:
+
+Platform| Extension
+Windows| "windows.ps1"
+Linux| "linux.ps1"
+macOS| "macOS.ps1"
+
+The runtime loads one extension during startup. It does not load all platform files or select an extension based on the current working directory.
+
+2. Platform detection
+
+The main profile loader uses PowerShell's automatic platform variables:
+
+- "$IsWindows"
+- "$IsLinux"
+- "$IsMacOS"
+
+The selected extension is dot-sourced after the shared profile modules.
+
+This keeps the shared runtime independent of platform-specific commands and allows each extension to use the native utilities available on its operating system.
+
+3. Shared command surface
+
+The three platform extensions expose a consistent set of function names where the operations have equivalent purposes.
+
+Function| Windows| Linux| macOS
+"Get-Uptime"| Supported| Supported| Supported
+"Get-SystemInfo"| Supported| Supported| Supported
+"Clear-DnsCache"| Supported| Supported| Supported
+"Start-AdminShell"| Supported| Supported| Supported
+File removal| "Remove-ToRecycleBin"| "Remove-ToTrash"| "Remove-ToTrash"
+
+The file-removal function differs because each operating system has a different native mechanism for handling deleted files.
+
+The shared names do not imply identical implementation details or identical system requirements.
+
+4. Windows extension
+
+File: "profile.d/windows.ps1"
+
+The Windows extension provides system information, uptime, Recycle Bin operations, DNS cache management, and elevated PowerShell access.
+
+Functions
+
+Function| Responsibility
+"Remove-ToRecycleBin"| Moves filesystem items to the Windows Recycle Bin.
+"Get-Uptime"| Retrieves Windows system uptime.
+"Get-SystemInfo"| Reports Windows system information.
+"Clear-DnsCache"| Clears the Windows DNS client cache.
+"Start-AdminShell"| Opens an elevated PowerShell session.
+
+Native integration
+
+The extension uses Windows-specific facilities where appropriate:
+
+- Windows Recycle Bin integration for file removal.
+- Windows system information APIs for system details.
+- "Clear-DnsClientCache" for DNS cache management.
+- Windows elevation mechanisms for administrative PowerShell access.
+
+The extension is intended to run inside PowerShell 7 on Windows.
+
+5. Linux extension
+
+File: "profile.d/linux.ps1"
+
+The Linux extension provides system information, uptime, desktop Trash operations, DNS cache management, and elevated PowerShell access.
+
+Functions
+
+Function| Responsibility
+"Remove-ToTrash"| Moves filesystem items to the desktop Trash.
+"Get-Uptime"| Reads system uptime from "/proc/uptime".
+"Get-SystemInfo"| Reads distribution information and kernel details.
+"Clear-DnsCache"| Flushes a supported DNS resolver cache.
+"Start-AdminShell"| Opens an elevated PowerShell session through "sudo".
+
+Native integration
+
+The extension uses available Linux utilities:
+
+Utility| Purpose
+"gio"| Moves items to Trash when available.
+"trash"| Alternative command-line Trash integration.
+"uname"| Retrieves kernel and machine information.
+"/etc/os-release"| Provides Linux distribution information.
+"resolvectl"| Flushes the systemd-resolved cache.
+"systemd-resolve"| Alternative systemd resolver interface.
+"nscd"| Invalidates the name-service cache.
+"sudo"| Runs PowerShell with elevated privileges.
+
+DNS cache management depends on the resolver utility available on the system. Linux distributions do not share one universal DNS cache implementation.
+
+6. macOS extension
+
+File: "profile.d/macOS.ps1"
+
+The macOS extension provides system information, uptime, Trash operations, DNS cache management, and elevated PowerShell access.
+
+Functions
+
+Function| Responsibility
+"Remove-ToTrash"| Moves filesystem items to the macOS Trash through Finder.
+"Get-Uptime"| Calculates uptime using the system boot time.
+"Get-SystemInfo"| Retrieves macOS product, build, kernel, and architecture information.
+"Clear-DnsCache"| Requests a DNS resolver cache flush.
+"Start-AdminShell"| Opens an elevated PowerShell session through "sudo".
+
+Native integration
+
+The extension uses macOS utilities:
+
+Utility| Purpose
+"osascript"| Uses AppleScript to move items to Finder's Trash.
+"sysctl"| Retrieves the system boot time.
+"sw_vers"| Retrieves macOS product and build information.
+"uname"| Retrieves kernel and machine information.
+"dscacheutil"| Requests a DNS cache flush.
+"killall"| Sends the cache-flush signal to "mDNSResponder".
+"sudo"| Runs PowerShell with elevated privileges.
+
+Some operations may require additional permissions. For example, DNS cache management may require administrative privileges.
+
+7. Safety and operational behavior
+
+File removal
+
+The platform-specific removal commands use the operating system's Trash or Recycle Bin rather than intentionally performing permanent deletion.
+
+They support PowerShell's "-WhatIf" and "-Confirm" behavior.
+
+Platform| Function| Destination
+Windows| "Remove-ToRecycleBin"| Windows Recycle Bin
+Linux| "Remove-ToTrash"| Desktop Trash integration
+macOS| "Remove-ToTrash"| Finder Trash
+
+The Linux implementation depends on an available Trash utility. The macOS implementation depends on Finder and "osascript".
+
+These functions should not be assumed to work in every minimal or headless environment.
+
+DNS cache management
+
+DNS cache operations are platform-specific and may require elevated privileges.
+
+A successful PowerShell invocation should not be treated as proof that every resolver or upstream DNS cache has been flushed. The underlying operating system and resolver determine the actual scope.
+
+Administrative shells
+
+"Start-AdminShell" starts PowerShell with elevated privileges using the platform's available elevation mechanism.
+
+The function requires an available PowerShell executable. Linux and macOS implementations also require "sudo".
+
+Administrative access should be used only when the task requires it.
+
+8. Platform support boundaries
+
+The presence of an extension does not mean every function is available in every environment.
+
+Environment| Considerations
+Windows desktop| Windows-specific system utilities and elevation mechanisms must be available.
+Linux desktop| Trash integration depends on an available desktop Trash utility.
+Linux server| Desktop Trash integration may be unavailable. DNS management depends on the configured resolver.
+macOS desktop| Finder and AppleScript are required for Trash integration.
+macOS server or headless session| GUI-dependent Trash operations may not be appropriate.
+
+The platform layer provides PowerShell commands that integrate with native operating-system facilities. It does not replace those facilities or install missing system utilities automatically.
+
+9. Maintenance rules
+
+When changing a platform extension:
+
+1. Keep platform-specific implementation details inside the appropriate file.
+2. Preserve the shared command surface where equivalent behavior exists.
+3. Use native operating-system utilities instead of introducing unnecessary cross-platform dependencies.
+4. Check external command availability before invoking optional utilities.
+5. Validate external command exit codes where the operation depends on them.
+6. Use "SupportsShouldProcess" for operations that modify system state or move filesystem items.
+7. Keep file-removal behavior distinct from permanent deletion.
+8. Document platform-specific prerequisites and limitations.
+9. Do not add dependency installation to profile startup.
+10. Update this document when commands, utilities, or platform requirements change.
+
+Related documentation
+
+- "Architecture overview" (./overview.md)
+- "Repository layout" (./repository-layout.md)
+- "Profile runtime" (./profile-runtime.md)
+- "Personalization" (./personalization.md)
+- "Deployment" (./deployment.md)
