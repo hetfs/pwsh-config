@@ -34,9 +34,9 @@ A modular, developer-focused PowerShell profile designed for a clean, reliable, 
 
 The project follows a **native-first, modular architecture**. Each profile module has a focused responsibility, making the configuration easier to understand, maintain, and extend.
 
-The project separates the Git repository from the installed PowerShell runtime. The repository contains the source configuration and installation scripts; the installed runtime is what PowerShell loads during startup.
+The project separates the Git repository from the installed PowerShell runtime. The repository contains source configuration and installation scripts; the installed runtime is what PowerShell loads during startup.
 
-This allows the repository to be moved, renamed, or updated without making the shell depend on a fixed checkout location.
+This separation allows the repository to be moved, renamed, or updated without making the shell depend on a fixed checkout location.
 
 ### Project goals
 
@@ -54,7 +54,7 @@ This allows the repository to be moved, renamed, or updated without making the s
 
 ### Modular PowerShell Profile
 
-The profile is organized into numbered modules with a defined loading order.
+The profile is organized into numbered modules with a defined loading order, followed by platform-specific configuration and personal customization.
 
 ### Developer Productivity
 
@@ -274,24 +274,32 @@ Documents/
     ├── pwsh-config/
     │   ├── Microsoft.PowerShell_profile.ps1
     │   ├── .pwsh-config-manifest.json
-    │   └── profile/
-    │       ├── 00-core.ps1
-    │       ├── 01-environment.ps1
-    │       ├── 02-editor.ps1
-    │       ├── 03-aliases.ps1
-    │       ├── 04-functions.ps1
-    │       ├── 05-navigation.ps1
-    │       ├── 06-git.ps1
-    │       ├── 07-psreadline.ps1
-    │       ├── 08-completions.ps1
-    │       ├── 09-prompt.ps1
-    │       ├── 10-docker.ps1
-    │       └── 11-help.ps1
-    │
+    │   ├── profile/
+    │   │   ├── 00-core.ps1
+    │   │   ├── 01-environment.ps1
+    │   │   ├── 02-editor.ps1
+    │   │   ├── 03-aliases.ps1
+    │   │   ├── 04-functions.ps1
+    │   │   ├── 05-navigation.ps1
+    │   │   ├── 06-git.ps1
+    │   │   ├── 07-psreadline.ps1
+    │   │   ├── 08-completions.ps1
+    │   │   ├── 09-prompt.ps1
+    │   │   ├── 10-eza.ps1
+    │   │   ├── 11-docker.ps1
+    │   │   ├── 12-bat.ps1
+    │   │   ├── 13-ripgrep.ps1
+    │   │   ├── 14-delta.ps1
+    │   │   ├── 15-fzf.ps1
+    │   │   ├── 16-zoxide.ps1
+    │   │   └── 17-help.ps1
+    │   └── profile.d/
+    │       ├── windows.ps1
+    │       ├── linux.ps1
+    │       └── macOS.ps1
     ├── HETFSCustom.ps1
     ├── Modules/
     │   └── ... user-installed modules ...
-    │
     └── Scripts/
         └── ... user-installed scripts ...
 ```
@@ -349,14 +357,22 @@ The managed profile runtime is organized into the following modules:
 | `07-psreadline.ps1` | Interactive command-line editing and history |
 | `08-completions.ps1` | Command completion configuration |
 | `09-prompt.ps1` | Prompt configuration |
-| `10-docker.ps1` | Docker-related functions and integration |
-| `11-help.ps1` | Profile help and documentation commands |
+| `10-eza.ps1` | eza integration |
+| `11-docker.ps1` | Docker-related functions and integration |
+| `12-bat.ps1` | bat integration |
+| `13-ripgrep.ps1` | ripgrep integration |
+| `14-delta.ps1` | delta integration |
+| `15-fzf.ps1` | fzf integration |
+| `16-zoxide.ps1` | zoxide integration |
+| `17-help.ps1` | Profile help and documentation commands |
 
 Modules are loaded in numerical order.
 
 Each module has a focused responsibility. Shared infrastructure is initialized before dependent modules, and profile diagnostics track module-loading failures.
 
-If an optional module is unavailable, the profile should report the issue and continue loading other modules where possible.
+Platform-specific configuration is loaded from the matching file in `profile.d/` after the shared numbered modules. Personal customization is loaded last.
+
+If an optional tool or module is unavailable, the profile should report the issue and continue loading other modules where possible.
 
 ---
 
@@ -365,7 +381,7 @@ If an optional module is unavailable, the profile should report the issue and co
 Personal configuration can be stored separately from the managed profile runtime:
 
 ```text
-$HOME\Documents\PowerShell\HETFSCustom.ps1
+$HOME/Documents/PowerShell/HETFSCustom.ps1
 ```
 
 The personal customization file is intended for settings that should not be part of the shared project.
@@ -439,6 +455,7 @@ The repository provides dedicated configuration scripts for supported external t
 | `eza-config.ps1` | eza |
 | `fzf-config.ps1` | fzf |
 | `git-config.ps1` | Git |
+| `PowerShell-native.ps1` | PowerShell-native configuration |
 | `starship-config.ps1` | Starship |
 | `tldr-config.ps1` | tldr / tlrc |
 | `win-terminal-cfg.ps1` | Windows Terminal |
@@ -450,7 +467,7 @@ The repository provides dedicated configuration scripts for supported external t
 These scripts are located in:
 
 ```text
-scripts\config-tools\
+scripts/config-tools/
 ```
 
 They are separate from profile startup because they may modify external application configuration.
@@ -496,7 +513,7 @@ The repository's `yazi/` directory contains:
 Yazi-related installation scripts are located in:
 
 ```text
-scripts\install-tools\
+scripts/install-tools/
 ```
 
 The current repository includes:
@@ -620,7 +637,7 @@ pwsh-config/
 ├── CONTRIBUTING.md
 ├── HETFSCustom.ps1
 ├── LICENSE
-├── Microsoft.PowerShell_profile.ps1
+├── MicrosoftPowerShell_profile.ps1
 ├── README.md
 ├── setprofile.ps1
 ├── setup.ps1
@@ -633,6 +650,7 @@ pwsh-config/
 │   ├── architecture.md
 │   ├── HETFScustom.md
 │   ├── keybindings.md
+│   ├── pwsh-config-plan.md
 │   ├── pwsh-config-tools.md
 │   ├── roadmap.md
 │   ├── TODO.md
@@ -654,8 +672,19 @@ pwsh-config/
 │   ├── 07-psreadline.ps1
 │   ├── 08-completions.ps1
 │   ├── 09-prompt.ps1
-│   ├── 10-docker.ps1
-│   └── 11-help.ps1
+│   ├── 10-eza.ps1
+│   ├── 11-docker.ps1
+│   ├── 12-bat.ps1
+│   ├── 13-ripgrep.ps1
+│   ├── 14-delta.ps1
+│   ├── 15-fzf.ps1
+│   ├── 16-zoxide.ps1
+│   └── 17-help.ps1
+│
+├── profile.d/
+│   ├── linux.ps1
+│   ├── macOS.ps1
+│   └── windows.ps1
 │
 ├── scripts/
 │   ├── config-tools/
@@ -664,6 +693,7 @@ pwsh-config/
 │   │   ├── eza-config.ps1
 │   │   ├── fzf-config.ps1
 │   │   ├── git-config.ps1
+│   │   ├── PowerShell-native.ps1
 │   │   ├── starship-config.ps1
 │   │   ├── tldr-config.ps1
 │   │   ├── win-terminal-cfg.ps1
@@ -673,6 +703,10 @@ pwsh-config/
 │   │   └── zoxide-config.ps1
 │   │
 │   └── install-tools/
+│       ├── bat-setup.ps1
+│       ├── eza-setup.ps1
+│       ├── fzf-setup.ps1
+│       ├── nerd-fonts-install.ps1
 │       ├── usvg-win-64-install.ps1
 │       ├── yazi-alt-install.ps1
 │       ├── yazi-dependencies-instal.ps1
@@ -768,4 +802,3 @@ Built for a productive, modular, and maintainable PowerShell experience.
 ## Star History
 
 [![Star History Chart](https://api.star-history.com/svg?repos=hetfs/pwsh-config&type=date&legend=top-left)](https://www.star-history.com/#hetfs/pwsh-config&type=date&legend=top-left)
-

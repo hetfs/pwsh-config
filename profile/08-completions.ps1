@@ -1,4 +1,3 @@
-
 #Requires -Version 7.0
 
 <#
@@ -6,68 +5,127 @@
     Configures interactive command completion.
 
 .DESCRIPTION
-    Improves PSReadLine completion behavior using menu-based completion
-    and command tooltips.
+    Improves PowerShell command completion using PSReadLine menu
+    completion and command tooltips.
 
     Design principles:
       - Preserve PowerShell's built-in argument completion engine.
       - Avoid third-party completion dependencies.
-      - Configure PSReadLine only when its commands are available.
+      - Configure PSReadLine only in an interactive session.
       - Handle individual configuration failures independently.
       - Do not install modules or download completion scripts at startup.
+      - Keep profile initialization quiet.
+      - Keep the shared profile module portable across platforms.
 #>
 
-Set-StrictMode -Version Latest
+# ============================================================
+# Interactive Session Detection
+# ============================================================
 
-# ---------------------------------------------------------------------------
-# Verify PSReadLine availability
-# ---------------------------------------------------------------------------
+$IsInteractivePwshProfile = $false
+
+try {
+    $IsInteractivePwshProfile = (
+        $Host.Name -in @(
+            'ConsoleHost'
+            'Visual Studio Code Host'
+        ) -and
+        -not [Console]::IsInputRedirected -and
+        -not [Console]::IsOutputRedirected
+    )
+}
+catch {
+    $IsInteractivePwshProfile = $false
+}
+
+if (-not $IsInteractivePwshProfile) {
+    return
+}
+
+# ============================================================
+# Verify PSReadLine Availability
+# ============================================================
 
 $PSReadLineKeyHandlerCommand = Get-Command `
     -Name Set-PSReadLineKeyHandler `
-    -CommandType Cmdlet `
     -ErrorAction SilentlyContinue
 
 $PSReadLineOptionCommand = Get-Command `
     -Name Set-PSReadLineOption `
-    -CommandType Cmdlet `
     -ErrorAction SilentlyContinue
 
-if (-not $PSReadLineKeyHandlerCommand -and -not $PSReadLineOptionCommand) {
+# PSReadLine may be available but not yet imported.
+if (
+    -not $PSReadLineKeyHandlerCommand -and
+    -not $PSReadLineOptionCommand
+) {
+    try {
+        $PSReadLineModule = Get-Module `
+            -Name PSReadLine `
+            -ListAvailable `
+            -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+
+        if ($PSReadLineModule) {
+            Import-Module PSReadLine `
+                -ErrorAction Stop
+        }
+    }
+    catch {
+        Write-Verbose (
+            "Unable to load PSReadLine: " +
+            $_.Exception.Message
+        )
+    }
+
+    $PSReadLineKeyHandlerCommand = Get-Command `
+        -Name Set-PSReadLineKeyHandler `
+        -ErrorAction SilentlyContinue
+
+    $PSReadLineOptionCommand = Get-Command `
+        -Name Set-PSReadLineOption `
+        -ErrorAction SilentlyContinue
+}
+
+if (
+    -not $PSReadLineKeyHandlerCommand -and
+    -not $PSReadLineOptionCommand
+) {
     Write-Verbose 'PSReadLine is unavailable. Completion enhancements were skipped.'
     return
 }
 
-# ---------------------------------------------------------------------------
-# Completion tooltips
-# ---------------------------------------------------------------------------
+# ============================================================
+# Completion Tooltips
+# ============================================================
 
-if ($PSReadLineOptionCommand) {
+if (
+    $PSReadLineOptionCommand -and
+    $PSReadLineOptionCommand.Parameters.ContainsKey('ShowToolTips')
+) {
     try {
-        if ($PSReadLineOptionCommand.Parameters.ContainsKey('ShowToolTips')) {
-            Set-PSReadLineOption -ShowToolTips -ErrorAction Stop
-        }
+        Set-PSReadLineOption `
+            -ShowToolTips `
+            -ErrorAction Stop
     }
     catch {
-        Write-Warning (
-            'Unable to enable PSReadLine completion tooltips: ' +
+        Write-Verbose (
+            "Unable to enable PSReadLine completion tooltips: " +
             $_.Exception.Message
         )
     }
 }
 
-# ---------------------------------------------------------------------------
-# Keyboard completion
-# ---------------------------------------------------------------------------
+# ============================================================
+# Keyboard Completion
+# ============================================================
 
 if ($PSReadLineKeyHandlerCommand) {
+    # Tab -> MenuComplete is configured by 07-psreadline.ps1.
+    # This module owns only the reverse-completion binding.
     $PSReadLineCompletionBindings = @(
         @{
-            Key      = 'Tab'
-            Function = 'MenuComplete'
-        }
-        @{
-            Key      = 'Shift+Tab'
+            Chord   = 'Shift+Tab'
             Function = 'TabCompletePrevious'
         }
     )
@@ -75,15 +133,31 @@ if ($PSReadLineKeyHandlerCommand) {
     foreach ($Binding in $PSReadLineCompletionBindings) {
         try {
             Set-PSReadLineKeyHandler `
-                -Key $Binding.Key `
+                -Chord $Binding.Chord `
                 -Function $Binding.Function `
                 -ErrorAction Stop
         }
         catch {
-            Write-Warning (
-                "Unable to configure the '$($Binding.Key)' completion binding: " +
+            Write-Verbose (
+                "Unable to configure the '{0}' completion binding: {1}" -f
+                $Binding.Chord,
                 $_.Exception.Message
             )
         }
     }
 }
+
+# ============================================================
+# Cleanup
+# ============================================================
+
+Remove-Variable `
+    -Name IsInteractivePwshProfile,
+          PSReadLineKeyHandlerCommand,
+          PSReadLineOptionCommand,
+          PSReadLineModule,
+          PSReadLineCompletionBindings,
+          Binding `
+    -ErrorAction SilentlyContinue
+
+Write-Verbose 'Command completion profile configuration loaded.'

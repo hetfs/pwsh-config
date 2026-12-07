@@ -1,4 +1,3 @@
-
 #Requires -Version 7.0
 
 <#
@@ -8,25 +7,51 @@
 .DESCRIPTION
     Provides shortcuts for Docker and Docker Compose operations.
 
-    Commands are registered only when the Docker CLI is available.
+    Shortcuts are registered even when Docker is unavailable.
+    Docker availability is checked when a shortcut is invoked.
 
     Design principles:
       - Keep Docker functionality separate from Git.
       - Preserve existing PowerShell commands and aliases.
       - Forward arguments directly to the Docker CLI.
       - Avoid Docker installation or daemon startup during profile loading.
-      - Require explicit confirmation for Docker system cleanup.
+      - Require confirmation for Docker system cleanup.
+      - Do not modify global PowerShell settings.
+      - Keep the profile module portable across Windows, Linux, and macOS.
 #>
 
-Set-StrictMode -Version Latest
-
 # ---------------------------------------------------------------------------
-# Docker availability
+# Internal Docker invocation helper
 # ---------------------------------------------------------------------------
 
-if (-not (Test-ProfileCommand -Name 'docker')) {
-    Write-Verbose 'Docker CLI was not found. Docker profile commands were not loaded.'
-    return
+if (-not (Get-Command -Name 'Invoke-PwshConfigDockerCommand' -ErrorAction SilentlyContinue)) {
+    function global:Invoke-PwshConfigDockerCommand {
+        [CmdletBinding()]
+        param(
+            [Parameter(ValueFromRemainingArguments)]
+            [AllowEmptyCollection()]
+            [string[]]$Arguments
+        )
+
+        $DockerCommand = Get-Command `
+            -Name 'docker' `
+            -ErrorAction SilentlyContinue
+
+        if (-not $DockerCommand) {
+            Write-Warning 'Docker CLI was not found. Install Docker and ensure it is available in PATH.'
+            return
+        }
+
+        try {
+            & $DockerCommand @Arguments
+        }
+        catch {
+            Write-Warning (
+                'Unable to invoke Docker: ' +
+                $_.Exception.Message
+            )
+        }
+    }
 }
 
 # ---------------------------------------------------------------------------
@@ -41,7 +66,7 @@ function Register-ProfileDockerFunction {
         [string]$Name,
 
         [Parameter(Mandatory)]
-        [ValidateNotNullOrEmpty()]
+        [ValidateNotNull()]
         [scriptblock]$ScriptBlock
     )
 
@@ -50,15 +75,20 @@ function Register-ProfileDockerFunction {
         return
     }
 
-    Set-Item -Path "Function:Global:$Name" -Value $ScriptBlock
+    Set-Item `
+        -Path "Function:Global:$Name" `
+        -Value $ScriptBlock
 }
 
 # ---------------------------------------------------------------------------
-# Docker aliases
+# Docker alias
 # ---------------------------------------------------------------------------
 
 if (-not (Get-Command -Name 'd' -ErrorAction SilentlyContinue)) {
-    Set-Alias -Name 'd' -Value 'docker' -Scope Global
+    Set-Alias `
+        -Name 'd' `
+        -Value 'docker' `
+        -Scope Global
 }
 
 # ---------------------------------------------------------------------------
@@ -69,10 +99,11 @@ Register-ProfileDockerFunction -Name 'dc' -ScriptBlock {
     [CmdletBinding()]
     param(
         [Parameter(ValueFromRemainingArguments)]
+        [AllowEmptyCollection()]
         [string[]]$Arguments
     )
 
-    & docker compose @Arguments
+    Invoke-PwshConfigDockerCommand compose @Arguments
 }
 
 # ---------------------------------------------------------------------------
@@ -83,30 +114,33 @@ Register-ProfileDockerFunction -Name 'dps' -ScriptBlock {
     [CmdletBinding()]
     param(
         [Parameter(ValueFromRemainingArguments)]
+        [AllowEmptyCollection()]
         [string[]]$Arguments
     )
 
-    & docker ps @Arguments
+    Invoke-PwshConfigDockerCommand ps @Arguments
 }
 
 Register-ProfileDockerFunction -Name 'dpsa' -ScriptBlock {
     [CmdletBinding()]
     param(
         [Parameter(ValueFromRemainingArguments)]
+        [AllowEmptyCollection()]
         [string[]]$Arguments
     )
 
-    & docker ps --all @Arguments
+    Invoke-PwshConfigDockerCommand ps --all @Arguments
 }
 
 Register-ProfileDockerFunction -Name 'dlog' -ScriptBlock {
     [CmdletBinding()]
     param(
         [Parameter(ValueFromRemainingArguments)]
+        [AllowEmptyCollection()]
         [string[]]$Arguments
     )
 
-    & docker logs @Arguments
+    Invoke-PwshConfigDockerCommand logs @Arguments
 }
 
 Register-ProfileDockerFunction -Name 'dexec' -ScriptBlock {
@@ -116,41 +150,45 @@ Register-ProfileDockerFunction -Name 'dexec' -ScriptBlock {
         [ValidateNotNullOrEmpty()]
         [string]$Container,
 
-        [Parameter(Position = 1)]
-        [string[]]$Command = @('/bin/sh')
+        [Parameter(Mandatory, Position = 1, ValueFromRemainingArguments)]
+        [ValidateNotNullOrEmpty()]
+        [string[]]$Command
     )
 
-    & docker exec --interactive --tty $Container @Command
+    Invoke-PwshConfigDockerCommand exec --interactive --tty $Container @Command
 }
 
 Register-ProfileDockerFunction -Name 'dstart' -ScriptBlock {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory, ValueFromRemainingArguments)]
+        [ValidateNotNullOrEmpty()]
         [string[]]$Container
     )
 
-    & docker start @Container
+    Invoke-PwshConfigDockerCommand start @Container
 }
 
 Register-ProfileDockerFunction -Name 'dstop' -ScriptBlock {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory, ValueFromRemainingArguments)]
+        [ValidateNotNullOrEmpty()]
         [string[]]$Container
     )
 
-    & docker stop @Container
+    Invoke-PwshConfigDockerCommand stop @Container
 }
 
 Register-ProfileDockerFunction -Name 'drestart' -ScriptBlock {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory, ValueFromRemainingArguments)]
+        [ValidateNotNullOrEmpty()]
         [string[]]$Container
     )
 
-    & docker restart @Container
+    Invoke-PwshConfigDockerCommand restart @Container
 }
 
 # ---------------------------------------------------------------------------
@@ -161,28 +199,33 @@ Register-ProfileDockerFunction -Name 'di' -ScriptBlock {
     [CmdletBinding()]
     param(
         [Parameter(ValueFromRemainingArguments)]
+        [AllowEmptyCollection()]
         [string[]]$Arguments
     )
 
-    & docker images @Arguments
+    Invoke-PwshConfigDockerCommand images @Arguments
 }
 
 # ---------------------------------------------------------------------------
-# Docker system
+# Docker system cleanup
 # ---------------------------------------------------------------------------
 
 Register-ProfileDockerFunction -Name 'dclean' -ScriptBlock {
     [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
     param()
 
-    if ($PSCmdlet.ShouldProcess(
-        'Docker system',
-        'Remove unused containers, networks, images and build cache'
-    )) {
-        & docker system prune
+    $Target = 'Docker system'
+    $Action = 'Remove unused containers, networks, images and build cache'
 
-        if ($LASTEXITCODE -ne 0) {
-            Write-Warning "Docker cleanup failed with exit code $LASTEXITCODE."
-        }
+    if ($PSCmdlet.ShouldProcess($Target, $Action)) {
+        Invoke-PwshConfigDockerCommand system prune --force
     }
 }
+
+# ---------------------------------------------------------------------------
+# Cleanup registration helper
+# ---------------------------------------------------------------------------
+
+Remove-Item `
+    -Path 'Function:\Register-ProfileDockerFunction' `
+    -ErrorAction SilentlyContinue

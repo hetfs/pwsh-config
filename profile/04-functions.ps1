@@ -1,30 +1,31 @@
-
 #Requires -Version 7.0
 
 <#
 .SYNOPSIS
-    Defines general-purpose functions for the PowerShell profile.
+    Defines general-purpose, cross-platform functions for the PowerShell profile.
 
 .DESCRIPTION
-    Provides profile editing, file utilities, system information,
-    administrative shell access, and eza convenience functions.
+    Provides profile editing, file utilities, optional clipboard helpers,
+    ZIP extraction, portable system information, and an explicit network
+    utility.
 
     Design principles:
+      - Keep this module shared across Windows, Linux, and macOS.
       - Preserve existing PowerShell commands and aliases.
       - Avoid automatic installation, updates, and maintenance.
       - Require explicit invocation for network operations.
       - Protect existing files from accidental overwrites.
-      - Use the Windows Recycle Bin for trash operations.
-      - Support ShouldProcess for destructive operations.
-      - Keep navigation and Git functions in separate modules.
+      - Support ShouldProcess for operations that modify files.
+      - Keep navigation, Git, optional-tool, and platform-specific
+        functions in separate modules.
 
 .NOTES
-    Project: https://github.com/hetfs/pwsh-config
-    Module:  04-functions.ps1
+    Project:  https://github.com/hetfs/pwsh-config
+    Module:   04-functions.ps1
     Requires: PowerShell 7.0+
 #>
 
-Set-StrictMode -Version Latest
+# Do not enable strict mode in a dot-sourced interactive profile module.
 
 # ============================================================
 # Profile Management
@@ -78,11 +79,16 @@ function touch {
         Existing files are never overwritten; only their LastWriteTime
         is updated.
 
+        Supports -WhatIf and -Confirm.
+
     .EXAMPLE
         touch notes.txt
 
     .EXAMPLE
         touch file1.txt, file2.txt
+
+    .EXAMPLE
+        touch notes.txt -WhatIf
     #>
 
     [CmdletBinding(SupportsShouldProcess)]
@@ -144,19 +150,25 @@ function Find-File {
     .SYNOPSIS
         Searches recursively for files by name.
 
+    .DESCRIPTION
+        Searches the specified directory recursively.
+        Hidden files and directories are included.
+
     .EXAMPLE
         Find-File -Name '*.ps1'
 
     .EXAMPLE
-        Find-File -Name 'README.md' -Path C:\Projects
+        Find-File -Name 'README.md' -Path ./Projects
     #>
 
     [CmdletBinding()]
     param(
         [Parameter(Mandatory, Position = 0)]
+        [ValidateNotNullOrEmpty()]
         [string]$Name,
 
         [Parameter(Position = 1)]
+        [ValidateNotNullOrEmpty()]
         [string]$Path = '.'
     )
 
@@ -165,102 +177,187 @@ function Find-File {
         -Filter $Name `
         -File `
         -Recurse `
+        -Force `
         -ErrorAction SilentlyContinue
 }
 
-function Remove-ToRecycleBin {
-    <#
-    .SYNOPSIS
-        Moves files and directories to the Windows Recycle Bin.
+# ============================================================
+# Clipboard Utilities
+# ============================================================
 
-    .DESCRIPTION
-        Uses Microsoft.VisualBasic.FileIO instead of permanently
-        deleting items.
+# Clipboard commands are optional. Register helpers only when the
+# corresponding PowerShell command is available and the helper name
+# is not already in use.
 
-        Supports -WhatIf and -Confirm.
+if (
+    (Get-Command Set-Clipboard -ErrorAction SilentlyContinue) -and
+    -not (Get-Command cpy -ErrorAction SilentlyContinue)
+) {
+    function global:cpy {
+        <#
+        .SYNOPSIS
+            Copies text to the system clipboard.
 
-    .EXAMPLE
-        Remove-ToRecycleBin .\old-file.txt
+        .EXAMPLE
+            cpy some text to copy
+        #>
 
-    .EXAMPLE
-        Remove-ToRecycleBin .\old-folder -Confirm
+        [CmdletBinding()]
+        param(
+            [Parameter(
+                Mandatory,
+                Position = 0,
+                ValueFromRemainingArguments
+            )]
+            [string[]]$Text
+        )
 
-    .EXAMPLE
-        Remove-ToRecycleBin .\old-file.txt -WhatIf
-    #>
-
-    [CmdletBinding(
-        SupportsShouldProcess,
-        ConfirmImpact = 'Medium'
-    )]
-    param(
-        [Parameter(
-            Mandatory,
-            ValueFromPipeline,
-            ValueFromPipelineByPropertyName
-        )]
-        [Alias('FullName')]
-        [string[]]$Path
-    )
-
-    begin {
-        Add-Type -AssemblyName Microsoft.VisualBasic -ErrorAction Stop
+        Set-Clipboard -Value ($Text -join ' ')
     }
+}
 
-    process {
-        foreach ($ItemPath in $Path) {
-            try {
-                $ResolvedPath = Resolve-Path `
-                    -LiteralPath $ItemPath `
-                    -ErrorAction Stop
+if (
+    (Get-Command Get-Clipboard -ErrorAction SilentlyContinue) -and
+    -not (Get-Command pst -ErrorAction SilentlyContinue)
+) {
+    function global:pst {
+        <#
+        .SYNOPSIS
+            Retrieves text from the system clipboard.
+        #>
 
-                if ($ResolvedPath.Provider.Name -ne 'FileSystem') {
-                    Write-Warning "Only filesystem paths are supported: $ItemPath"
-                    continue
-                }
+        [CmdletBinding()]
+        param()
 
-                $Item = Get-Item `
-                    -LiteralPath $ResolvedPath.ProviderPath `
+        Get-Clipboard
+    }
+}
+
+# ============================================================
+# Archive Utilities
+# ============================================================
+
+# Preserve an existing external, alias, or user-defined unzip command.
+# Define this helper only when the name is currently unused.
+
+if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) {
+    function global:unzip {
+        <#
+        .SYNOPSIS
+            Extracts a ZIP archive to a destination directory.
+
+        .DESCRIPTION
+            Uses Expand-Archive.
+
+            Existing destination contents are protected unless -Force
+            is explicitly supplied.
+
+            Supports -WhatIf and -Confirm.
+
+        .EXAMPLE
+            unzip ./archive.zip
+
+        .EXAMPLE
+            unzip ./archive.zip ./output
+
+        .EXAMPLE
+            unzip ./archive.zip ./output -Force
+
+        .EXAMPLE
+            unzip ./archive.zip ./output -WhatIf
+        #>
+
+        [CmdletBinding(
+            SupportsShouldProcess,
+            ConfirmImpact = 'Medium'
+        )]
+        param(
+            [Parameter(Mandatory, Position = 0)]
+            [ValidateNotNullOrEmpty()]
+            [string]$Path,
+
+            [Parameter(Position = 1)]
+            [ValidateNotNullOrEmpty()]
+            [string]$DestinationPath = '.',
+
+            [switch]$Force
+        )
+
+        $Archive = Get-Item -LiteralPath $Path -ErrorAction Stop
+
+        if ($Archive.PSIsContainer) {
+            throw "The archive path is a directory: $Path"
+        }
+
+        if ($Archive.Extension -ine '.zip') {
+            throw "Expected a .zip archive: $Path"
+        }
+
+        $Destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath(
+            $DestinationPath
+        )
+
+        $DestinationExists = Test-Path `
+            -LiteralPath $Destination `
+            -PathType Container
+
+        if (
+            (Test-Path -LiteralPath $Destination) -and
+            -not $DestinationExists
+        ) {
+            throw "The destination exists but is not a directory: $Destination"
+        }
+
+        if ($DestinationExists -and -not $Force) {
+            $ExistingItems = @(
+                Get-ChildItem `
+                    -LiteralPath $Destination `
                     -Force `
                     -ErrorAction Stop
+            )
 
-                if ($Item.PSIsContainer) {
-                    $Operation = 'Move directory to Recycle Bin'
-                }
-                else {
-                    $Operation = 'Move file to Recycle Bin'
-                }
-
-                if (-not $PSCmdlet.ShouldProcess($Item.FullName, $Operation)) {
-                    continue
-                }
-
-                if ($Item.PSIsContainer) {
-                    [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory(
-                        $Item.FullName,
-                        [Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs,
-                        [Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin
-                    )
-                }
-                else {
-                    [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile(
-                        $Item.FullName,
-                        [Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs,
-                        [Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin
-                    )
-                }
-
-                Write-Verbose "Moved to Recycle Bin: $($Item.FullName)"
+            if ($ExistingItems.Count -gt 0) {
+                throw "Destination contains existing items. Use -Force to allow extraction: $Destination"
             }
-            catch {
-                Write-Error "Could not recycle '$ItemPath': $($_.Exception.Message)"
+        }
+
+        $Action = if ($Force) {
+            'Extract ZIP archive and overwrite existing files'
+        }
+        else {
+            'Extract ZIP archive without overwriting existing files'
+        }
+
+        if ($PSCmdlet.ShouldProcess(
+            $Destination,
+            "$Action ($($Archive.FullName))"
+        )) {
+            if (-not $DestinationExists) {
+                New-Item `
+                    -ItemType Directory `
+                    -Path $Destination `
+                    -Force `
+                    -ErrorAction Stop |
+                    Out-Null
             }
+
+            $ExpandParameters = @{
+                LiteralPath     = $Archive.FullName
+                DestinationPath = $Destination
+                ErrorAction     = 'Stop'
+            }
+
+            if ($Force) {
+                $ExpandParameters.Force = $true
+            }
+
+            Expand-Archive @ExpandParameters
         }
     }
 }
 
 # ============================================================
-# System Utilities
+# Network Utilities
 # ============================================================
 
 function Get-PublicIP {
@@ -289,10 +386,18 @@ function Get-PublicIP {
     }
 }
 
+# ============================================================
+# Portable System Utilities
+# ============================================================
+
 function Get-Uptime {
     <#
     .SYNOPSIS
-        Displays the Windows system uptime.
+        Displays the current system uptime.
+
+    .DESCRIPTION
+        Uses the .NET system tick count.
+        Does not rely on operating-system-specific commands.
 
     .EXAMPLE
         Get-Uptime
@@ -302,16 +407,12 @@ function Get-Uptime {
     param()
 
     try {
-        $OperatingSystem = Get-CimInstance `
-            -ClassName Win32_OperatingSystem `
-            -ErrorAction Stop
-
-        $LastBoot = $OperatingSystem.LastBootUpTime
-        $Uptime = (Get-Date) - $LastBoot
+        $Uptime = [TimeSpan]::FromMilliseconds(
+            [Environment]::TickCount64
+        )
 
         [PSCustomObject]@{
-            ComputerName = $env:COMPUTERNAME
-            LastBoot     = $LastBoot
+            ComputerName = [Environment]::MachineName
             Days         = $Uptime.Days
             Hours        = $Uptime.Hours
             Minutes      = $Uptime.Minutes
@@ -326,7 +427,11 @@ function Get-Uptime {
 function Get-SystemInfo {
     <#
     .SYNOPSIS
-        Displays basic Windows system information.
+        Displays basic cross-platform system information.
+
+    .DESCRIPTION
+        Uses .NET runtime and environment information.
+        Does not use operating-system-specific management APIs.
 
     .EXAMPLE
         Get-SystemInfo
@@ -336,196 +441,17 @@ function Get-SystemInfo {
     param()
 
     try {
-        $OperatingSystem = Get-CimInstance `
-            -ClassName Win32_OperatingSystem `
-            -ErrorAction Stop
-
-        $ComputerSystem = Get-CimInstance `
-            -ClassName Win32_ComputerSystem `
-            -ErrorAction Stop
-
         [PSCustomObject]@{
-            ComputerName = $env:COMPUTERNAME
-            Manufacturer = $ComputerSystem.Manufacturer
-            Model        = $ComputerSystem.Model
-            OperatingSystem = $OperatingSystem.Caption
-            Version      = $OperatingSystem.Version
-            Architecture = $OperatingSystem.OSArchitecture
-            PowerShell   = $PSVersionTable.PSVersion.ToString()
-            UserName     = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+            ComputerName    = [Environment]::MachineName
+            UserName        = [Environment]::UserName
+            OperatingSystem = [Environment]::OSVersion.Platform.ToString()
+            OSVersion       = [Environment]::OSVersion.Version.ToString()
+            Architecture    = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
+            PowerShell      = $PSVersionTable.PSVersion.ToString()
+            DotNetVersion   = [System.Runtime.InteropServices.RuntimeInformation]::FrameworkDescription
         }
     }
     catch {
         Write-Error "Could not retrieve system information: $($_.Exception.Message)"
     }
 }
-
-function Clear-DnsCache {
-    <#
-    .SYNOPSIS
-        Clears the Windows DNS resolver cache.
-
-    .EXAMPLE
-        Clear-DnsCache
-    #>
-
-    [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'Medium')]
-    param()
-
-    if (-not $PSCmdlet.ShouldProcess(
-        $env:COMPUTERNAME,
-        'Clear Windows DNS resolver cache'
-    )) {
-        return
-    }
-
-    try {
-        if (Get-Command Clear-DnsClientCache -ErrorAction SilentlyContinue) {
-            Clear-DnsClientCache -ErrorAction Stop
-        }
-        else {
-            $IpConfig = Get-Command ipconfig.exe -CommandType Application -ErrorAction Stop
-
-            & $IpConfig.Source /flushdns
-
-            if ($LASTEXITCODE -ne 0) {
-                throw "ipconfig.exe exited with code $LASTEXITCODE."
-            }
-        }
-
-        Write-Verbose 'DNS resolver cache cleared.'
-    }
-    catch {
-        Write-Error "Could not clear the DNS cache: $($_.Exception.Message)"
-    }
-}
-
-# ============================================================
-# Administrative Utilities
-# ============================================================
-
-function Start-AdminShell {
-    <#
-    .SYNOPSIS
-        Opens an elevated PowerShell 7 session.
-
-    .DESCRIPTION
-        Starts a new PowerShell process with administrator privileges
-        in the current working directory.
-
-    .EXAMPLE
-        Start-AdminShell
-    #>
-
-    [CmdletBinding()]
-    param()
-
-    $PowerShell = Get-Command `
-        -Name pwsh `
-        -CommandType Application `
-        -ErrorAction SilentlyContinue
-
-    if ($null -eq $PowerShell) {
-        throw 'PowerShell 7 (pwsh.exe) was not found.'
-    }
-
-    $WorkingDirectory = (Get-Location).ProviderPath
-
-    Start-Process `
-        -FilePath $PowerShell.Source `
-        -WorkingDirectory $WorkingDirectory `
-        -Verb RunAs
-}
-
-# ============================================================
-# eza Convenience Functions
-# ============================================================
-
-if (Test-ProfileCommand -Name 'eza') {
-
-    # --------------------------------------------------------
-    # Long listing
-    # --------------------------------------------------------
-
-    if (-not (Get-Command ll -ErrorAction SilentlyContinue)) {
-        function global:ll {
-            eza --long --header --group-directories-first @args
-        }
-    }
-
-    # --------------------------------------------------------
-    # Include hidden files
-    # --------------------------------------------------------
-
-    if (-not (Get-Command la -ErrorAction SilentlyContinue)) {
-        function global:la {
-            eza --long --all --header --group-directories-first @args
-        }
-    }
-
-    # --------------------------------------------------------
-    # Tree listing
-    # --------------------------------------------------------
-
-    if (-not (Get-Command lt -ErrorAction SilentlyContinue)) {
-        function global:lt {
-            eza --tree @args
-        }
-    }
-
-    if (-not (Get-Command treeg -ErrorAction SilentlyContinue)) {
-        function global:treeg {
-            eza --tree --git-ignore @args
-        }
-    }
-
-    if (-not (Get-Command llt -ErrorAction SilentlyContinue)) {
-        function global:llt {
-            eza --long --tree --header @args
-        }
-    }
-
-    # --------------------------------------------------------
-    # Sorting and directories
-    # --------------------------------------------------------
-
-    if (-not (Get-Command lls -ErrorAction SilentlyContinue)) {
-        function global:lls {
-            eza --long --sort=size --reverse @args
-        }
-    }
-
-    if (-not (Get-Command lsd -ErrorAction SilentlyContinue)) {
-        function global:lsd {
-            eza --only-dirs --long --header @args
-        }
-    }
-
-    # --------------------------------------------------------
-    # eza diagnostics
-    # --------------------------------------------------------
-
-    if (-not (Get-Command eza-info -ErrorAction SilentlyContinue)) {
-        function global:eza-info {
-            eza --version
-        }
-    }
-
-    if (-not (Get-Command eza-test -ErrorAction SilentlyContinue)) {
-        function global:eza-test {
-            eza --long --header --icons=always --git --group-directories-first .
-        }
-    }
-}
-else {
-    Write-Verbose 'eza is unavailable; eza convenience functions were not registered.'
-}
-
-# ============================================================
-# Cleanup
-# ============================================================
-
-Remove-Variable `
-    -Name ProfilePath, Editor, EditorPath, OperatingSystem, ComputerSystem, `
-           LastBoot, Uptime, PowerShell, WorkingDirectory, IpConfig `
-    -ErrorAction SilentlyContinue

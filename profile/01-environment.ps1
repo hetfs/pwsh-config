@@ -1,4 +1,3 @@
-
 #Requires -Version 7.0
 
 <#
@@ -10,6 +9,11 @@
 
     Changes are session-scoped. This module does not modify persistent
     user or machine environment variables.
+
+    Responsibilities:
+      - Manage the current process PATH.
+      - Add existing user-level tool directories.
+      - Preserve existing PATH entries.
 #>
 
 # ============================================================
@@ -22,10 +26,14 @@ function Add-ProfilePath {
         Adds an existing directory to the current process PATH.
 
     .DESCRIPTION
-        Adds a directory to PATH without creating duplicate entries.
+        Adds a directory to PATH without adding a duplicate entry.
 
         Environment variables in the supplied path are expanded before
-        validation. Existing PATH entries are preserved.
+        validation. Existing PATH entries are preserved except for
+        empty entries, which are removed when PATH is rebuilt.
+
+        Path comparisons are case-insensitive on Windows and
+        case-sensitive on Unix-like platforms.
 
     .PARAMETER Path
         Directory to add to PATH.
@@ -35,7 +43,7 @@ function Add-ProfilePath {
 
     .OUTPUTS
         System.Boolean
-        True when the PATH was changed; otherwise, False.
+        True when PATH was changed; otherwise, False.
     #>
 
     [CmdletBinding()]
@@ -48,7 +56,17 @@ function Add-ProfilePath {
         [string]$Position = 'Prepend'
     )
 
-    $ExpandedPath = [Environment]::ExpandEnvironmentVariables($Path)
+    $ExpandedPath = [Environment]::ExpandEnvironmentVariables(
+        $Path.Trim()
+    )
+
+    if ([string]::IsNullOrWhiteSpace($ExpandedPath)) {
+        Write-Verbose 'PATH directory is empty.'
+        return $false
+    }
+
+    # Remove surrounding quotes from paths supplied by configuration.
+    $ExpandedPath = $ExpandedPath.Trim('"').Trim("'")
 
     if (-not (Test-Path -LiteralPath $ExpandedPath -PathType Container)) {
         Write-Verbose "PATH directory does not exist: $ExpandedPath"
@@ -63,27 +81,52 @@ function Add-ProfilePath {
         return $false
     }
 
-    $CurrentEntries = @(
-        $env:PATH -split [System.IO.Path]::PathSeparator |
-            Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
-    )
+    $PathSeparator = [string][System.IO.Path]::PathSeparator
+
+    $CurrentEntries = @()
+
+    if (-not [string]::IsNullOrWhiteSpace($env:PATH)) {
+        $CurrentEntries = @(
+            $env:PATH -split [regex]::Escape($PathSeparator) |
+                Where-Object {
+                    -not [string]::IsNullOrWhiteSpace($_)
+                }
+        )
+    }
+
+    $PathComparison = if ($IsWindows) {
+        [System.StringComparison]::OrdinalIgnoreCase
+    }
+    else {
+        [System.StringComparison]::Ordinal
+    }
 
     foreach ($Entry in $CurrentEntries) {
-        try {
-            $ExistingPath = [System.IO.Path]::GetFullPath($Entry.Trim())
+        $NormalizedEntry = $Entry.Trim().Trim('"').Trim("'")
 
-            if ([string]::Equals(
-                $ExistingPath,
-                $ResolvedPath,
-                [System.StringComparison]::OrdinalIgnoreCase
-            )) {
-                Write-Verbose "PATH already contains: $ResolvedPath"
-                return $false
-            }
+        if ([string]::IsNullOrWhiteSpace($NormalizedEntry)) {
+            continue
+        }
+
+        try {
+            $ExistingPath = [System.IO.Path]::GetFullPath(
+                [Environment]::ExpandEnvironmentVariables(
+                    $NormalizedEntry
+                )
+            )
         }
         catch {
-            # Preserve PATH entries that cannot be normalized.
+            # Preserve existing entries that cannot be normalized.
             continue
+        }
+
+        if ([string]::Equals(
+            $ExistingPath,
+            $ResolvedPath,
+            $PathComparison
+        )) {
+            Write-Verbose "PATH already contains: $ResolvedPath"
+            return $false
         }
     }
 
@@ -94,9 +137,51 @@ function Add-ProfilePath {
         $UpdatedEntries = $CurrentEntries + @($ResolvedPath)
     }
 
-    $env:PATH = $UpdatedEntries -join [System.IO.Path]::PathSeparator
+    $env:PATH = $UpdatedEntries -join $PathSeparator
 
     Write-Verbose "Added to PATH ($Position): $ResolvedPath"
 
     return $true
 }
+
+# ============================================================
+# User Tool Directories
+# ============================================================
+
+function Add-ProfileUserPaths {
+    <#
+    .SYNOPSIS
+        Adds existing user-level tool directories to PATH.
+
+    .DESCRIPTION
+        Adds common user-level executable directories when they exist.
+
+        Directories are prepended in the declared order.
+
+        PATH modifications are limited to the current PowerShell process.
+    #>
+
+    [CmdletBinding()]
+    param()
+
+    $UserPathEntries = @(
+        (Join-Path -Path $HOME -ChildPath '.local/bin')
+        (Join-Path -Path $HOME -ChildPath '.cargo/bin')
+    )
+
+    # Prepend in reverse order so the final PATH preserves the
+    # declared order: .local/bin before .cargo/bin.
+    for ($Index = $UserPathEntries.Count - 1; $Index -ge 0; $Index--) {
+        Add-ProfilePath `
+            -Path $UserPathEntries[$Index] `
+            -Position Prepend |
+            Out-Null
+    }
+}
+
+# ============================================================
+# Environment Initialization
+# ============================================================
+
+Add-ProfileUserPaths
+

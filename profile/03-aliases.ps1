@@ -10,9 +10,12 @@
     Design principles:
       - Preserve existing PowerShell commands and aliases.
       - Register aliases only when their target commands are available.
+      - Verify application targets as applications.
       - Avoid replacing built-in aliases and command names.
       - Use global scope for interactive-session availability.
+      - Keep Git aliases in 06-git.ps1.
       - Keep argument-based shortcuts in 04-functions.ps1.
+      - Keep shared profile code portable across Windows, Linux, and macOS.
 
 .NOTES
     Project: https://github.com/hetfs/pwsh-config
@@ -20,31 +23,11 @@
     Requires: PowerShell 7.0+
 #>
 
-Set-StrictMode -Version Latest
-
 # ============================================================
 # Alias Definitions
 # ============================================================
 
 $ProfileAliases = @(
-    # --------------------------------------------------------
-    # Git
-    # --------------------------------------------------------
-
-    @{
-        Name        = 'g'
-        Value       = 'git'
-        Description = 'Git command-line interface'
-        Type        = 'Application'
-    }
-
-    @{
-        Name        = 'lg'
-        Value       = 'lazygit'
-        Description = 'Lazygit terminal interface'
-        Type        = 'Application'
-    }
-
     # --------------------------------------------------------
     # Editor
     # --------------------------------------------------------
@@ -53,7 +36,7 @@ $ProfileAliases = @(
         Name        = 'n'
         Value       = 'nvim'
         Description = 'Neovim editor'
-        Type        = 'Application'
+        TargetType  = 'Application'
     }
 
     # --------------------------------------------------------
@@ -64,7 +47,7 @@ $ProfileAliases = @(
         Name        = 'which'
         Value       = 'Get-Command'
         Description = 'Find a command using Get-Command'
-        Type        = 'Command'
+        TargetType  = 'Command'
     }
 )
 
@@ -73,47 +56,60 @@ $ProfileAliases = @(
 # ============================================================
 
 foreach ($ProfileAlias in $ProfileAliases) {
-
-    $AliasName = $ProfileAlias.Name
-    $AliasValue = $ProfileAlias.Value
-
     # Preserve existing commands, aliases, and functions.
-    $ExistingCommand = Get-Command `
-        -Name $AliasName `
-        -ErrorAction SilentlyContinue
+    if (Get-Command -Name $ProfileAlias.Name -ErrorAction SilentlyContinue) {
+        Write-Verbose (
+            "Skipping '{0}': command already exists." -f
+            $ProfileAlias.Name
+        )
 
-    if ($null -ne $ExistingCommand) {
-        Write-Verbose "Skipping '$AliasName': command already exists."
         continue
     }
 
-    # Verify the target command is available.
-    if ($ProfileAlias.Type -eq 'Application') {
-
-        if (-not (Test-ProfileCommand -Name $AliasValue)) {
-            Write-Verbose "Skipping '$AliasName': '$AliasValue' is unavailable."
-            continue
-        }
+    # Verify that the target is available.
+    $TargetCommand = if ($ProfileAlias.TargetType -eq 'Application') {
+        Get-Command `
+            -Name $ProfileAlias.Value `
+            -CommandType Application `
+            -ErrorAction SilentlyContinue
     }
     else {
-
-        if (-not (Get-Command -Name $AliasValue -ErrorAction SilentlyContinue)) {
-            Write-Verbose "Skipping '$AliasName': target '$AliasValue' is unavailable."
-            continue
-        }
+        Get-Command `
+            -Name $ProfileAlias.Value `
+            -ErrorAction SilentlyContinue
     }
 
+    if (-not $TargetCommand) {
+        Write-Verbose (
+            "Skipping '{0}': target '{1}' is unavailable." -f
+            $ProfileAlias.Name,
+            $ProfileAlias.Value
+        )
+
+        continue
+    }
+
+    # Register the alias globally for the current PowerShell session.
     try {
         Set-Alias `
-            -Name $AliasName `
-            -Value $AliasValue `
+            -Name $ProfileAlias.Name `
+            -Value $ProfileAlias.Value `
+            -Description $ProfileAlias.Description `
             -Scope Global `
             -ErrorAction Stop
 
-        Write-Verbose "Registered alias '$AliasName' -> '$AliasValue'."
+        Write-Verbose (
+            "Registered alias '{0}' -> '{1}'." -f
+            $ProfileAlias.Name,
+            $ProfileAlias.Value
+        )
     }
     catch {
-        Write-Warning "Could not register alias '$AliasName': $($_.Exception.Message)"
+        Write-Verbose (
+            "Unable to register alias '{0}': {1}" -f
+            $ProfileAlias.Name,
+            $_.Exception.Message
+        )
     }
 }
 
@@ -122,5 +118,7 @@ foreach ($ProfileAlias in $ProfileAliases) {
 # ============================================================
 
 Remove-Variable `
-    -Name ProfileAliases, AliasName, AliasValue, ExistingCommand, ProfileAlias `
+    -Name ProfileAliases,
+          ProfileAlias,
+          TargetCommand `
     -ErrorAction SilentlyContinue

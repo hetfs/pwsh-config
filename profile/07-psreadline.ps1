@@ -1,4 +1,3 @@
-
 #Requires -Version 7.0
 
 <#
@@ -6,173 +5,309 @@
     Configures PSReadLine for an improved interactive PowerShell experience.
 
 .DESCRIPTION
-    Configures command history, syntax highlighting, predictions, and
-    convenient keyboard shortcuts.
+    Configures command history, syntax highlighting, predictive IntelliSense,
+    and convenient keyboard shortcuts.
 
     Design principles:
       - Never install or update modules during profile startup.
+      - Configure PSReadLine only in an interactive session.
       - Load PSReadLine only when it is available.
-      - Enable predictions only when the installed version supports them.
+      - Configure options only when supported by the installed version.
+      - Keep individual configuration failures isolated.
       - Preserve PowerShell's normal command behavior.
       - Avoid claiming that history settings protect sensitive information.
+      - Keep this shared module portable across Windows, Linux, and macOS.
 #>
 
-Set-StrictMode -Version Latest
+# ============================================================
+# Interactive Session Detection
+# ============================================================
 
-# ---------------------------------------------------------------------------
-# Load PSReadLine
-# ---------------------------------------------------------------------------
+$IsInteractivePwshProfile = $false
 
 try {
-    $PSReadLineModule = Get-Module -Name PSReadLine
+    $IsInteractivePwshProfile = (
+        $Host.Name -in @(
+            'ConsoleHost'
+            'Visual Studio Code Host'
+        ) -and
+        -not [Console]::IsInputRedirected -and
+        -not [Console]::IsOutputRedirected
+    )
+}
+catch {
+    $IsInteractivePwshProfile = $false
+}
 
-    if (-not $PSReadLineModule) {
-        $AvailableModule = Get-Module -ListAvailable -Name PSReadLine |
+if (-not $IsInteractivePwshProfile) {
+    return
+}
+
+# ============================================================
+# Load PSReadLine When Available
+# ============================================================
+
+$PSReadLineModule = Get-Module -Name PSReadLine
+
+if (-not $PSReadLineModule) {
+    try {
+        $AvailablePSReadLineModule = Get-Module `
+            -Name PSReadLine `
+            -ListAvailable `
+            -ErrorAction SilentlyContinue |
             Sort-Object -Property Version -Descending |
             Select-Object -First 1
 
-        if (-not $AvailableModule) {
+        if (-not $AvailablePSReadLineModule) {
             Write-Verbose 'PSReadLine is not installed. Interactive configuration was skipped.'
             return
         }
 
         Import-Module -Name PSReadLine -ErrorAction Stop
+
         $PSReadLineModule = Get-Module -Name PSReadLine
     }
+    catch {
+        Write-Verbose (
+            "Unable to load PSReadLine: " +
+            $_.Exception.Message
+        )
 
-    if (-not $PSReadLineModule) {
-        Write-Verbose 'PSReadLine could not be loaded. Interactive configuration was skipped.'
         return
     }
 }
-catch {
-    Write-Warning "Unable to load PSReadLine: $($_.Exception.Message)"
+
+if (-not $PSReadLineModule) {
+    Write-Verbose 'PSReadLine could not be loaded. Interactive configuration was skipped.'
     return
 }
 
-# ---------------------------------------------------------------------------
-# Command history
-# ---------------------------------------------------------------------------
+# ============================================================
+# Resolve PSReadLine Commands
+# ============================================================
 
-try {
-    Set-PSReadLineOption `
-        -HistorySaveStyle SaveIncrementally `
-        -HistoryNoDuplicates `
-        -MaximumHistoryCount 10000 `
-        -ErrorAction Stop
-}
-catch {
-    Write-Warning "Unable to configure PSReadLine history: $($_.Exception.Message)"
-}
+$SetPSReadLineOptionCommand = Get-Command `
+    -Name Set-PSReadLineOption `
+    -ErrorAction SilentlyContinue
 
-# ---------------------------------------------------------------------------
-# Syntax highlighting
-# ---------------------------------------------------------------------------
+$SetPSReadLineKeyHandlerCommand = Get-Command `
+    -Name Set-PSReadLineKeyHandler `
+    -ErrorAction SilentlyContinue
 
-$PSReadLineColors = @{
-    Command            = [ConsoleColor]::Yellow
-    Comment            = [ConsoleColor]::DarkGreen
-    ContinuationPrompt = [ConsoleColor]::DarkGray
-    Default            = [ConsoleColor]::Gray
-    Emphasis           = [ConsoleColor]::Cyan
-    Error              = [ConsoleColor]::Red
-    Keyword            = [ConsoleColor]::Magenta
-    Member             = [ConsoleColor]::Cyan
-    Number             = [ConsoleColor]::Green
-    Operator           = [ConsoleColor]::DarkGray
-    Parameter          = [ConsoleColor]::DarkCyan
-    Selection          = [ConsoleColor]::DarkGray
-    String             = [ConsoleColor]::Yellow
-    Type               = [ConsoleColor]::DarkCyan
-    Variable           = [ConsoleColor]::Green
+if (-not $SetPSReadLineOptionCommand) {
+    Write-Verbose 'Set-PSReadLineOption is unavailable. PSReadLine configuration was skipped.'
+    return
 }
 
-try {
-    Set-PSReadLineOption -Colors $PSReadLineColors -ErrorAction Stop
+$SupportedOptionParameters = $SetPSReadLineOptionCommand.Parameters
+
+# ============================================================
+# General Options
+# ============================================================
+
+$PSReadLineOptions = @{
+    HistorySaveStyle              = 'SaveIncrementally'
+    HistoryNoDuplicates           = $true
+    HistorySearchCursorMovesToEnd = $true
+    MaximumHistoryCount           = 10000
+    BellStyle                     = 'None'
+    EditMode                      = 'Windows'
 }
-catch {
-    Write-Warning "Unable to configure PSReadLine syntax highlighting: $($_.Exception.Message)"
+
+foreach ($OptionName in $PSReadLineOptions.Keys) {
+    if (-not $SupportedOptionParameters.ContainsKey($OptionName)) {
+        Write-Verbose "PSReadLine option '$OptionName' is not supported."
+        continue
+    }
+
+    try {
+        $OptionArguments = @{
+            ErrorAction = 'Stop'
+        }
+
+        $OptionArguments[$OptionName] = $PSReadLineOptions[$OptionName]
+
+        Set-PSReadLineOption @OptionArguments
+    }
+    catch {
+        Write-Verbose (
+            "Unable to configure PSReadLine option '{0}': {1}" -f
+            $OptionName,
+            $_.Exception.Message
+        )
+    }
 }
 
-# ---------------------------------------------------------------------------
-# Command predictions
-# ---------------------------------------------------------------------------
+# ============================================================
+# Syntax Highlighting
+# ============================================================
 
-try {
-    $PSReadLineOptionCommand = Get-Command `
-        -Name Set-PSReadLineOption `
-        -CommandType Cmdlet `
-        -ErrorAction Stop
+if ($SupportedOptionParameters.ContainsKey('Colors')) {
+    $PSReadLineColors = @{
+        Command            = [ConsoleColor]::Yellow
+        Comment            = [ConsoleColor]::DarkGreen
+        ContinuationPrompt = [ConsoleColor]::DarkGray
+        Default            = [ConsoleColor]::Gray
+        Emphasis           = [ConsoleColor]::Cyan
+        Error              = [ConsoleColor]::Red
+        Keyword            = [ConsoleColor]::Magenta
+        Member             = [ConsoleColor]::Cyan
+        Number             = [ConsoleColor]::Green
+        Operator           = [ConsoleColor]::DarkGray
+        Parameter          = [ConsoleColor]::DarkCyan
+        Selection          = [ConsoleColor]::DarkGray
+        String             = [ConsoleColor]::Yellow
+        Type               = [ConsoleColor]::DarkCyan
+        Variable           = [ConsoleColor]::Green
+    }
 
-    $SupportsPredictionSource = $PSReadLineOptionCommand.Parameters.ContainsKey(
-        'PredictionSource'
-    )
-
-    $SupportsPredictionViewStyle = $PSReadLineOptionCommand.Parameters.ContainsKey(
-        'PredictionViewStyle'
-    )
-
-    if ($SupportsPredictionSource -and $SupportsPredictionViewStyle) {
+    try {
         Set-PSReadLineOption `
-            -PredictionSource History `
-            -PredictionViewStyle InlineView `
+            -Colors $PSReadLineColors `
             -ErrorAction Stop
     }
-    else {
-        Write-Verbose 'This PSReadLine version does not support the configured prediction options.'
+    catch {
+        Write-Verbose (
+            "Unable to configure PSReadLine syntax highlighting: " +
+            $_.Exception.Message
+        )
     }
 }
-catch {
-    Write-Warning "Unable to configure PSReadLine predictions: $($_.Exception.Message)"
+else {
+    Write-Verbose 'PSReadLine syntax highlighting options are unavailable.'
 }
 
-# ---------------------------------------------------------------------------
-# Keyboard shortcuts
-# ---------------------------------------------------------------------------
+# ============================================================
+# Predictive IntelliSense
+# ============================================================
 
-try {
+$PSReadLinePredictionOptions = @{
+    PredictionSource    = 'History'
+    PredictionViewStyle = 'ListView'
+}
+
+foreach ($OptionName in $PSReadLinePredictionOptions.Keys) {
+    if (-not $SupportedOptionParameters.ContainsKey($OptionName)) {
+        Write-Verbose "PSReadLine prediction option '$OptionName' is not supported."
+        continue
+    }
+
+    try {
+        $OptionArguments = @{
+            ErrorAction = 'Stop'
+        }
+
+        $OptionArguments[$OptionName] = $PSReadLinePredictionOptions[$OptionName]
+
+        Set-PSReadLineOption @OptionArguments
+    }
+    catch {
+        Write-Verbose (
+            "Unable to configure PSReadLine prediction option '{0}': {1}" -f
+            $OptionName,
+            $_.Exception.Message
+        )
+    }
+}
+
+# ============================================================
+# Keyboard Shortcuts
+# ============================================================
+
+if ($SetPSReadLineKeyHandlerCommand) {
     $PSReadLineKeyBindings = @(
         @{
-            Key      = 'UpArrow'
+            Chord    = 'UpArrow'
             Function = 'HistorySearchBackward'
         }
         @{
-            Key      = 'DownArrow'
+            Chord    = 'DownArrow'
             Function = 'HistorySearchForward'
         }
         @{
-            Key      = 'Ctrl+LeftArrow'
+            Chord    = 'Ctrl+LeftArrow'
             Function = 'BackwardWord'
         }
         @{
-            Key      = 'Ctrl+RightArrow'
+            Chord    = 'Ctrl+RightArrow'
             Function = 'ForwardWord'
         }
         @{
-            Key      = 'Ctrl+Backspace'
+            Chord    = 'Ctrl+Backspace'
             Function = 'BackwardDeleteWord'
         }
         @{
-            Key      = 'Ctrl+Home'
+            Chord    = 'Ctrl+Home'
             Function = 'BeginningOfHistory'
         }
         @{
-            Key      = 'Ctrl+End'
+            Chord    = 'Ctrl+End'
             Function = 'EndOfHistory'
         }
         @{
-            Key      = 'Ctrl+l'
+            Chord    = 'Ctrl+L'
             Function = 'ClearScreen'
+        }
+        @{
+            Chord    = 'Ctrl+W'
+            Function = 'BackwardDeleteWord'
+        }
+        @{
+            Chord    = 'Alt+D'
+            Function = 'DeleteWord'
+        }
+        @{
+            Chord    = 'Ctrl+Z'
+            Function = 'Undo'
+        }
+        @{
+            Chord    = 'Ctrl+Y'
+            Function = 'Redo'
+        }
+        @{
+            Chord    = 'Tab'
+            Function = 'MenuComplete'
         }
     )
 
     foreach ($Binding in $PSReadLineKeyBindings) {
-        Set-PSReadLineKeyHandler `
-            -Key $Binding.Key `
-            -Function $Binding.Function `
-            -ErrorAction Stop
+        try {
+            Set-PSReadLineKeyHandler `
+                -Chord $Binding.Chord `
+                -Function $Binding.Function `
+                -ErrorAction Stop
+        }
+        catch {
+            Write-Verbose (
+                "Unable to configure PSReadLine binding '{0}': {1}" -f
+                $Binding.Chord,
+                $_.Exception.Message
+            )
+        }
     }
 }
-catch {
-    Write-Warning "Unable to configure one or more PSReadLine keyboard shortcuts: $($_.Exception.Message)"
+else {
+    Write-Verbose 'Set-PSReadLineKeyHandler is unavailable. Keyboard shortcuts were skipped.'
 }
+
+# ============================================================
+# Cleanup
+# ============================================================
+
+Remove-Variable `
+    -Name IsInteractivePwshProfile,
+          PSReadLineModule,
+          AvailablePSReadLineModule,
+          SetPSReadLineOptionCommand,
+          SetPSReadLineKeyHandlerCommand,
+          SupportedOptionParameters,
+          PSReadLineOptions,
+          PSReadLineColors,
+          PSReadLinePredictionOptions,
+          OptionName,
+          OptionArguments,
+          PSReadLineKeyBindings,
+          Binding `
+    -ErrorAction SilentlyContinue
+
+Write-Verbose 'PSReadLine profile configuration loaded.'

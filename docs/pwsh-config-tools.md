@@ -2,7 +2,7 @@
 
 This document lists the developer tools and PowerShell module installed or configured by the Windows `setup.ps1` script in the current `pwsh-config` project.
 
-The script installs **16 developer tools through WinGet** and the **Terminal-Icons** PowerShell module through the PowerShell Gallery. It also configures Yazi's Windows MIME-type detection dependency when the required executable is available.
+The script manages **16 developer tools through WinGet** and installs the **Terminal-Icons** PowerShell module through the PowerShell Gallery. It also configures Yazi's Windows MIME-type detection dependency when the required executable is available.
 
 **Repository:** [hetfs/pwsh-config](https://github.com/hetfs/pwsh-config)
 
@@ -27,7 +27,7 @@ The following 16 developer tools are managed by `setup.ps1`.
 | **ripgrep (`rg`)** | Fast recursive text-search utility and alternative to `grep`. | WinGet | [GitHub](https://github.com/BurntSushi/ripgrep) |
 | **delta** | Syntax-highlighting pager for Git diff output. | WinGet | [GitHub](https://github.com/dandavison/delta) |
 | **eza** | Modern replacement for `ls` with additional listing features. | WinGet | [GitHub](https://github.com/eza-community/eza) |
-| **Yazi** | Terminal file manager with efficient navigation and file operations. | WinGet | [Official Documentation](https://yazi-rs.github.io/docs/next/installation/) |
+| **Yazi** | Terminal file manager with efficient navigation and file operations. | WinGet | [Installation documentation](https://yazi-rs.github.io/docs/next/installation/) |
 | **zoxide** | Smart directory-navigation utility that learns frequently used locations. | WinGet | [GitHub](https://github.com/ajeetdsouza/zoxide) |
 | **Starship** | Fast, customizable, cross-shell prompt. | WinGet | [Starship](https://starship.rs/) |
 
@@ -41,7 +41,7 @@ The setup script installs the following PowerShell module for the current user.
 |---|---|---|---|
 | **Terminal-Icons** | Displays icons for files and directories in terminal listings. | PowerShell Gallery, current user | [PowerShell Gallery](https://www.powershellgallery.com/packages/Terminal-Icons/) |
 
-The module is installed separately from the WinGet package inventory.
+Terminal-Icons is installed separately from the WinGet package inventory.
 
 ---
 
@@ -73,7 +73,7 @@ The Windows `setup.ps1` script provides the following installation behavior.
 | **WinGet packages** | Installs packages silently with package and source agreements accepted. |
 | **Executable verification** | Checks installed tools for their expected command-line executable. |
 | **PATH refresh** | Refreshes the current PowerShell process PATH after installation actions. |
-| **Terminal-Icons** | Installs the module for the current user through PowerShell Gallery. |
+| **Terminal-Icons** | Installs the module for the current user through the PowerShell Gallery. |
 | **PowerShell Gallery** | Checks connectivity and registers the default PSGallery repository if it is missing. |
 | **Yazi configuration** | Attempts to configure `YAZI_FILE_ONE` using Git for Windows' `file.exe`. |
 | **Installation summary** | Reports installed, already-installed, failed, skipped, and previewed actions. |
@@ -101,9 +101,9 @@ Other tools managed by dedicated project scripts should not be considered part o
 
 ---
 
-## 6. Related Configuration
+## 6. Related Configuration and Installation Scripts
 
-The `pwsh-config` repository maintains separate scripts for configuration deployment and additional tool installation.
+The `pwsh-config` repository maintains separate scripts for configuring applications and installing additional tools.
 
 ```text
 scripts/
@@ -113,13 +113,20 @@ scripts/
 │   ├── eza-config.ps1
 │   ├── fzf-config.ps1
 │   ├── git-config.ps1
+│   ├── PowerShell-native.ps1
 │   ├── starship-config.ps1
 │   ├── tldr-config.ps1
 │   ├── win-terminal-cfg.ps1
+│   ├── yazi-terminal-integration-HETFS.ps1
+│   ├── yazi-terminal-integration.ps1
 │   ├── yt-dlp-config.ps1
 │   └── zoxide-config.ps1
 │
 └── install-tools/
+    ├── bat-setup.ps1
+    ├── eza-setup.ps1
+    ├── fzf-setup.ps1
+    ├── nerd-fonts-install.ps1
     ├── usvg-win-64-install.ps1
     ├── yazi-alt-install.ps1
     ├── yazi-dependencies-instal.ps1
@@ -128,11 +135,16 @@ scripts/
 
 These scripts are maintained independently from the main `setup.ps1` developer-tool installation.
 
+- `config-tools/` contains application configuration and integration scripts.
+- `install-tools/` contains dedicated tool installation and dependency setup scripts.
+
+Their managed tools and components are not included in the 16-package WinGet inventory unless they are explicitly added to `setup.ps1`.
+
 ---
 
 ## 7. Maintenance
 
-To update this document:
+When updating this document:
 
 1. Review the package declarations in `setup.ps1`.
 2. Confirm the WinGet package count.
@@ -141,6 +153,7 @@ To update this document:
 5. Confirm the `YAZI_FILE_ONE` configuration behavior.
 6. Update the list of tools explicitly excluded from the setup script.
 7. Keep tools installed by dedicated scripts separate from this inventory.
+8. Verify the related script paths against the repository before changing the directory listing.
 
 The `setup.ps1` script remains the source of truth for the tools installed by the Windows setup workflow.
 
@@ -149,3 +162,4 @@ The `setup.ps1` script remains the source of truth for the tools installed by th
 **Project:** [hetfs/pwsh-config](https://github.com/hetfs/pwsh-config)
 
 **Purpose:** A modular PowerShell profile focused on a clean, maintainable shell environment and practical developer-tool integration.
+

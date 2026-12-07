@@ -1,4 +1,3 @@
-
 #Requires -Version 7.0
 
 <#
@@ -34,17 +33,51 @@ function Get-ProfileEditorCommand {
         [string]$Name
     )
 
-    return Get-Command -Name $Name `
+    $CommandName = $Name.Trim()
+
+    if ([string]::IsNullOrWhiteSpace($CommandName)) {
+        return
+    }
+
+    # Remove matching surrounding quotes from executable paths.
+    if (
+        $CommandName.Length -ge 2 -and
+        (
+            (
+                $CommandName.StartsWith('"') -and
+                $CommandName.EndsWith('"')
+            ) -or
+            (
+                $CommandName.StartsWith("'") -and
+                $CommandName.EndsWith("'")
+            )
+        )
+    ) {
+        $CommandName = $CommandName.Substring(
+            1,
+            $CommandName.Length - 2
+        )
+    }
+
+    # EDITOR and VISUAL should identify an executable, not a command
+    # line containing arguments such as "code --wait".
+    if ($CommandName -match '\s') {
+        Write-Verbose "Editor setting contains arguments and cannot be resolved as a single executable: $Name"
+        return
+    }
+
+    return Get-Command -Name $CommandName `
         -CommandType Application `
         -ErrorAction SilentlyContinue |
         Select-Object -First 1
 }
 
 # ============================================================
-# Preferred Editor
+# Editor Selection
 # ============================================================
 
 $SelectedEditor = $null
+$EditorCandidates = @()
 
 # Respect the user's existing EDITOR setting.
 if (-not [string]::IsNullOrWhiteSpace($env:EDITOR)) {
@@ -59,14 +92,21 @@ if (
     $SelectedEditor = Get-ProfileEditorCommand -Name $env:VISUAL
 }
 
-# Fall back to available editors.
+# Detect an available editor when neither setting is valid.
 if ($null -eq $SelectedEditor) {
     $EditorCandidates = @(
         'nvim'
+        'vim'
         'code'
         'notepad++'
-        'notepad'
     )
+
+    if ($IsWindows) {
+        $EditorCandidates += 'notepad.exe'
+    }
+    else {
+        $EditorCandidates += 'vi'
+    }
 
     foreach ($Candidate in $EditorCandidates) {
         $SelectedEditor = Get-ProfileEditorCommand -Name $Candidate
@@ -82,7 +122,7 @@ if ($null -eq $SelectedEditor) {
 # ============================================================
 
 if ($null -ne $SelectedEditor) {
-    # Keep an existing valid EDITOR value.
+    # Set EDITOR only when its current value is unavailable.
     if (
         [string]::IsNullOrWhiteSpace($env:EDITOR) -or
         $null -eq (Get-ProfileEditorCommand -Name $env:EDITOR)
@@ -90,7 +130,7 @@ if ($null -ne $SelectedEditor) {
         $env:EDITOR = $SelectedEditor.Name
     }
 
-    # Keep an existing valid VISUAL value.
+    # Set VISUAL only when its current value is unavailable.
     if (
         [string]::IsNullOrWhiteSpace($env:VISUAL) -or
         $null -eq (Get-ProfileEditorCommand -Name $env:VISUAL)
@@ -130,3 +170,11 @@ function Get-ProfileEditor {
 
     return Get-ProfileEditorCommand -Name $env:EDITOR
 }
+
+# ============================================================
+# Cleanup
+# ============================================================
+
+Remove-Variable SelectedEditor, EditorCandidates, Candidate `
+    -ErrorAction SilentlyContinue
+

@@ -1,26 +1,109 @@
-
 #Requires -Version 7.0
 
 <#
 .SYNOPSIS
-    Initializes Starship as the PowerShell prompt.
+    Configures the PowerShell prompt.
 
 .DESCRIPTION
-    Integrates Starship with the modular PowerShell profile.
+    Provides a native PowerShell prompt by default and supports
+    Starship as an optional external prompt engine.
 
     Design principles:
-      - Starship is the sole prompt manager.
+      - Native is the default prompt mode.
+      - Starship is optional and explicitly selected.
       - Respect an explicitly configured STARSHIP_CONFIG.
-      - Use the project configuration as the default when available.
+      - Use a user-level Starship configuration path by default.
+      - Keep the project Starship TOML independent and version-controlled.
+      - Copy the project TOML only when the user-level file does not exist.
+      - Never generate or overwrite TOML content.
       - Initialize Starship only once per PowerShell session.
       - Do not install, update, or download anything at startup.
-      - Preserve normal PowerShell behavior if Starship is unavailable.
+      - Do not persist environment-variable changes during startup.
+      - Preserve a native prompt if Starship is unavailable or fails.
+      - Keep shared profile code portable across Windows, Linux, and macOS.
 #>
 
-Set-StrictMode -Version Latest
+# ---------------------------------------------------------------------------
+# Native prompt
+# ---------------------------------------------------------------------------
+
+$global:PwshConfigNativePrompt = {
+    $Location = (Get-Location).Path
+    $IsAdministrator = $false
+
+    if ($IsWindows) {
+        try {
+            $WindowsIdentity = [Security.Principal.WindowsIdentity]::GetCurrent()
+
+            $WindowsPrincipal = [Security.Principal.WindowsPrincipal]::new(
+                $WindowsIdentity
+            )
+
+            $IsAdministrator = $WindowsPrincipal.IsInRole(
+                [Security.Principal.WindowsBuiltInRole]::Administrator
+            )
+        }
+        catch {
+            $IsAdministrator = $false
+        }
+    }
+
+    $PromptMarker = if ($IsAdministrator) {
+        '#'
+    }
+    else {
+        '$'
+    }
+
+    "[$Location] $PromptMarker "
+}
 
 # ---------------------------------------------------------------------------
-# Check whether Starship is already initialized
+# Determine prompt mode
+# ---------------------------------------------------------------------------
+
+$PromptMode = $env:PWSH_CONFIG_PROMPT
+
+if ([string]::IsNullOrWhiteSpace($PromptMode)) {
+    $PromptMode = 'Native'
+}
+
+$PromptMode = $PromptMode.Trim()
+
+# ---------------------------------------------------------------------------
+# Native prompt mode
+# ---------------------------------------------------------------------------
+
+if ($PromptMode -ieq 'Native') {
+    $global:PwshConfigStarshipInitialized = $false
+
+    function global:prompt {
+        & $global:PwshConfigNativePrompt
+    }
+
+    return
+}
+
+# ---------------------------------------------------------------------------
+# Validate selected prompt mode
+# ---------------------------------------------------------------------------
+
+if ($PromptMode -ine 'Starship') {
+    Write-Verbose (
+        "Unknown prompt mode '$PromptMode'. Using the native PowerShell prompt."
+    )
+
+    $global:PwshConfigStarshipInitialized = $false
+
+    function global:prompt {
+        & $global:PwshConfigNativePrompt
+    }
+
+    return
+}
+
+# ---------------------------------------------------------------------------
+# Check whether Starship has already been initialized
 # ---------------------------------------------------------------------------
 
 $StarshipState = Get-Variable `
@@ -33,7 +116,7 @@ if ($StarshipState -and $StarshipState.Value -eq $true) {
 }
 
 # ---------------------------------------------------------------------------
-# Locate Starship
+# Resolve Starship executable
 # ---------------------------------------------------------------------------
 
 $StarshipCommand = Get-Command `
@@ -42,28 +125,110 @@ $StarshipCommand = Get-Command `
     -ErrorAction SilentlyContinue
 
 if (-not $StarshipCommand) {
-    Write-Verbose 'Starship was not found. The default PowerShell prompt will be used.'
+    Write-Verbose 'Starship was not found. Using the native PowerShell prompt.'
+
+    $global:PwshConfigStarshipInitialized = $false
+
+    function global:prompt {
+        & $global:PwshConfigNativePrompt
+    }
+
     return
 }
 
 # ---------------------------------------------------------------------------
-# Configure the project Starship configuration
+# Resolve Starship configuration paths
 # ---------------------------------------------------------------------------
 
+$StarshipConfigUserPath = Join-Path `
+    -Path $HOME `
+    -ChildPath '.config'
+
+$StarshipConfigUserPath = Join-Path `
+    -Path $StarshipConfigUserPath `
+    -ChildPath 'starship'
+
+$StarshipConfigUserPath = Join-Path `
+    -Path $StarshipConfigUserPath `
+    -ChildPath 'starship.toml'
+
+$ProjectRoot = Split-Path -Parent $PSScriptRoot
+
+$StarshipConfigProjectPath = Join-Path `
+    -Path $ProjectRoot `
+    -ChildPath 'starship'
+
+$StarshipConfigProjectPath = Join-Path `
+    -Path $StarshipConfigProjectPath `
+    -ChildPath 'starship.toml'
+
+$StarshipConfigDirectory = Split-Path -Parent $StarshipConfigUserPath
+
+# ---------------------------------------------------------------------------
+# Respect STARSHIP_CONFIG
+# ---------------------------------------------------------------------------
+
+# Preserve an explicitly configured process-level value.
 if ([string]::IsNullOrWhiteSpace($env:STARSHIP_CONFIG)) {
-    $ProjectRoot = Split-Path -Path $PSScriptRoot -Parent
+    $StarshipConfigUserValue = $null
 
-    $ProjectStarshipConfig = Join-Path `
-        -Path $ProjectRoot `
-        -ChildPath 'starship\00-starship.toml'
+    # On Windows, an existing persistent user variable may not be present
+    # in the current process environment. Read it without modifying it.
+    if ($IsWindows) {
+        try {
+            $StarshipConfigUserValue = [Environment]::GetEnvironmentVariable(
+                'STARSHIP_CONFIG',
+                [EnvironmentVariableTarget]::User
+            )
+        }
+        catch {
+            Write-Verbose (
+                'Unable to read the user STARSHIP_CONFIG variable: ' +
+                $_.Exception.Message
+            )
+        }
+    }
 
-    if (Test-Path -LiteralPath $ProjectStarshipConfig -PathType Leaf) {
-        $env:STARSHIP_CONFIG = $ProjectStarshipConfig
-        Write-Verbose "Using project Starship configuration: $ProjectStarshipConfig"
+    if ([string]::IsNullOrWhiteSpace($StarshipConfigUserValue)) {
+        $StarshipConfigUserValue = $StarshipConfigUserPath
     }
-    else {
-        Write-Verbose 'Project Starship configuration was not found. Starship will use its default configuration.'
+
+    # Process-scoped only. No persistent environment modification.
+    $env:STARSHIP_CONFIG = $StarshipConfigUserValue
+}
+
+# ---------------------------------------------------------------------------
+# Prepare user-level configuration
+# ---------------------------------------------------------------------------
+
+try {
+    if (
+        -not (Test-Path -LiteralPath $StarshipConfigDirectory -PathType Container)
+    ) {
+        $null = New-Item `
+            -Path $StarshipConfigDirectory `
+            -ItemType Directory `
+            -Force `
+            -ErrorAction Stop
     }
+
+    # Copy the project TOML only when the destination does not exist.
+    # Existing user configuration is never overwritten.
+    if (
+        (Test-Path -LiteralPath $StarshipConfigProjectPath -PathType Leaf) -and
+        -not (Test-Path -LiteralPath $StarshipConfigUserPath)
+    ) {
+        Copy-Item `
+            -LiteralPath $StarshipConfigProjectPath `
+            -Destination $StarshipConfigUserPath `
+            -ErrorAction Stop
+    }
+}
+catch {
+    Write-Verbose (
+        'Unable to prepare the user-level Starship configuration: ' +
+        $_.Exception.Message
+    )
 }
 
 # ---------------------------------------------------------------------------
@@ -84,6 +249,9 @@ try {
         throw 'Starship returned an empty initialization script.'
     }
 
+    # Starship's generated PowerShell initialization script is evaluated
+    # to define its prompt integration. Only invoke the trusted local
+    # Starship executable found above.
     Invoke-Expression -Command $StarshipInitScript
 
     $global:PwshConfigStarshipInitialized = $true
@@ -91,5 +259,29 @@ try {
     Write-Verbose 'Starship initialized successfully.'
 }
 catch {
-    Write-Warning "Unable to initialize Starship: $($_.Exception.Message)"
+    Write-Verbose (
+        'Unable to initialize Starship. Using the native PowerShell prompt: ' +
+        $_.Exception.Message
+    )
+
+    $global:PwshConfigStarshipInitialized = $false
+
+    function global:prompt {
+        & $global:PwshConfigNativePrompt
+    }
+}
+finally {
+    Remove-Variable `
+        -Name StarshipCommand,
+              StarshipState,
+              StarshipConfigUserPath,
+              StarshipConfigProjectPath,
+              StarshipConfigDirectory,
+              StarshipConfigUserValue,
+              ProjectRoot,
+              StarshipInitOutput,
+              StarshipExitCode,
+              StarshipInitScript,
+              PromptMode `
+        -ErrorAction SilentlyContinue
 }

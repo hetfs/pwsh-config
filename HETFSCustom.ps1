@@ -2,301 +2,338 @@
 
 <#
 .SYNOPSIS
-    Personal customizations for the hetfs/pwsh-config PowerShell profile.
+    Loads personal PowerShell customizations.
 
 .DESCRIPTION
-    Contains user-owned environment settings, aliases, functions,
-    optional module imports, and machine-specific customizations.
+    This file is loaded after the managed pwsh-config profile.
 
-    This file is stored outside the managed pwsh-config runtime and
-    is preserved during profile updates and reinstallation.
+    Keep personal environment settings, aliases, functions, and overrides
+    in this file so they remain separate from managed profile modules.
 
-    The managed profile loads this file last.
-
-.NOTES
-    Project: https://github.com/hetfs/pwsh-config
-    Requires: PowerShell 7.0 or later
-
-    This file performs no downloads, installations, or updates.
+    Startup is offline and does not install tools or create directories.
 #>
 
 Set-StrictMode -Version Latest
 
-# ============================================================
-# Personal Override Variables
-# ============================================================
+# ---------------------------------------------------------------------------
+# Personal overrides
+# ---------------------------------------------------------------------------
 
-# Enable additional profile debugging when supported by the
-# managed profile modules.
 $debug_Override = $false
-
-# Preferred editor used by the managed editor configuration.
 $EDITOR_Override = 'nvim'
 
-# ============================================================
-# Personal Environment
-# ============================================================
+if (-not [string]::IsNullOrWhiteSpace($EDITOR_Override)) {
+    $env:EDITOR = $EDITOR_Override
+    $env:VISUAL = $EDITOR_Override
+}
 
-# Preferred editor.
-$env:EDITOR = $EDITOR_Override
-$env:VISUAL = $EDITOR_Override
+# ---------------------------------------------------------------------------
+# Personal environment
+# ---------------------------------------------------------------------------
 
-# Default pager.
-# Set this only when the command is available.
-if (Get-Command -Name 'delta' -ErrorAction SilentlyContinue) {
+if (Get-Command -Name delta -CommandType Application -ErrorAction SilentlyContinue) {
     $env:PAGER = 'delta'
 }
 
-# Go workspace.
 if ([string]::IsNullOrWhiteSpace($env:GOPATH)) {
     $env:GOPATH = Join-Path -Path $HOME -ChildPath 'go'
 }
 
-# Rust package and tool installation directory.
 if ([string]::IsNullOrWhiteSpace($env:CARGO_HOME)) {
     $env:CARGO_HOME = Join-Path -Path $HOME -ChildPath '.cargo'
 }
 
-# Bat theme.
-if (Get-Command -Name 'bat' -ErrorAction SilentlyContinue) {
+if (Get-Command -Name bat -CommandType Application -ErrorAction SilentlyContinue) {
     $env:BAT_THEME = 'TwoDark'
 }
 
-# ============================================================
-# Personal PATH Entries
-# ============================================================
+# ---------------------------------------------------------------------------
+# Personal PATH entries
+# ---------------------------------------------------------------------------
 
-$PersonalPathEntries = @(
-    (Join-Path -Path $HOME -ChildPath 'bin')
-    (Join-Path -Path $env:GOPATH -ChildPath 'bin')
-    (Join-Path -Path $env:CARGO_HOME -ChildPath 'bin')
-)
+function Add-PersonalPathEntries {
+    [CmdletBinding()]
+    param()
 
-foreach ($PathEntry in $PersonalPathEntries) {
-    if (-not (Test-Path -LiteralPath $PathEntry -PathType Container)) {
-        continue
+    $candidateDirectories = @(
+        (Join-Path -Path $HOME -ChildPath 'bin')
+        (Join-Path -Path $env:GOPATH -ChildPath 'bin')
+        (Join-Path -Path $env:CARGO_HOME -ChildPath 'bin')
+    )
+
+    $pathSeparator = [IO.Path]::PathSeparator
+
+    if ([string]::IsNullOrWhiteSpace($env:PATH)) {
+        $existingEntries = [System.Collections.Generic.List[string]]::new()
     }
+    else {
+        $existingEntries = [System.Collections.Generic.List[string]]::new()
 
-    $PathAlreadyExists = $false
-
-    foreach ($ExistingPath in ($env:PATH -split ';')) {
-        if ([string]::Equals(
-            $ExistingPath.TrimEnd('\'),
-            $PathEntry.TrimEnd('\'),
-            [System.StringComparison]::OrdinalIgnoreCase
-        )) {
-            $PathAlreadyExists = $true
-            break
+        foreach ($entry in $env:PATH.Split(
+                $pathSeparator,
+                [StringSplitOptions]::RemoveEmptyEntries
+            )) {
+            $existingEntries.Add($entry)
         }
     }
 
-    if (-not $PathAlreadyExists) {
-        $env:PATH = '{0};{1}' -f $PathEntry, $env:PATH
+    if ($IsWindows) {
+        $comparison = [StringComparison]::OrdinalIgnoreCase
+    }
+    else {
+        $comparison = [StringComparison]::Ordinal
+    }
+
+    $knownPaths = [System.Collections.Generic.HashSet[string]]::new(
+        $comparison
+    )
+
+    foreach ($entry in $existingEntries) {
+        if ([string]::IsNullOrWhiteSpace($entry)) {
+            continue
+        }
+
+        try {
+            $normalizedEntry = [IO.Path]::GetFullPath($entry)
+            $pathRoot = [IO.Path]::GetPathRoot($normalizedEntry)
+
+            if (
+                $normalizedEntry.Length -gt $pathRoot.Length
+            ) {
+                $normalizedEntry = $normalizedEntry.TrimEnd(
+                    [IO.Path]::DirectorySeparatorChar,
+                    [IO.Path]::AltDirectorySeparatorChar
+                )
+            }
+
+            [void]$knownPaths.Add($normalizedEntry)
+        }
+        catch {
+            # Preserve existing PATH entries even if they cannot be normalized.
+        }
+    }
+
+    $newEntries = [System.Collections.Generic.List[string]]::new()
+
+    foreach ($directory in $candidateDirectories) {
+        if ([string]::IsNullOrWhiteSpace($directory)) {
+            continue
+        }
+
+        if (-not (Test-Path -LiteralPath $directory -PathType Container)) {
+            continue
+        }
+
+        try {
+            $normalizedDirectory = [IO.Path]::GetFullPath($directory)
+            $pathRoot = [IO.Path]::GetPathRoot($normalizedDirectory)
+
+            if (
+                $normalizedDirectory.Length -gt $pathRoot.Length
+            ) {
+                $normalizedDirectory = $normalizedDirectory.TrimEnd(
+                    [IO.Path]::DirectorySeparatorChar,
+                    [IO.Path]::AltDirectorySeparatorChar
+                )
+            }
+        }
+        catch {
+            continue
+        }
+
+        if ($knownPaths.Add($normalizedDirectory)) {
+            $newEntries.Add($normalizedDirectory)
+        }
+    }
+
+    if ($newEntries.Count -gt 0) {
+        $allEntries = @($newEntries.ToArray()) + @($existingEntries.ToArray())
+        $env:PATH = $allEntries -join $pathSeparator
     }
 }
 
-# ============================================================
-# Optional Personal Modules
-# ============================================================
+Add-PersonalPathEntries
 
-# Terminal-Icons was part of the previous profile installation.
-# It is user-owned and remains outside the managed runtime.
+# ---------------------------------------------------------------------------
+# Optional modules
+# ---------------------------------------------------------------------------
 
-if (Get-Module -ListAvailable -Name 'Terminal-Icons') {
+if (Get-Module -ListAvailable -Name Terminal-Icons) {
     try {
-        Import-Module -Name 'Terminal-Icons' -ErrorAction Stop
+        Import-Module -Name Terminal-Icons -ErrorAction Stop
     }
     catch {
-        Write-Warning (
-            "Unable to import Terminal-Icons: {0}" -f
-            $_.Exception.Message
-        )
+        Write-Warning "Could not import Terminal-Icons: $($_.Exception.Message)"
     }
 }
 
-# PSReadLine is managed by profile\07-psreadline.ps1.
-# Do not import or configure it again here.
+# PSReadLine configuration is managed by profile/07-psreadline.ps1.
 
-# ============================================================
-# Personal Aliases
-# ============================================================
+# ---------------------------------------------------------------------------
+# Personal navigation functions
+# ---------------------------------------------------------------------------
 
-# Home directory.
 function home {
     [CmdletBinding()]
     param()
 
-    Set-Location -Path $HOME
+    Set-Location -LiteralPath $HOME
 }
 
-# Documents directory.
 function docs {
     [CmdletBinding()]
     param()
 
-    $DocumentsPath = [Environment]::GetFolderPath('MyDocuments')
+    $documentsPath = [Environment]::GetFolderPath(
+        [Environment+SpecialFolder]::MyDocuments
+    )
 
-    if (Test-Path -LiteralPath $DocumentsPath -PathType Container) {
-        Set-Location -Path $DocumentsPath
+    if (
+        [string]::IsNullOrWhiteSpace($documentsPath) -or
+        -not (Test-Path -LiteralPath $documentsPath -PathType Container)
+    ) {
+        Write-Warning 'The Documents directory could not be found.'
+        return
     }
-    else {
-        Write-Warning "Documents directory not found: $DocumentsPath"
-    }
+
+    Set-Location -LiteralPath $documentsPath
 }
 
-# Neovim.
-if (Get-Command -Name 'nvim' -ErrorAction SilentlyContinue) {
-    Set-Alias -Name 'nv' -Value 'nvim' -Scope Global -Force
+# ---------------------------------------------------------------------------
+# Personal aliases
+# ---------------------------------------------------------------------------
+
+if (Get-Command -Name nvim -CommandType Application -ErrorAction SilentlyContinue) {
+    Set-Alias -Name nv -Value nvim -Scope Global -Force
 }
 
-# Clear terminal.
-Set-Alias -Name 'cls' -Value 'Clear-Host' -Scope Global -Force
+Set-Alias -Name cls -Value Clear-Host -Scope Global -Force
 
-# ============================================================
-# Personal Git Functions
-# ============================================================
+# ---------------------------------------------------------------------------
+# Git helpers
+# ---------------------------------------------------------------------------
 
 function gco {
     [CmdletBinding()]
     param(
         [Parameter(ValueFromRemainingArguments)]
-        [string[]]$ArgumentList
+        [string[]]$Arguments
     )
 
-    git checkout @ArgumentList
+    if (-not (Get-Command -Name git -CommandType Application -ErrorAction SilentlyContinue)) {
+        Write-Warning 'Git is not installed or is not available on PATH.'
+        return
+    }
+
+    & git checkout @Arguments
 }
 
 function git-commit-amend {
-    <#
-    .SYNOPSIS
-        Stages current changes and amends the previous commit.
-
-    .DESCRIPTION
-        This function changes Git history. It only runs when called
-        explicitly; it is never executed during profile startup.
-    #>
-
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess)]
     param()
 
-    git add .
-
-    if ($LASTEXITCODE -ne 0) {
-        Write-Error 'Git staging failed.'
+    if (-not (Get-Command -Name git -CommandType Application -ErrorAction SilentlyContinue)) {
+        Write-Warning 'Git is not installed or is not available on PATH.'
         return
     }
 
-    git commit --amend --no-edit
+    if (-not $PSCmdlet.ShouldProcess((Get-Location).Path, 'Stage all changes and amend the previous commit')) {
+        return
+    }
+
+    & git add .
+
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning 'git add failed. The commit was not amended.'
+        return
+    }
+
+    & git commit --amend --no-edit
+
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning 'git commit --amend failed.'
+    }
 }
 
 function git-branch-cleanup {
-    <#
-    .SYNOPSIS
-        Deletes local branches already merged into main.
-
-    .DESCRIPTION
-        Fetches remote updates and prunes deleted remote references,
-        then deletes local branches merged into main.
-
-        The current branch and main/master are excluded.
-    #>
-
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess)]
     param()
 
-    if (-not (Get-Command -Name 'git' -ErrorAction SilentlyContinue)) {
-        Write-Error 'Git is not available.'
+    if (-not (Get-Command -Name git -CommandType Application -ErrorAction SilentlyContinue)) {
+        Write-Warning 'Git is not installed or is not available on PATH.'
         return
     }
 
-    git rev-parse --is-inside-work-tree *> $null
+    & git rev-parse --is-inside-work-tree *> $null
 
     if ($LASTEXITCODE -ne 0) {
-        Write-Error 'The current directory is not a Git repository.'
+        Write-Warning 'The current directory is not inside a Git repository.'
         return
     }
 
-    git fetch --prune
+    & git fetch --prune
 
     if ($LASTEXITCODE -ne 0) {
-        Write-Error 'Git fetch failed. Branch cleanup was cancelled.'
+        Write-Warning 'git fetch --prune failed. Branch cleanup was cancelled.'
         return
     }
 
-    $CurrentBranch = git branch --show-current
+    $currentBranch = (& git branch --show-current).Trim()
 
     if ($LASTEXITCODE -ne 0) {
-        Write-Error 'Unable to determine the current Git branch.'
+        Write-Warning 'Could not determine the current Git branch.'
         return
     }
 
-    $DefaultBranch = if (
-        git show-ref --verify --quiet refs/heads/main
-    ) {
-        'main'
-    }
-    elseif (
-        git show-ref --verify --quiet refs/heads/master
-    ) {
-        'master'
-    }
-    else {
-        Write-Error 'Neither main nor master exists locally.'
-        return
-    }
+    $baseBranch = $null
 
-    $MergedBranches = git branch --merged $DefaultBranch
-
-    if ($LASTEXITCODE -ne 0) {
-        Write-Error "Unable to list branches merged into $DefaultBranch."
-        return
-    }
-
-    foreach ($BranchLine in $MergedBranches) {
-        $BranchName = $BranchLine.Trim().TrimStart('*').Trim()
-
-        if ([string]::IsNullOrWhiteSpace($BranchName)) {
-            continue
-        }
-
-        if ($BranchName -in @('main', 'master', $CurrentBranch)) {
-            continue
-        }
-
-        git branch -d $BranchName
+    foreach ($candidate in @('main', 'master')) {
+        & git show-ref --verify --quiet "refs/heads/$candidate"
 
         if ($LASTEXITCODE -eq 0) {
-            Write-Host "Deleted merged branch: $BranchName"
+            $baseBranch = $candidate
+            break
+        }
+    }
+
+    if ([string]::IsNullOrWhiteSpace($baseBranch)) {
+        Write-Warning 'Neither main nor master exists as a local branch.'
+        return
+    }
+
+    $mergedBranches = & git branch --merged $baseBranch
+
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning "Could not list branches merged into '$baseBranch'."
+        return
+    }
+
+    foreach ($line in $mergedBranches) {
+        $branch = ($line -replace '^\s*\*\s*', '').Trim()
+
+        if ([string]::IsNullOrWhiteSpace($branch)) {
+            continue
+        }
+
+        if ($branch -in @('main', 'master', $currentBranch)) {
+            continue
+        }
+
+        if ($PSCmdlet.ShouldProcess($branch, 'Delete merged local branch')) {
+            & git branch -d -- $branch
+
+            if ($LASTEXITCODE -ne 0) {
+                Write-Warning "Could not delete branch '$branch'."
+            }
         }
     }
 }
 
-# ============================================================
-# Personal Project Function
-# ============================================================
+# ---------------------------------------------------------------------------
+# Projects
+# ---------------------------------------------------------------------------
 
 function proj {
-    <#
-    .SYNOPSIS
-        Opens, lists, or creates a project directory.
-
-    .EXAMPLE
-        proj
-        Opens the Projects directory.
-
-    .EXAMPLE
-        proj -List
-        Lists project directories.
-
-    .EXAMPLE
-        proj nvim-config
-        Opens the nvim-config project.
-
-    .EXAMPLE
-        proj nvim-config -Create
-        Creates and opens the nvim-config project.
-    #>
-
     [CmdletBinding()]
     param(
         [Parameter(Position = 0)]
@@ -307,321 +344,150 @@ function proj {
         [switch]$Create
     )
 
-    $ProjectsRoot = Join-Path -Path $HOME -ChildPath 'Projects'
+    $projectsRoot = Join-Path -Path $HOME -ChildPath 'Projects'
 
-    if (-not (Test-Path -LiteralPath $ProjectsRoot -PathType Container)) {
-        New-Item `
-            -Path $ProjectsRoot `
-            -ItemType Directory `
-            -Force |
-            Out-Null
+    if (-not (Test-Path -LiteralPath $projectsRoot -PathType Container)) {
+        if ($ProjectName -and -not $Create) {
+            Write-Warning "Projects directory does not exist: $projectsRoot"
+            Write-Warning 'Use proj -Create <ProjectName> to create a project.'
+            return
+        }
+
+        try {
+            $null = New-Item -Path $projectsRoot -ItemType Directory -Force -ErrorAction Stop
+        }
+        catch {
+            Write-Warning "Could not create Projects directory: $($_.Exception.Message)"
+            return
+        }
     }
 
-    if ($List) {
-        Get-ChildItem -LiteralPath $ProjectsRoot -Directory |
-            Select-Object -ExpandProperty Name
-
+    if ($List -or [string]::IsNullOrWhiteSpace($ProjectName)) {
+        Get-ChildItem -LiteralPath $projectsRoot -Directory
         return
     }
 
-    if ([string]::IsNullOrWhiteSpace($ProjectName)) {
-        Set-Location -Path $ProjectsRoot
-        return
-    }
-
-    # Reject rooted paths and path traversal.
     if (
-        [System.IO.Path]::IsPathRooted($ProjectName) -or
-        $ProjectName.Contains('..') -or
+        [IO.Path]::IsPathRooted($ProjectName) -or
+        $ProjectName -in @('.', '..') -or
         $ProjectName.Contains('/') -or
         $ProjectName.Contains('\')
     ) {
-        Write-Error 'ProjectName must be a single directory name.'
+        Write-Warning 'Provide a project name only, not a path.'
         return
     }
 
-    $ProjectPath = Join-Path `
-        -Path $ProjectsRoot `
-        -ChildPath $ProjectName
-
-    if ($Create) {
-        if (Test-Path -LiteralPath $ProjectPath) {
-            Write-Warning "Project already exists: $ProjectName"
-        }
-        else {
-            New-Item `
-                -Path $ProjectPath `
-                -ItemType Directory |
-                Out-Null
-
-            Write-Host "Created project: $ProjectName"
-        }
-    }
-
-    if (Test-Path -LiteralPath $ProjectPath -PathType Container) {
-        Set-Location -Path $ProjectPath
+    if ($IsWindows) {
+        $invalidCharacters = [IO.Path]::GetInvalidFileNameChars()
     }
     else {
-        Write-Warning "Project not found: $ProjectName"
+        $invalidCharacters = @([char]'/') + @([char]0)
+    }
+
+    if ($ProjectName.IndexOfAny([char[]]$invalidCharacters) -ge 0) {
+        Write-Warning 'The project name contains invalid characters.'
+        return
+    }
+
+    $projectPath = Join-Path -Path $projectsRoot -ChildPath $ProjectName
+
+    if (Test-Path -LiteralPath $projectPath -PathType Container) {
+        Set-Location -LiteralPath $projectPath
+        return
+    }
+
+    if (-not $Create) {
+        Write-Warning "Project does not exist: $ProjectName"
+        Write-Warning 'Use proj -Create <ProjectName> to create it.'
+        return
+    }
+
+    try {
+        $null = New-Item -Path $projectPath -ItemType Directory -Force -ErrorAction Stop
+        Set-Location -LiteralPath $projectPath
+    }
+    catch {
+        Write-Warning "Could not create project '$ProjectName': $($_.Exception.Message)"
     }
 }
 
-# ============================================================
-# Personal System Diagnostics
-# ============================================================
+# ---------------------------------------------------------------------------
+# Windows system information
+# ---------------------------------------------------------------------------
 
 function system-health {
     [CmdletBinding()]
     param()
 
-    # CPU
-    try {
-        $CpuUsage = Get-CimInstance -ClassName Win32_Processor |
-            Measure-Object -Property LoadPercentage -Average |
-            Select-Object -ExpandProperty Average
-
-        Write-Host "CPU Usage: $CpuUsage%"
-    }
-    catch {
-        Write-Warning 'Unable to retrieve CPU usage.'
-    }
-
-    # Memory
-    try {
-        $OperatingSystem = Get-CimInstance `
-            -ClassName Win32_OperatingSystem
-
-        $TotalMemoryGB = [math]::Round(
-            $OperatingSystem.TotalVisibleMemorySize / 1MB,
-            2
-        )
-
-        $FreeMemoryGB = [math]::Round(
-            $OperatingSystem.FreePhysicalMemory / 1MB,
-            2
-        )
-
-        $UsedMemoryGB = [math]::Round(
-            $TotalMemoryGB - $FreeMemoryGB,
-            2
-        )
-
-        Write-Host (
-            "Memory: {0} GB / {1} GB" -f
-            $UsedMemoryGB,
-            $TotalMemoryGB
-        )
-    }
-    catch {
-        Write-Warning 'Unable to retrieve memory usage.'
-    }
-
-    # Filesystem drives
-    Get-PSDrive -PSProvider FileSystem |
-        ForEach-Object {
-            $UsedGB = [math]::Round($_.Used / 1GB, 2)
-            $FreeGB = [math]::Round($_.Free / 1GB, 2)
-            $TotalGB = [math]::Round($UsedGB + $FreeGB, 2)
-
-            Write-Host (
-                '{0}: {1} GB used / {2} GB total' -f
-                $_.Name,
-                $UsedGB,
-                $TotalGB
-            )
-        }
-}
-
-# ============================================================
-# Personal Git Commit Helper
-# ============================================================
-
-function gcom {
-    <#
-    .SYNOPSIS
-        Stages all changes and creates a Git commit.
-    #>
-
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory, Position = 0)]
-        [string]$Message
-    )
-
-    git add .
-
-    if ($LASTEXITCODE -ne 0) {
-        Write-Error 'Git staging failed.'
+    if (-not $IsWindows) {
+        Write-Warning 'system-health is available only on Windows.'
         return
     }
 
-    git commit -m $Message
-}
-
-# ============================================================
-# Optional Machine-Specific Customization
-# ============================================================
-
-# Example:
-# HETFSCustom-DESKTOP-ABC123.ps1
-#
-# This file is optional and is also stored outside the managed
-# pwsh-config runtime.
-
-$MachineCustomProfile = Join-Path `
-    -Path $PersonalProfileDirectory `
-    -ChildPath (
-        'HETFSCustom-{0}.ps1' -f $env:COMPUTERNAME
-    )
-
-if (Test-Path -LiteralPath $MachineCustomProfile -PathType Leaf) {
     try {
-        . $MachineCustomProfile
-    }
-    catch {
-        $Message = (
-            "Machine-specific customization failed: {0}" -f
-            $_.Exception.Message
+        $processor = Get-CimInstance `
+            -ClassName Win32_Processor `
+            -ErrorAction Stop |
+            Select-Object -First 1
+
+        $operatingSystem = Get-CimInstance `
+            -ClassName Win32_OperatingSystem `
+            -ErrorAction Stop
+
+        # Win32_OperatingSystem reports memory in KB.
+        # Dividing by 1MB converts KB to GiB.
+        $totalMemoryGiB = [math]::Round(
+            [double]$operatingSystem.TotalVisibleMemorySize / 1MB,
+            2
         )
 
-        if (
-            Get-Command `
-                -Name 'Add-PwshProfileLoadError' `
-                -ErrorAction SilentlyContinue
-        ) {
-            Add-PwshProfileLoadError -Message $Message
-        }
-        else {
-            Write-Warning $Message
-        }
-    }
-}
+        $freeMemoryGiB = [math]::Round(
+            [double]$operatingSystem.FreePhysicalMemory / 1MB,
+            2
+        )
 
-# ============================================================
-# Personal Customization Complete
-# ============================================================
+        $usedMemoryGiB = [math]::Round(
+            $totalMemoryGiB - $freeMemoryGiB,
+            2
+        )
 
-# >>> Yazi Terminal Integration >>>
-
-# ============================================================
-# Yazi Terminal Integration
-# Windows-first | PowerShell 7+
-# ============================================================
-#
-# Configuration variants:
-#
-#   Default:
-#     %USERPROFILE%\.config\yazi
-#
-#   Alternate:
-#     %USERPROFILE%\.config\yazi-alt
-#
-# Environment:
-#   YAZI_CONFIG_HOME
-#
-# Select the configuration variant using:
-#   $YaziConfigVariant = 'default'
-#   $YaziConfigVariant = 'alternate'
-#
-# ============================================================
-# 00. Configuration
-# ============================================================
-
-# Select the Yazi configuration variant.
-# Valid values: 'default', 'alternate'
-
-$YaziConfigVariant = 'default'
-
-if ([string]::IsNullOrWhiteSpace($env:USERPROFILE)) {
-    throw 'USERPROFILE is not defined. Cannot configure Yazi.'
-}
-
-$YaziConfigHome = switch ($YaziConfigVariant.ToLowerInvariant()) {
-    'default' {
-        Join-Path $env:USERPROFILE '.config\yazi'
-    }
-
-    'alternate' {
-        Join-Path $env:USERPROFILE '.config\yazi-alt'
-    }
-
-    default {
-        throw "Invalid Yazi configuration variant: '$YaziConfigVariant'. Use 'default' or 'alternate'."
-    }
-}
-
-
-# ============================================================
-# 01. Environment
-# ============================================================
-
-# Apply to the current PowerShell session.
-$env:YAZI_CONFIG_HOME = $YaziConfigHome
-
-# Persist the selected configuration for future sessions.
-$PersistedYaziConfigHome = [Environment]::GetEnvironmentVariable(
-    'YAZI_CONFIG_HOME',
-    [EnvironmentVariableTarget]::User
-)
-
-if ($PersistedYaziConfigHome -ne $YaziConfigHome) {
-    [Environment]::SetEnvironmentVariable(
-        'YAZI_CONFIG_HOME',
-        $YaziConfigHome,
-        [EnvironmentVariableTarget]::User
-    )
-}
-
-
-# ============================================================
-# 02. Shell Integration
-# ============================================================
-
-function y {
-    [CmdletBinding()]
-    param(
-        [Parameter(ValueFromRemainingArguments)]
-        [string[]]$Arguments
-    )
-
-    $YaziCommand = Get-Command yazi.exe `
-        -CommandType Application `
-        -ErrorAction SilentlyContinue
-
-    if (-not $YaziCommand) {
-        Write-Error 'Yazi executable was not found. Install Yazi or check PATH.'
-        return
-    }
-
-    $TemporaryFile = New-TemporaryFile
-
-    try {
-        & $YaziCommand.Source @Arguments "--cwd-file=$($TemporaryFile.FullName)"
-
-        if ($LASTEXITCODE -ne 0) {
-            Write-Warning "Yazi exited with code $LASTEXITCODE."
+        $systemInfo = [PSCustomObject]@{
+            ComputerName   = $env:COMPUTERNAME
+            OperatingSystem = $operatingSystem.Caption
+            CPU            = $processor.Name
+            MemoryTotalGiB = $totalMemoryGiB
+            MemoryUsedGiB  = $usedMemoryGiB
+            MemoryFreeGiB  = $freeMemoryGiB
         }
 
-        if ([IO.File]::Exists($TemporaryFile.FullName)) {
-            $SelectedDirectory = [IO.File]::ReadAllText(
-                $TemporaryFile.FullName,
-                [Text.Encoding]::UTF8
-            ).Trim()
+        $systemInfo
 
-            if (
-                -not [string]::IsNullOrWhiteSpace($SelectedDirectory) -and
-                $SelectedDirectory -ne $PWD.Path -and
-                (Test-Path -LiteralPath $SelectedDirectory -PathType Container)
-            ) {
-                Set-Location -LiteralPath $SelectedDirectory
-            }
-        }
+        Get-PSDrive -PSProvider FileSystem |
+            Select-Object Name,
+                @{
+                    Name = 'UsedGiB'
+                    Expression = {
+                        if ($null -ne $_.Used) {
+                            [math]::Round($_.Used / 1GB, 2)
+                        }
+                        else {
+                            $null
+                        }
+                    }
+                },
+                @{
+                    Name = 'FreeGiB'
+                    Expression = {
+                        if ($null -ne $_.Free) {
+                            [math]::Round($_.Free / 1GB, 2)
+                        }
+                        else {
+                            $null
+                        }
+                    }
+                }
     }
-    finally {
-        Remove-Item -LiteralPath $TemporaryFile.FullName `
-            -Force `
-            -ErrorAction SilentlyContinue
+    catch {
+        Write-Warning "Could not retrieve system information: $($_.Exception.Message)"
     }
 }
-
-# <<< Yazi Terminal Integration <<<

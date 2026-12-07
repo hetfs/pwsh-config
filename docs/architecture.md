@@ -2,7 +2,7 @@
 
 ## 1. Overview
 
-`pwsh-config` is a modular, Windows-oriented PowerShell configuration project designed to provide a consistent shell environment while keeping profile startup predictable, maintainable, and customizable.
+`pwsh-config` is a modular, Windows-oriented PowerShell configuration project designed to provide a consistent interactive shell while keeping profile startup predictable, maintainable, and customizable.
 
 The project combines:
 
@@ -10,9 +10,8 @@ The project combines:
 - Shared native PowerShell modules
 - Operating-system-specific profile configuration
 - Personal profile customization
-- Lifecycle and installation scripts
-- External tool configuration scripts
-- Tool installation and dependency preparation
+- Profile deployment and lifecycle scripts
+- External tool installation and configuration scripts
 - Starship prompt configurations
 - Yazi configuration, plugins, and flavors
 - DuckDB startup configuration
@@ -26,13 +25,13 @@ https://github.com/hetfs/pwsh-config
 
 The architecture separates interactive shell initialization from operations that install applications, modify external configuration, or prepare application-specific environments.
 
-The shared profile is designed to work across Windows, Linux, and macOS wherever functionality is supported. The project remains Windows-oriented, with Windows-specific configuration maintained separately from shared PowerShell functionality.
+The shared profile is designed to work across Windows, Linux, and macOS wherever functionality is supported. The project remains Windows-oriented, with Windows-specific behavior maintained separately from shared PowerShell functionality.
 
 ---
 
 ## 2. Architectural Principles
 
-### 2.1 Modular responsibilities
+### 2.1 Separation of responsibilities
 
 Each directory and profile module owns a defined responsibility.
 
@@ -65,14 +64,14 @@ This allows the project to evolve without requiring personal settings to be embe
 
 ### 2.5 Explicit lifecycle operations
 
-Installation, setup, profile registration, tool installation, tool configuration, and removal are performed through dedicated scripts rather than automatically during every PowerShell session.
+Installation, setup, profile deployment, tool installation, tool configuration, and removal are performed through dedicated scripts rather than automatically during every PowerShell session.
 
 ### 2.6 Configuration ownership
 
 The project distinguishes between:
 
 - Managed project files
-- Application configuration maintained by the project
+- Managed application configuration
 - User-owned personal customization
 - Installed application data and external configuration
 
@@ -86,7 +85,7 @@ Scripts and configuration files should have clear names, limited responsibilitie
 
 ## 3. Repository Structure
 
-The following tree reflects the repository layout provided for this architecture document, including the agreed platform-specific profile layer.
+The following tree represents the current modular project structure. File inventories should be updated when the repository changes.
 
 ```text
 pwsh-config/
@@ -97,7 +96,7 @@ pwsh-config/
 ├── CONTRIBUTING.md
 ├── HETFSCustom.ps1
 ├── LICENSE
-├── Microsoft.PowerShell_profile.ps1
+├── MicrosoftPowerShell_profile.ps1
 ├── README.md
 ├── setprofile.ps1
 ├── setup.ps1
@@ -110,11 +109,13 @@ pwsh-config/
 │   ├── architecture.md
 │   ├── HETFScustom.md
 │   ├── keybindings.md
+│   ├── pwsh-config-plan.md
 │   ├── pwsh-config-tools.md
 │   ├── roadmap.md
 │   ├── TODO.md
 │   ├── Yazi-CLI-package-management.md
-│   └── yazi-plugins.md
+│   ├── yazi-plugins.md
+│   └── yazi-terminal-integration.md
 │
 ├── duckdb/
 │   └── .duckdbrc
@@ -130,8 +131,14 @@ pwsh-config/
 │   ├── 07-psreadline.ps1
 │   ├── 08-completions.ps1
 │   ├── 09-prompt.ps1
-│   ├── 10-docker.ps1
-│   └── 11-help.ps1
+│   ├── 10-eza.ps1
+│   ├── 11-docker.ps1
+│   ├── 12-bat.ps1
+│   ├── 13-ripgrep.ps1
+│   ├── 14-delta.ps1
+│   ├── 15-fzf.ps1
+│   ├── 16-zoxide.ps1
+│   └── 17-help.ps1
 │
 ├── profile.d/
 │   ├── windows.ps1
@@ -145,13 +152,20 @@ pwsh-config/
 │   │   ├── eza-config.ps1
 │   │   ├── fzf-config.ps1
 │   │   ├── git-config.ps1
+│   │   ├── PowerShell-native.ps1
 │   │   ├── starship-config.ps1
 │   │   ├── tldr-config.ps1
 │   │   ├── win-terminal-cfg.ps1
+│   │   ├── yazi-terminal-integration-HETFS.ps1
+│   │   ├── yazi-terminal-integration.ps1
 │   │   ├── yt-dlp-config.ps1
 │   │   └── zoxide-config.ps1
 │   │
 │   └── install-tools/
+│       ├── bat-setup.ps1
+│       ├── eza-setup.ps1
+│       ├── fzf-setup.ps1
+│       ├── nerd-fonts-install.ps1
 │       ├── usvg-win-64-install.ps1
 │       ├── yazi-alt-install.ps1
 │       ├── yazi-dependencies-instal.ps1
@@ -168,31 +182,16 @@ pwsh-config/
 │   ├── keymap.toml
 │   ├── theme.toml
 │   ├── yazi.toml
-│   │
 │   ├── config/
 │   │   ├── init.lua
 │   │   ├── keymap.toml
 │   │   ├── package.toml
 │   │   ├── theme.toml
 │   │   ├── yazi.toml
-│   │   │
 │   │   ├── flavors/
-│   │   │   ├── flavor.toml
-│   │   │   └── tmtheme.xml
-│   │   │
 │   │   └── plugins/
-│   │       └── plugin-name.yazi/
-│   │           └── flavor.toml
-│   │
 │   ├── flavors/
 │   │   └── catppuccin-mocha.yazi/
-│   │       ├── flavor.toml
-│   │       ├── LICENSE
-│   │       ├── LICENSE-tmtheme
-│   │       ├── preview.png
-│   │       ├── README.md
-│   │       └── tmtheme.xml
-│   │
 │   └── plugins/
 │       ├── chmod.yazi/
 │       ├── compress.yazi/
@@ -235,10 +234,10 @@ Root-level files provide project entry points, lifecycle operations, and primary
 |---|---|
 | `bootstrap.ps1` | Initiates the bootstrap workflow. |
 | `setup.ps1` | Coordinates project setup and preparation. |
-| `setprofile.ps1` | Installs or registers the PowerShell profile entry point. |
+| `setprofile.ps1` | Deploys the managed profile runtime and stable current-host profile loader. |
 | `uninstall.ps1` | Removes the installed project configuration according to the documented uninstall procedure. |
-| `Microsoft.PowerShell_profile.ps1` | PowerShell profile entry point that loads the managed runtime and matching platform configuration. |
-| `HETFSCustom.ps1` | Personal customization entry point, loaded separately from managed profile modules. |
+| `Microsoft.PowerShell_profile.ps1` | Managed profile entry point that loads shared modules, the matching platform module, and personal customization. |
+| `HETFSCustom.ps1` | Personal customization entry point, kept separate from managed profile modules. |
 | `README.md` | Project introduction, usage overview, and primary documentation entry point. |
 | `CONTRIBUTING.md` | Contribution guidelines and repository development conventions. |
 | `LICENSE` | Project license. |
@@ -248,6 +247,43 @@ Root-level files provide project entry points, lifecycle operations, and primary
 The lifecycle scripts should coordinate installation and configuration operations without duplicating the implementation of profile modules.
 
 The responsibilities of `bootstrap.ps1`, `setup.ps1`, and `setprofile.ps1` should remain distinct and documented in their respective help text.
+
+### 4.1 `setprofile.ps1`
+
+`setprofile.ps1` is responsible for deploying the managed profile runtime to the current host's PowerShell profile directory.
+
+The deployment model is:
+
+```text
+Current-host profile directory/
+│
+├── Microsoft.PowerShell_profile.ps1
+│
+└── pwsh-config/
+    ├── Microsoft.PowerShell_profile.ps1
+    ├── .pwsh-config-manifest.json
+    ├── profile/
+    └── profile.d/
+```
+
+The stable loader is installed at `$PROFILE`.
+
+The managed runtime is installed in a project-owned directory adjacent to the current-host profile file. The stable loader resolves the runtime relative to its own `$PSScriptRoot`, rather than depending on the original repository location.
+
+The installer should:
+
+- Validate required managed source files.
+- Parse-check managed PowerShell source before deployment.
+- Track deployed managed files using a SHA-256 manifest.
+- Avoid overwriting modified or untracked managed files.
+- Back up existing managed files and the current-host profile when applicable.
+- Preserve recognized stable loaders with user customizations appended.
+- Stage files before committing the deployment.
+- Verify deployed files and manifest hashes.
+- Roll back committed changes if deployment or verification fails.
+- Preserve `HETFSCustom.ps1`, `Modules`, `Scripts`, and unrelated user files.
+
+The installer should not install external applications or configure unrelated tools.
 
 ---
 
@@ -268,14 +304,20 @@ The numbered shared modules establish a stable loading sequence and communicate 
 | 01 | `01-environment.ps1` | Environment variables and shell environment preparation. |
 | 02 | `02-editor.ps1` | Editor selection and editor-related configuration. |
 | 03 | `03-aliases.ps1` | Command aliases and short command names. |
-| 04 | `04-functions.ps1` | General-purpose PowerShell functions. |
+| 04 | `04-functions.ps1` | General-purpose native PowerShell functions. |
 | 05 | `05-navigation.ps1` | Directory navigation and navigation-tool integration. |
 | 06 | `06-git.ps1` | Git-related functions, aliases, and shell integration. |
 | 07 | `07-psreadline.ps1` | PSReadLine configuration, key bindings, and interactive input behavior. |
 | 08 | `08-completions.ps1` | Command completion configuration and completion integrations. |
 | 09 | `09-prompt.ps1` | Prompt initialization and prompt-related integration. |
-| 10 | `10-docker.ps1` | Docker-related shell integration and convenience commands. |
-| 11 | `11-help.ps1` | Profile help, usage information, and profile-related documentation commands. |
+| 10 | `10-eza.ps1` | Optional eza integration and directory-listing commands. |
+| 11 | `11-docker.ps1` | Docker-related shell integration and convenience commands. |
+| 12 | `12-bat.ps1` | Optional bat integration and file-viewing helpers. |
+| 13 | `13-ripgrep.ps1` | Optional ripgrep integration and search helpers. |
+| 14 | `14-delta.ps1` | Optional delta integration for Git diff and pager workflows. |
+| 15 | `15-fzf.ps1` | Optional fzf integration and fuzzy interactive selection. |
+| 16 | `16-zoxide.ps1` | Optional zoxide integration for directory navigation. |
+| 17 | `17-help.ps1` | Profile help, usage information, and profile-related documentation commands. |
 
 The loader should preserve this order.
 
@@ -285,7 +327,13 @@ Modules that depend on shared functions or environment configuration should be l
 
 `00-core.ps1` is the foundational module.
 
-It provides shared infrastructure used by other profile modules, such as common helper functions and profile state.
+It provides shared infrastructure used by other profile modules, such as:
+
+- Profile state
+- Common helper functions
+- Command detection
+- Profile path resolution
+- Consistent profile messages
 
 The core module should not become a general-purpose collection of unrelated aliases, tool integrations, or user-specific customizations.
 
@@ -295,7 +343,7 @@ The core module should not become a general-purpose collection of unrelated alia
 
 `02-editor.ps1` defines editor-related configuration used by interactive commands and shell workflows.
 
-These modules should establish configuration rather than install or update external applications.
+These modules should establish session configuration rather than install or update external applications.
 
 ### 5.4 Interactive shell modules
 
@@ -303,9 +351,24 @@ The aliases, functions, navigation, Git, PSReadLine, completions, prompt, and Do
 
 Each module should remain focused on its named responsibility.
 
-### 5.5 Help module
+### 5.5 Optional tool integrations
 
-`11-help.ps1` provides user-facing information about the profile and its available commands.
+The eza, bat, ripgrep, delta, fzf, and zoxide modules provide optional command-line integrations.
+
+These modules should:
+
+- Detect whether the corresponding executable is available.
+- Remain safe when the tool is absent.
+- Avoid installing or updating tools.
+- Avoid modifying external configuration during startup.
+- Avoid duplicating functionality already owned by shared modules.
+- Provide session integration only when the tool is available and appropriate.
+
+Installing or configuring these tools is the responsibility of the explicit scripts under `scripts/`.
+
+### 5.6 Help module
+
+`17-help.ps1` provides user-facing information about the profile and its available commands.
 
 It should document the profile's own functionality rather than replace PowerShell's built-in help system.
 
@@ -347,7 +410,7 @@ This module contains Linux-specific configuration, including:
 - Linux-specific environment variables.
 - Linux executable and application paths.
 - Linux terminal integration.
-- Linux-specific package-manager helpers, if retained.
+- Linux-specific command helpers.
 - Linux-only CLI integrations.
 - Linux-specific system behavior.
 
@@ -392,9 +455,9 @@ The profile initialization sequence is designed to be predictable and consistent
 
 The intended flow is:
 
-1. PowerShell starts and loads `Microsoft.PowerShell_profile.ps1`.
-2. The profile entry point locates the installed managed runtime.
-3. The numbered shared modules are loaded in their defined order.
+1. PowerShell starts and loads the current-host `$PROFILE`.
+2. The stable loader locates the installed managed runtime.
+3. The managed runtime loads the numbered shared modules in their defined order.
 4. The current operating system is detected.
 5. Exactly one matching platform module is loaded.
 6. `HETFSCustom.ps1` is loaded last, allowing personal configuration to override or extend managed defaults.
@@ -403,10 +466,13 @@ The intended flow is:
 PowerShell session
        │
        ▼
-Microsoft.PowerShell_profile.ps1
+Current-host $PROFILE
        │
        ▼
-Managed profile runtime
+Stable profile loader
+       │
+       ▼
+Installed pwsh-config runtime
        │
        ├── profile/00-core.ps1
        ├── profile/01-environment.ps1
@@ -418,8 +484,14 @@ Managed profile runtime
        ├── profile/07-psreadline.ps1
        ├── profile/08-completions.ps1
        ├── profile/09-prompt.ps1
-       ├── profile/10-docker.ps1
-       └── profile/11-help.ps1
+       ├── profile/10-eza.ps1
+       ├── profile/11-docker.ps1
+       ├── profile/12-bat.ps1
+       ├── profile/13-ripgrep.ps1
+       ├── profile/14-delta.ps1
+       ├── profile/15-fzf.ps1
+       ├── profile/16-zoxide.ps1
+       └── profile/17-help.ps1
        │
        ▼
 Platform detection
@@ -481,6 +553,12 @@ The managed profile should not overwrite this file during routine updates.
 
 The customization file should be loaded after the shared modules and matching platform module so that personal settings can take precedence where appropriate.
 
+Machine-specific customization may be maintained in a separate file named:
+
+`HETFSCustom-<COMPUTERNAME>.ps1`
+
+The machine-specific file should be loaded only when it exists and should remain separate from the managed runtime.
+
 Detailed customization guidance is maintained in:
 
 `docs/HETFScustom.md`
@@ -491,8 +569,6 @@ Detailed customization guidance is maintained in:
 
 The `scripts/config-tools/` directory contains dedicated configuration scripts for external command-line tools and terminal applications.
 
-Each script is responsible for configuring its corresponding tool.
-
 | Script | Tool or application |
 |---|---|
 | `bat-config.ps1` | bat |
@@ -500,9 +576,12 @@ Each script is responsible for configuring its corresponding tool.
 | `eza-config.ps1` | eza |
 | `fzf-config.ps1` | fzf |
 | `git-config.ps1` | Git |
+| `PowerShell-native.ps1` | Native PowerShell configuration |
 | `starship-config.ps1` | Starship |
 | `tldr-config.ps1` | tldr / tlrc |
 | `win-terminal-cfg.ps1` | Windows Terminal |
+| `yazi-terminal-integration-HETFS.ps1` | Project-specific Yazi terminal integration |
+| `yazi-terminal-integration.ps1` | Yazi terminal integration |
 | `yt-dlp-config.ps1` | yt-dlp |
 | `zoxide-config.ps1` | zoxide |
 
@@ -517,8 +596,6 @@ Configuration scripts should:
 - Provide clear success, warning, and error messages.
 - Avoid silently overwriting unrelated user configuration.
 
-The directory name is `config-tools`. Documentation and scripts should use this exact path unless the directory is intentionally renamed.
-
 ---
 
 ## 10. Tool Installation Scripts
@@ -527,6 +604,10 @@ The `scripts/install-tools/` directory contains scripts dedicated to installing 
 
 | Script | Responsibility |
 |---|---|
+| `bat-setup.ps1` | Installs or prepares bat. |
+| `eza-setup.ps1` | Installs or prepares eza. |
+| `fzf-setup.ps1` | Installs or prepares fzf and its optional dependencies. |
+| `nerd-fonts-install.ps1` | Installs or prepares Nerd Fonts. |
 | `usvg-win-64-install.ps1` | Installs or prepares the Windows x64 usvg tool. |
 | `yazi-alt-install.ps1` | Installs or prepares the alternate Yazi configuration environment. |
 | `yazi-dependencies-instal.ps1` | Installs or prepares dependencies required by the Yazi configuration. |
@@ -550,8 +631,6 @@ The installation workflow should maintain the alternate configuration separately
 
 This separation allows the project to manage its own configuration and packages without replacing unrelated user settings.
 
-The installer should preserve an existing `YAZI_CONFIG_HOME` value when that is part of its documented behavior.
-
 ---
 
 ## 11. Starship Configuration
@@ -571,6 +650,8 @@ The Starship setup script is responsible for configuring the relationship betwee
 The precise selection or merge behavior of these files should be defined by:
 
 `scripts/config-tools/starship-config.ps1`
+
+The managed prompt module should not overwrite an existing user-level Starship configuration.
 
 ---
 
@@ -617,7 +698,7 @@ The root and `config/` copies should not be assumed to be interchangeable withou
 
 ### 12.3 Yazi flavors
 
-The `yazi/flavors/` directory contains flavor assets maintained by the project.
+The `yazi/flavors/` directory contains flavor assets maintained or bundled by the project.
 
 The current bundled flavor is:
 
@@ -638,41 +719,39 @@ Flavor assets control aspects of Yazi's appearance and may include theme definit
 
 The `yazi/plugins/` directory contains plugin implementations maintained or bundled with the repository.
 
-The plugin inventory includes:
-
-| Plugin | General purpose |
-|---|---|
-| `chmod.yazi` | File permission operations. |
-| `compress.yazi` | File and directory compression workflows. |
-| `confirm-quit.yazi` | Confirmation before quitting. |
-| `custom-shell.yazi` | Custom shell integration. |
-| `diff.yazi` | File comparison workflows. |
-| `duckdb.yazi` | DuckDB integration. |
-| `exiftool.yazi` | Media metadata inspection. |
-| `folder-rules.yazi` | Folder-specific behavior. |
-| `full-border.yazi` | Interface border styling. |
-| `git.yazi` | Git integration. |
-| `mount.yazi` | Mount-related workflows. |
-| `omni-trash.yazi` | Trash and deletion workflows. |
-| `parent-arrow.yazi` | Parent-directory visual indicator. |
-| `piper.yazi` | Pipeline and command integration. |
-| `rclone.yazi` | rclone integration. |
-| `search-leave.yazi` | Search navigation behavior. |
-| `smart-enter.yazi` | Context-aware Enter behavior. |
-| `smart-paste.yazi` | Context-aware paste behavior. |
-| `smart-switch.yazi` | Smart switching behavior. |
-| `smart-tab.yazi` | Tab-related navigation behavior. |
-| `starship.yazi` | Starship prompt integration. |
-| `toggle-pane.yazi` | Pane toggling. |
-| `types.yazi` | File type-related behavior. |
-| `vcs-files.yazi` | Version-control file navigation. |
-| `yafg.yazi` | Yazi-related file or visual workflow integration. |
-| `yazip.yazi` | Archive-related workflows. |
-| `zoom.yazi` | Zoom-related interface behavior. |
-
 Each plugin is maintained in its own directory using the Yazi plugin naming convention:
 
 `plugin-name.yazi/`
+
+The plugin inventory includes:
+
+- `chmod.yazi`
+- `compress.yazi`
+- `confirm-quit.yazi`
+- `custom-shell.yazi`
+- `diff.yazi`
+- `duckdb.yazi`
+- `exiftool.yazi`
+- `folder-rules.yazi`
+- `full-border.yazi`
+- `git.yazi`
+- `mount.yazi`
+- `omni-trash.yazi`
+- `parent-arrow.yazi`
+- `piper.yazi`
+- `rclone.yazi`
+- `search-leave.yazi`
+- `smart-enter.yazi`
+- `smart-paste.yazi`
+- `smart-switch.yazi`
+- `smart-tab.yazi`
+- `starship.yazi`
+- `toggle-pane.yazi`
+- `types.yazi`
+- `vcs-files.yazi`
+- `yafg.yazi`
+- `yazip.yazi`
+- `zoom.yazi`
 
 Plugin files may include:
 
@@ -704,6 +783,7 @@ Detailed Yazi documentation is maintained in:
 
 - `docs/yazi-plugins.md`
 - `docs/Yazi-CLI-package-management.md`
+- `docs/yazi-terminal-integration.md`
 - `docs/keybindings.md`
 
 ---
@@ -747,11 +827,13 @@ The `docs/` directory contains detailed project documentation.
 | `architecture.md` | Repository structure, component responsibilities, and architectural principles. |
 | `HETFScustom.md` | Personal profile customization instructions. |
 | `keybindings.md` | Keybinding reference for supported shell and application workflows. |
+| `pwsh-config-plan.md` | Project planning and design notes. |
 | `pwsh-config-tools.md` | External tools and their configuration. |
 | `roadmap.md` | Planned project direction and future improvements. |
 | `TODO.md` | Outstanding tasks and maintenance items. |
 | `Yazi-CLI-package-management.md` | Yazi CLI, package management, and package workflow documentation. |
 | `yazi-plugins.md` | Yazi plugin and flavor documentation. |
+| `yazi-terminal-integration.md` | Yazi terminal integration documentation. |
 
 `README.md` should remain the primary entry point for users.
 
@@ -766,8 +848,8 @@ Installation and maintenance operations are handled through explicit root-level 
 The project lifecycle should follow these general boundaries:
 
 - **Bootstrap** — initiates the setup workflow.
-- **Setup** — prepares the configuration and required components.
-- **Profile registration** — installs or registers the PowerShell profile entry point.
+- **Setup** — coordinates configuration setup and preparation.
+- **Profile deployment** — installs or updates the managed runtime and stable profile loader.
 - **Tool installation** — installs or prepares supported external tools.
 - **Tool dependency preparation** — prepares dependencies required by supported applications.
 - **Tool configuration** — configures supported external applications.
@@ -775,11 +857,13 @@ The project lifecycle should follow these general boundaries:
 
 The scripts should clearly distinguish between managed project files and user-owned configuration.
 
-The profile installation workflow should deploy:
+The profile deployment workflow should install:
 
-- `Microsoft.PowerShell_profile.ps1`
-- The managed `profile/` directory
-- The managed `profile.d/` directory
+- The stable current-host profile loader.
+- The managed `Microsoft.PowerShell_profile.ps1` entry point.
+- The managed `profile/` directory.
+- The managed `profile.d/` directory.
+- The managed installation manifest.
 
 The installed profile should resolve its runtime relative to the installed profile location rather than relying on the original repository path.
 
@@ -789,7 +873,7 @@ Uninstallation should avoid deleting unrelated user data or personal configurati
 
 ## 17. Error Handling and Reliability
 
-All project scripts should use consistent error handling appropriate to their operation.
+All project scripts should use consistent error handling appropriate to the script's operation.
 
 Recommended standards include:
 
@@ -806,6 +890,23 @@ Scripts intended to be run independently should initialize their required variab
 
 Profile modules should fail independently where possible. A missing optional tool or platform-specific integration should not prevent unrelated shared modules from loading.
 
+### 17.1 Managed runtime integrity
+
+The profile deployment script should treat the installation manifest as the record of managed runtime files.
+
+The manifest should contain:
+
+- Project identity.
+- Manifest version.
+- Installation timestamp.
+- Source repository.
+- Relative paths of managed files.
+- SHA-256 hashes for deployed managed files.
+
+Manifest paths should be validated before being used to access files.
+
+The installer should refuse to overwrite files that are not recognized as managed or that have changed since the previous deployment.
+
 ---
 
 ## 18. Configuration Ownership
@@ -814,7 +915,7 @@ The project distinguishes between three primary configuration ownership categori
 
 | Category | Examples | Ownership |
 |---|---|---|
-| Managed runtime | `profile/`, `profile.d/` | Maintained by the project. |
+| Managed runtime | `profile/`, `profile.d/`, installed managed entry point | Maintained by the project. |
 | Managed application configuration | `starship/`, `yazi/`, `duckdb/` | Maintained by the project, subject to each application's configuration strategy. |
 | Personal customization | `HETFSCustom.ps1` and user-specific settings | Maintained by the user. |
 
@@ -831,7 +932,8 @@ Managed files may be updated through the project lifecycle scripts. Personal con
 The project uses a modular PowerShell configuration with a clear separation of responsibilities:
 
 - Root scripts manage project lifecycle operations.
-- `Microsoft.PowerShell_profile.ps1` provides the shell startup entry point.
+- `setprofile.ps1` deploys the managed runtime and stable profile loader.
+- `Microsoft.PowerShell_profile.ps1` provides the managed shell startup entry point.
 - The numbered `profile/` modules provide the shared managed interactive runtime.
 - `profile.d/windows.ps1` provides Windows-specific configuration.
 - `profile.d/linux.ps1` provides Linux-specific configuration.
@@ -847,3 +949,4 @@ The project uses a modular PowerShell configuration with a clear separation of r
 - `docs/` contains architecture, usage, customization, and tool references.
 
 This structure keeps the PowerShell profile organized, separates shared functionality from operating-system-specific configuration, separates startup from system modification, respects configuration ownership, and provides a maintainable foundation for future extensions.
+

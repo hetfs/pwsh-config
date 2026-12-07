@@ -1,20 +1,23 @@
-
 #Requires -Version 7.0
 
 <#
 .SYNOPSIS
-    Provides convenient directory navigation functions.
+    Provides portable directory navigation functions.
 
 .DESCRIPTION
-    Adds shortcuts for common Windows directories, moving up directory
-    levels, creating directories and entering them, and navigating to
-    the pwsh-config repository root.
+    Adds shortcuts for common user directories, moving up
+    directory levels, creating directories and entering them,
+    and navigating to the pwsh-config repository root.
 
-    This module does not modify the user's persistent environment or
-    create directories during profile startup.
+    Design principles:
+      - Preserve existing commands and user-defined functions.
+      - Register functions only when their names are available.
+      - Use literal paths for filesystem navigation.
+      - Support -WhatIf and -Confirm for directory creation.
+      - Do not modify persistent environment variables.
+      - Do not create directories during profile startup.
+      - Keep shared navigation functions portable.
 #>
-
-Set-StrictMode -Version Latest
 
 # ============================================================
 # Internal Navigation Helper
@@ -47,6 +50,7 @@ if (-not (Get-Command -Name home -ErrorAction SilentlyContinue)) {
         .SYNOPSIS
             Navigate to the current user's home directory.
         #>
+
         [CmdletBinding()]
         param()
 
@@ -60,18 +64,19 @@ if (-not (Get-Command -Name desktop -ErrorAction SilentlyContinue)) {
         .SYNOPSIS
             Navigate to the current user's Desktop directory.
         #>
+
         [CmdletBinding()]
         param()
 
-        $Path = [Environment]::GetFolderPath(
+        $DesktopPath = [Environment]::GetFolderPath(
             [Environment+SpecialFolder]::DesktopDirectory
         )
 
-        if ([string]::IsNullOrWhiteSpace($Path)) {
-            throw 'Could not determine the Desktop directory.'
+        if ([string]::IsNullOrWhiteSpace($DesktopPath)) {
+            throw 'Could not determine the Desktop directory on this system.'
         }
 
-        Set-ProfileNavigationLocation -Path $Path
+        Set-ProfileNavigationLocation -Path $DesktopPath
     }
 }
 
@@ -81,18 +86,19 @@ if (-not (Get-Command -Name documents -ErrorAction SilentlyContinue)) {
         .SYNOPSIS
             Navigate to the current user's Documents directory.
         #>
+
         [CmdletBinding()]
         param()
 
-        $Path = [Environment]::GetFolderPath(
+        $DocumentsPath = [Environment]::GetFolderPath(
             [Environment+SpecialFolder]::MyDocuments
         )
 
-        if ([string]::IsNullOrWhiteSpace($Path)) {
-            throw 'Could not determine the Documents directory.'
+        if ([string]::IsNullOrWhiteSpace($DocumentsPath)) {
+            throw 'Could not determine the Documents directory on this system.'
         }
 
-        Set-ProfileNavigationLocation -Path $Path
+        Set-ProfileNavigationLocation -Path $DocumentsPath
     }
 }
 
@@ -101,13 +107,18 @@ if (-not (Get-Command -Name downloads -ErrorAction SilentlyContinue)) {
         <#
         .SYNOPSIS
             Navigate to the current user's Downloads directory.
+
+        .DESCRIPTION
+            Uses the conventional Downloads directory under the
+            current user's home directory.
         #>
+
         [CmdletBinding()]
         param()
 
-        $Path = Join-Path -Path $HOME -ChildPath 'Downloads'
+        $DownloadsPath = Join-Path -Path $HOME -ChildPath 'Downloads'
 
-        Set-ProfileNavigationLocation -Path $Path
+        Set-ProfileNavigationLocation -Path $DownloadsPath
     }
 }
 
@@ -116,15 +127,21 @@ if (-not (Get-Command -Name temp -ErrorAction SilentlyContinue)) {
         <#
         .SYNOPSIS
             Navigate to the current user's temporary directory.
+
+        .DESCRIPTION
+            Uses the .NET platform-aware temporary directory API.
         #>
+
         [CmdletBinding()]
         param()
 
-        if ([string]::IsNullOrWhiteSpace($env:TEMP)) {
-            throw 'The TEMP environment variable is not configured.'
+        $TemporaryPath = [System.IO.Path]::GetTempPath()
+
+        if ([string]::IsNullOrWhiteSpace($TemporaryPath)) {
+            throw 'Could not determine the temporary directory.'
         }
 
-        Set-ProfileNavigationLocation -Path $env:TEMP
+        Set-ProfileNavigationLocation -Path $TemporaryPath
     }
 }
 
@@ -141,6 +158,7 @@ if (-not (Get-Command -Name up -ErrorAction SilentlyContinue)) {
         .PARAMETER Levels
             Number of parent directory levels to move up.
         #>
+
         [CmdletBinding()]
         param(
             [Parameter(Position = 0)]
@@ -148,7 +166,7 @@ if (-not (Get-Command -Name up -ErrorAction SilentlyContinue)) {
             [int]$Levels = 1
         )
 
-        for ($Index = 0; $Index -lt $Levels; $Index++) {
+        for ($Level = 0; $Level -lt $Levels; $Level++) {
             Set-Location -Path '..' -ErrorAction Stop
         }
     }
@@ -164,16 +182,27 @@ if (-not (Get-Command -Name mkcd -ErrorAction SilentlyContinue)) {
         .SYNOPSIS
             Create a directory and navigate into it.
 
+        .DESCRIPTION
+            Creates the requested directory if it does not exist,
+            then navigates into it.
+
+            Supports -WhatIf and -Confirm.
+
         .PARAMETER Path
             Directory path to create. Relative paths are resolved
             against the current filesystem location.
         #>
-        [CmdletBinding()]
+
+        [CmdletBinding(SupportsShouldProcess)]
         param(
             [Parameter(Mandatory, Position = 0)]
             [ValidateNotNullOrEmpty()]
             [string]$Path
         )
+
+        if ([string]::IsNullOrWhiteSpace($Path)) {
+            throw 'A directory path must be specified.'
+        }
 
         $CurrentLocation = Get-Location
 
@@ -186,7 +215,9 @@ if (-not (Get-Command -Name mkcd -ErrorAction SilentlyContinue)) {
         }
         else {
             $TargetPath = [System.IO.Path]::GetFullPath(
-                (Join-Path -Path $CurrentLocation.Path -ChildPath $Path)
+                (Join-Path `
+                    -Path $CurrentLocation.ProviderPath `
+                    -ChildPath $Path)
             )
         }
 
@@ -194,9 +225,14 @@ if (-not (Get-Command -Name mkcd -ErrorAction SilentlyContinue)) {
             throw "A file already exists at the requested path: $TargetPath"
         }
 
-        [void][System.IO.Directory]::CreateDirectory($TargetPath)
+        if ($PSCmdlet.ShouldProcess(
+            $TargetPath,
+            'Create directory and navigate'
+        )) {
+            [void][System.IO.Directory]::CreateDirectory($TargetPath)
 
-        Set-Location -LiteralPath $TargetPath -ErrorAction Stop
+            Set-Location -LiteralPath $TargetPath -ErrorAction Stop
+        }
     }
 }
 
@@ -210,22 +246,27 @@ if (-not (Get-Command -Name croot -ErrorAction SilentlyContinue)) {
         .SYNOPSIS
             Navigate to the pwsh-config repository root.
         #>
+
         [CmdletBinding()]
         param()
 
-        if (-not (Get-Variable -Name PwshConfigRoot -Scope Script -ErrorAction SilentlyContinue)) {
-            throw 'The project root is unavailable. Ensure profile/00-core.ps1 has loaded.'
+        $ProjectRootVariable = Get-Variable `
+            -Name PwshConfigRoot `
+            -Scope Script `
+            -ErrorAction SilentlyContinue
+
+        if ($null -eq $ProjectRootVariable) {
+            throw 'The project root is unavailable. Ensure profile/00-core.ps1 has loaded and initialized PwshConfigRoot.'
         }
 
-        Set-ProfileNavigationLocation -Path $script:PwshConfigRoot
+        $ProjectRoot = [string]$ProjectRootVariable.Value
+
+        if ([string]::IsNullOrWhiteSpace($ProjectRoot)) {
+            throw 'The pwsh-config project root is empty.'
+        }
+
+        Set-ProfileNavigationLocation -Path $ProjectRoot
     }
 }
 
 Write-Verbose 'Navigation functions loaded.'
-
-# ============================================================
-# Cleanup
-# ============================================================
-
-Remove-Variable -Name Path, CurrentLocation, TargetPath, Index `
-    -ErrorAction SilentlyContinue

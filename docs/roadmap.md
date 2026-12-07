@@ -2,9 +2,9 @@
 
 ## Project Vision
 
-`pwsh-config` is a modular, Windows-oriented PowerShell configuration designed to provide a stable, maintainable, and customizable shell environment.
+`pwsh-config` is a modular PowerShell configuration designed to provide a stable, maintainable, and customizable shell environment.
 
-The project combines the reliability of a permanently installed PowerShell profile with the flexibility of a modular configuration repository.
+The project combines the reliability of an installed PowerShell profile with the flexibility of a modular configuration repository.
 
 The long-term objective is to maintain a configuration that is:
 
@@ -15,6 +15,7 @@ The long-term objective is to maintain a configuration that is:
 - **Maintainable** — Scripts and documentation follow consistent standards.
 - **Offline-capable** — Normal profile startup requires no network access.
 - **Platform-aware** — Shared profile modules are separated from platform-specific configuration.
+- **Extensible** — Optional tool integrations can be added without complicating the core profile.
 
 ---
 
@@ -26,12 +27,13 @@ Milestones are ordered by dependency. Completion is determined by implementation
 |---|---|---|
 | 1 | Stabilize the installed profile architecture | Critical |
 | 2 | Complete safe installation and update workflows | Critical |
-| 3 | Restore and protect personal customization | Critical |
-| 4 | Complete the modular profile runtime | High |
-| 5 | Integrate platform-specific profile extensions | High |
-| 6 | Standardize tool configuration | High |
-| 7 | Complete documentation and validation | High |
-| 8 | Establish release and maintenance practices | Medium |
+| 3 | Protect personal customization | Critical |
+| 4 | Complete and validate the modular profile runtime | High |
+| 5 | Validate platform-specific profile extensions | High |
+| 6 | Standardize tool configuration and installation workflows | High |
+| 7 | Complete documentation and developer experience | High |
+| 8 | Establish lifecycle and regression testing | High |
+| 9 | Establish release and maintenance practices | Medium |
 
 ---
 
@@ -60,15 +62,11 @@ Additional verified work includes:
 - Git integration was revised to use repository validation and shared Git-root detection.
 - Temporary Git repository cleanup was verified.
 
-These validation results apply to the modules and scenarios tested. They do not imply that the entire profile lifecycle or all platform-specific extensions have been validated.
+These results apply only to the modules and scenarios tested. They do not establish that the complete profile lifecycle or all platform extensions have been validated.
 
-### Current development sequence
+### Current module inventory
 
-The next profile module is:
-
-`07-psreadline.ps1`
-
-The remaining numbered modules follow the established load order:
+The current shared profile sequence is:
 
 ```text
 00-core.ps1
@@ -81,13 +79,21 @@ The remaining numbered modules follow the established load order:
 07-psreadline.ps1
 08-completions.ps1
 09-prompt.ps1
-10-docker.ps1
-11-help.ps1
+10-eza.ps1
+11-docker.ps1
+12-bat.ps1
+13-ripgrep.ps1
+14-delta.ps1
+15-fzf.ps1
+16-zoxide.ps1
+17-help.ps1
 ```
 
 The numbered module sequence is the source of truth for shared profile loading and documentation.
 
-Platform-specific extensions are maintained separately under `profile.d/` and do not replace or renumber the shared modules.
+The modules following `06-git.ps1` are part of the current profile structure, but their presence in the repository should not be treated as proof that every module has completed runtime validation.
+
+Platform-specific extensions are maintained separately under `profile.d/` and do not replace or renumber shared modules.
 
 ---
 
@@ -105,6 +111,7 @@ Platform-specific extensions are maintained separately under `profile.d/` and do
 - Ensure profile startup does not install, download, or update software.
 - Ensure startup remains functional when the repository is moved or unavailable.
 - Keep the installed runtime separate from the repository's development structure.
+- Keep normal startup lightweight, quiet, and suitable for offline use.
 
 ### Completion criteria
 
@@ -130,7 +137,8 @@ Platform-specific extensions are maintained separately under `profile.d/` and do
 - Verify the installed runtime after deployment.
 - Implement ownership-aware uninstallation.
 - Preserve unrelated files in the user's PowerShell profile directory.
-- Ensure platform extension files are deployed and managed consistently with the runtime.
+- Ensure shared modules and platform extension files are deployed and managed consistently.
+- Keep tool installation separate from profile deployment.
 
 ### Completion criteria
 
@@ -140,22 +148,24 @@ Platform-specific extensions are maintained separately under `profile.d/` and do
 - Uninstallation removes only project-owned files.
 - The user's PowerShell profile directory is never removed wholesale.
 - Platform extension files are installed only to the intended managed location.
+- Installation and update failures do not leave the profile in an inconsistent state.
 
 ---
 
 ## Phase 3 — Personal Customization Layer
 
-**Objective:** Restore and protect the independent personal customization system.
+**Objective:** Protect the independent personal customization system.
 
 ### Planned work
 
 - Standardize on `HETFSCustom.ps1`.
 - Create the file only when it does not already exist.
-- Load it after all managed profile modules and platform extensions.
+- Load it after shared modules and the matching platform extension.
 - Preserve it during installation and updates.
 - Exclude it from uninstallation.
 - Document personal aliases, functions, environment variables, overrides, and optional imports.
 - Remove inconsistent references to `HFCustom.ps1` and other obsolete filenames.
+- Keep personal customizations independent of the managed repository runtime.
 
 ### Completion criteria
 
@@ -167,11 +177,11 @@ Platform-specific extensions are maintained separately under `profile.d/` and do
 
 ---
 
-## Phase 4 — Complete the Modular Profile Runtime
+## Phase 4 — Complete and Validate the Modular Profile Runtime
 
 **Objective:** Finalize the numbered profile modules and their shared infrastructure.
 
-### Completed and validated
+### Validated modules
 
 - `00-core.ps1` — shared infrastructure and foundational helpers
 - `01-environment.ps1` — environment configuration
@@ -181,18 +191,24 @@ Platform-specific extensions are maintained separately under `profile.d/` and do
 - `05-navigation.ps1` — navigation functions
 - `06-git.ps1` — Git integration
 
-### Planned work
+### Remaining validation and review
 
-- Complete `07-psreadline.ps1`.
-- Complete `08-completions.ps1`.
-- Finalize `09-prompt.ps1`.
-- Review and complete `10-docker.ps1`.
-- Complete `11-help.ps1`.
+- Validate `07-psreadline.ps1`.
+- Validate `08-completions.ps1`.
+- Finalize and validate `09-prompt.ps1`.
+- Validate `10-eza.ps1`.
+- Validate `11-docker.ps1`.
+- Validate `12-bat.ps1`.
+- Validate `13-ripgrep.ps1`.
+- Validate `14-delta.ps1`.
+- Validate `15-fzf.ps1`.
+- Validate `16-zoxide.ps1`.
+- Validate `17-help.ps1`.
 - Ensure shared helpers are available before dependent modules load.
 - Standardize module error handling and diagnostics.
 - Ensure module loading order is consistent and documented.
 - Keep optional integrations from unnecessarily blocking startup.
-- Confirm the final module responsibilities match the architecture documentation.
+- Confirm module responsibilities match the architecture documentation.
 
 ### Completion criteria
 
@@ -208,7 +224,7 @@ Platform-specific extensions are maintained separately under `profile.d/` and do
 
 ## Phase 5 — Platform-Specific Profile Extensions
 
-**Objective:** Separate platform-specific configuration from the shared numbered profile modules.
+**Objective:** Separate platform-specific configuration from shared numbered profile modules.
 
 ### Planned structure
 
@@ -224,26 +240,34 @@ profile/
     07-psreadline.ps1
     08-completions.ps1
     09-prompt.ps1
-    10-docker.ps1
-    11-help.ps1
+    10-eza.ps1
+    11-docker.ps1
+    12-bat.ps1
+    13-ripgrep.ps1
+    14-delta.ps1
+    15-fzf.ps1
+    16-zoxide.ps1
+    17-help.ps1
 
 profile.d/
+    windows.ps1
     linux.ps1
-    macos.ps1
+    macOS.ps1
 ```
 
 ### Planned work
 
-- Maintain shared PowerShell functionality in the numbered `profile/` modules.
+- Maintain shared PowerShell functionality in numbered `profile/` modules.
+- Maintain Windows-specific settings in `profile.d/windows.ps1`.
 - Maintain Linux-specific settings in `profile.d/linux.ps1`.
-- Maintain macOS-specific settings in `profile.d/macos.ps1`.
+- Maintain macOS-specific settings in `profile.d/macOS.ps1`.
 - Keep platform-specific configuration out of shared modules when it is not appropriate for other platforms.
 - Load only the platform extension that matches the current operating system.
 - Ensure platform extensions load after the shared modules they depend on.
-- Load `HETFSCustom.ps1` after managed modules and platform extensions.
+- Load `HETFSCustom.ps1` last.
 - Guard platform-specific commands and external tools.
 - Ensure platform extensions do not perform installation, network, or destructive maintenance operations during startup.
-- Keep platform extensions optional and safe when a required application is unavailable.
+- Keep platform extensions safe when a required application is unavailable.
 
 ### Intended loading order
 
@@ -255,15 +279,16 @@ The intended profile initialization sequence is:
 
 The loader should use PowerShell's platform indicators to select the appropriate extension:
 
+- `$IsWindows` — load `profile.d/windows.ps1`.
 - `$IsLinux` — load `profile.d/linux.ps1`.
-- `$IsMacOS` — load `profile.d/macos.ps1`.
+- `$IsMacOS` — load `profile.d/macOS.ps1`.
 
 The platform extension mechanism must be verified against the actual loader implementation before it is considered complete.
 
 ### Completion criteria
 
 - Shared modules remain platform-independent where practical.
-- Linux and macOS settings are isolated in their respective extension files.
+- Windows, Linux, and macOS settings are isolated in their respective extension files.
 - Only the matching platform extension is loaded.
 - Platform-specific commands are guarded appropriately.
 - Platform extensions do not break startup when optional tools are missing.
@@ -272,23 +297,41 @@ The platform extension mechanism must be verified against the actual loader impl
 
 ---
 
-## Phase 6 — Tool Configuration System
+## Phase 6 — Tool Configuration and Installation System
 
-**Objective:** Standardize external tool configuration as independent, repeatable workflows.
+**Objective:** Standardize external tool configuration and installation as independent, repeatable workflows.
 
-### Planned tool configurations
+### Configuration scripts
 
-Review and maintain configuration scripts for:
+Maintain and review configuration scripts for:
+
+- bat
+- DuckDB
+- eza
+- fzf
+- Git
+- PowerShell-native settings
+- Starship
+- tldr / tlrc
+- Windows Terminal
+- Yazi terminal integration
+- yt-dlp
+- zoxide
+
+### Installation scripts
+
+Maintain dedicated installation and setup scripts for tools and dependencies, including:
 
 - bat
 - eza
 - fzf
-- Git
-- Starship
-- tlrc / tldr
-- Windows Terminal
-- yt-dlp
-- zoxide
+- Nerd Fonts
+- Yazi
+- Yazi dependencies
+- Yazi plugins
+- Windows-specific utilities such as usvg
+
+The main Windows `setup.ps1` developer-tool inventory must remain distinct from tools managed by dedicated installation scripts.
 
 ### Configuration standards
 
@@ -299,7 +342,8 @@ Review and maintain configuration scripts for:
 - Provide consistent status and error messages.
 - Keep tool configuration separate from profile startup.
 - Ensure each configuration script can be run independently.
-- Keep operating-system-specific configuration behavior explicit.
+- Keep operating-system-specific behavior explicit.
+- Avoid treating tool installation and tool configuration as the same operation.
 
 ### Starship configuration
 
@@ -307,7 +351,9 @@ Review and maintain configuration scripts for:
 - Define deployment or selection behavior in `starship-config.ps1`.
 - Validate prompt integration with the profile runtime.
 - Preserve user-owned Starship configuration where required.
+- Copy the project configuration only when the destination does not already exist.
 - Ensure the profile can start safely when Starship is unavailable.
+- Keep Native PowerShell prompt behavior as the default when no prompt mode is selected.
 
 ### Completion criteria
 
@@ -316,6 +362,7 @@ Review and maintain configuration scripts for:
 - Missing tools are handled clearly.
 - Configuration changes affect only intended files.
 - Tool configuration remains separate from normal profile startup.
+- Dedicated installers remain separate from the main setup inventory.
 
 ---
 
@@ -329,15 +376,16 @@ Review and maintain configuration scripts for:
 - Maintain `docs/architecture.md` as the architecture reference.
 - Complete `docs/HETFScustom.md`.
 - Review `docs/pwsh-config-tools.md`.
+- Maintain `docs/pwsh-config-plan.md` as the project plan.
+- Keep `docs/roadmap.md` focused on milestones and completion criteria.
 - Keep `docs/TODO.md` focused on actionable work.
-- Maintain this roadmap as the milestone-level plan.
 - Document prerequisites and supported PowerShell versions.
 - Document installation, updates, and uninstallation.
 - Document the installed runtime and repository relationship.
 - Document the numbered profile module sequence.
 - Document `profile.d/` and platform-specific extension behavior.
 - Document personal customization behavior.
-- Remove outdated instructions from the previous profile.
+- Remove outdated instructions from previous profile designs.
 
 ### Completion criteria
 
@@ -345,7 +393,7 @@ Review and maintain configuration scripts for:
 - Installation instructions can be followed without relying on conversation history.
 - Personal customization behavior is clearly explained.
 - Platform extension behavior is documented accurately.
-- Architecture, roadmap, and TODO documents have distinct purposes.
+- Architecture, roadmap, plan, and TODO documents have distinct purposes.
 - Documentation does not claim unverified features or validation results.
 
 ---
@@ -376,9 +424,9 @@ Review and maintain configuration scripts for:
 - Validate all tool configuration scripts.
 - Validate the remaining profile modules.
 - Review PowerShell syntax and error handling.
-- Validate platform extension loading on Linux and macOS.
+- Validate platform extension loading on Windows, Linux, and macOS.
 - Test that the wrong platform extension is not loaded.
-- Test startup behavior when a platform extension is missing or contains an optional dependency failure.
+- Test startup behavior when a platform extension is missing or has an optional dependency failure.
 
 ### Completion criteria
 
@@ -386,7 +434,7 @@ Review and maintain configuration scripts for:
 - User-owned files remain intact.
 - Startup is predictable under normal and degraded conditions.
 - Scripts report errors accurately and do not silently ignore critical failures.
-- Platform-specific behavior is validated separately from Windows behavior.
+- Platform-specific behavior is validated separately.
 - Validation claims correspond to tests that were actually performed.
 
 ---
@@ -405,6 +453,7 @@ Review and maintain configuration scripts for:
 - Review obsolete scripts and configuration files.
 - Establish a routine for updating documentation alongside implementation.
 - Include platform compatibility changes in release notes.
+- Review the setup and installation inventory whenever package declarations change.
 
 ### Completion criteria
 
@@ -418,7 +467,7 @@ Review and maintain configuration scripts for:
 
 ## Future Considerations
 
-The following items may be considered after the core architecture and lifecycle are stable.
+The following items may be considered after the core architecture and lifecycle are stable:
 
 - Automated validation of PowerShell scripts.
 - Automated tests for profile loading and installation.
@@ -445,6 +494,7 @@ The foundational roadmap is complete when `pwsh-config` provides:
 - Clearly separated shared and platform-specific profile configuration.
 - Independent and repeatable tool configuration.
 - Accurate and maintainable documentation.
+- A tested lifecycle that protects user-owned data.
 
 The project should remain straightforward to install, update, move, customize, and maintain without compromising the user's existing PowerShell environment.
 
@@ -454,6 +504,6 @@ The project should remain straightforward to install, update, move, customize, a
 
 **The repository is the source. The installed profile is the runtime. Personal customization belongs to the user.**
 
-Shared profile modules provide the common foundation. Platform extensions provide operating-system-specific behavior. Personal customization remains the final user-controlled layer.
+Shared profile modules provide the common foundation. Platform extensions provide operating-system-specific behavior. Optional tool modules extend the profile without making the core dependent on every installed application. Personal customization remains the final user-controlled layer.
 
 Every future change should preserve this separation.

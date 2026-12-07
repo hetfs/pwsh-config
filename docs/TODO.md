@@ -4,7 +4,7 @@
 
 Complete `pwsh-config` as a modular, native PowerShell configuration that provides a stable installed profile, predictable startup, independent personal customization, and safe installation and removal.
 
-The project is currently working. The objective is to **audit, complete, and improve the existing implementation without breaking its working behavior**.
+The project is actively maintained. The objective is to **audit, complete, and improve the existing implementation without breaking working behavior**.
 
 The Git repository is the development and distribution source. PowerShell loads the installed profile from the user's PowerShell profile directory, not directly from the repository.
 
@@ -13,12 +13,12 @@ The project uses a shared native PowerShell profile architecture with operating-
 - `profile/` contains shared PowerShell functionality.
 - `profile.d/windows.ps1` contains Windows-specific configuration.
 - `profile.d/linux.ps1` contains Linux-specific configuration.
-- `profile.d/macos.ps1` contains macOS-specific configuration.
+- `profile.d/macOS.ps1` contains macOS-specific configuration.
 - `HETFSCustom.ps1` contains personal customization and overrides.
 
-The project is Windows-oriented, but the shared profile must remain compatible with PowerShell 7+ on Windows, Linux, and macOS wherever functionality is supported.
+The project is Windows-oriented, but shared profile modules should remain compatible with PowerShell 7+ on Windows, Linux, and macOS wherever functionality is supported.
 
-The project must preserve its modular architecture while retaining the most useful productivity, customization, diagnostics, and system utility features from the previous profile.
+The project must preserve its modular architecture while retaining useful productivity, customization, diagnostics, and system utility features from the previous profile.
 
 The legacy profile is a feature reference. Each feature must be audited individually and retained, redesigned, replaced by an external tool configuration, or intentionally dropped with a documented reason.
 
@@ -28,14 +28,14 @@ Do not replace the current module structure with an alternative profile layout. 
 
 ## Status Legend
 
-- [x] **PASS** — Implemented and verified from the available source or successful testing.
+- [x] **PASS** — Implemented and verified from available source or successful testing.
 - [ ] **VERIFY** — Inspect the current implementation and test its behavior.
 - [ ] **ADD** — Implement a confirmed missing feature.
-- [ ] **IMPROVE** — Enhance an existing feature without replacing working behavior unnecessarily.
+- [ ] **IMPROVE** — Enhance an existing feature without unnecessarily replacing working behavior.
 - [ ] **REVIEW** — Evaluate legacy behavior before deciding whether to retain it.
 - [ ] **REMOVE** — Intentionally remove an obsolete, unsafe, or redundant feature and document why.
 
-Do not mark a feature PASS merely because it is mentioned in documentation.
+Do not mark a feature PASS merely because it is mentioned in documentation or exists as a file.
 
 ---
 
@@ -59,9 +59,9 @@ Do not mark a feature PASS merely because it is mentioned in documentation.
 - [x] Create `HETFSCustom.ps1` only when it does not already exist.
 - [x] Preserve unrelated files under the user's PowerShell profile directory.
 - [ ] VERIFY the final installed layout against the current installer.
-- [ ] VERIFY the installed runtime includes the `profile.d/` directory.
-- [ ] VERIFY all platform modules are deployed when present in the repository.
-- [ ] VERIFY the installed loader resolves platform modules relative to the installed profile.
+- [ ] VERIFY the installed runtime includes `profile.d/`.
+- [ ] VERIFY all expected platform modules are deployed when present in the repository.
+- [ ] VERIFY the installed loader resolves platform modules relative to the installed runtime.
 - [ ] VERIFY platform modules are treated as managed files.
 - [ ] VERIFY updates preserve personal customization and unrelated platform files.
 - [ ] VERIFY installation does not deploy a second or alternative profile architecture.
@@ -70,19 +70,19 @@ Do not mark a feature PASS merely because it is mentioned in documentation.
 
 - [x] Keep `Microsoft.PowerShell_profile.ps1` as the startup entry point.
 - [x] Resolve the installed runtime relative to the installed profile location.
-- [x] Load profile modules in the documented order.
+- [x] Load shared profile modules in the documented order.
 - [x] Load `HETFSCustom.ps1` after managed modules.
 - [x] Keep installation and updates out of profile startup.
 - [x] Preserve profile loading diagnostics and error tracking.
 - [x] Avoid destructive maintenance during startup.
 - [x] Avoid network access during normal startup.
 - [ ] IMPROVE missing-module diagnostics while allowing remaining modules to load.
-- [ ] VERIFY startup remains lightweight with optional tools unavailable.
+- [ ] VERIFY startup remains lightweight when optional tools are unavailable.
 - [ ] VERIFY shared modules load before platform-specific configuration.
 - [ ] VERIFY platform detection selects exactly one matching file.
 - [ ] VERIFY Windows loads `profile.d/windows.ps1`.
 - [ ] VERIFY Linux loads `profile.d/linux.ps1`.
-- [ ] VERIFY macOS loads `profile.d/macos.ps1`.
+- [ ] VERIFY macOS loads `profile.d/macOS.ps1`.
 - [ ] VERIFY unsupported or unknown platform conditions are handled safely.
 - [ ] VERIFY missing platform files are reported without preventing shared modules from loading.
 - [ ] VERIFY `HETFSCustom.ps1` loads after shared and platform-specific modules.
@@ -103,11 +103,40 @@ Maintain the existing numbered modular structure under `profile/`.
 - [x] `04-functions.ps1` — general-purpose functions.
 - [x] `05-navigation.ps1` — navigation functionality.
 - [x] `06-git.ps1` — Git integration.
-- [x] `07-psreadline.ps1` — PSReadLine configuration.
-- [x] `08-completions.ps1` — command completion.
-- [x] `09-prompt.ps1` — prompt initialization.
-- [x] `10-docker.ps1` — Docker integration.
-- [x] `11-help.ps1` — profile help and command discovery.
+- [ ] VERIFY `07-psreadline.ps1` — PSReadLine configuration.
+- [ ] VERIFY `08-completions.ps1` — command completion.
+- [ ] VERIFY `09-prompt.ps1` — prompt initialization.
+- [ ] VERIFY `10-eza.ps1` — eza integration.
+- [ ] VERIFY `11-docker.ps1` — Docker integration.
+- [ ] VERIFY `12-bat.ps1` — bat integration.
+- [ ] VERIFY `13-ripgrep.ps1` — ripgrep integration.
+- [ ] VERIFY `14-delta.ps1` — delta integration.
+- [ ] VERIFY `15-fzf.ps1` — fzf integration.
+- [ ] VERIFY `16-zoxide.ps1` — zoxide integration.
+- [ ] VERIFY `17-help.ps1` — profile help and command discovery.
+
+The current module sequence is:
+
+```text
+00-core.ps1
+01-environment.ps1
+02-editor.ps1
+03-aliases.ps1
+04-functions.ps1
+05-navigation.ps1
+06-git.ps1
+07-psreadline.ps1
+08-completions.ps1
+09-prompt.ps1
+10-eza.ps1
+11-docker.ps1
+12-bat.ps1
+13-ripgrep.ps1
+14-delta.ps1
+15-fzf.ps1
+16-zoxide.ps1
+17-help.ps1
+```
 
 The existing module names and responsibilities are the current architecture. Do not replace them with another numbered layout.
 
@@ -115,9 +144,9 @@ The existing module names and responsibilities are the current architecture. Do 
 
 Use `profile.d/` for operating-system-specific configuration.
 
-- [ ] ADD `profile.d/windows.ps1` — Windows-specific configuration.
-- [ ] ADD `profile.d/linux.ps1` — Linux-specific configuration.
-- [ ] ADD `profile.d/macos.ps1` — macOS-specific configuration.
+- [ ] VERIFY `profile.d/windows.ps1` — Windows-specific configuration.
+- [ ] VERIFY `profile.d/linux.ps1` — Linux-specific configuration.
+- [ ] VERIFY `profile.d/macOS.ps1` — macOS-specific configuration.
 - [ ] VERIFY each platform file contains only configuration appropriate to its operating system.
 - [ ] VERIFY exactly one platform file is loaded during startup.
 - [ ] VERIFY platform detection uses PowerShell 7 platform variables.
@@ -127,15 +156,15 @@ Use `profile.d/` for operating-system-specific configuration.
 
 ### Shared module responsibilities
 
-Shared functionality belongs in `profile/`.
+Shared functionality belongs in `profile/`:
 
-- Environment variables and common PATH configuration.
+- Environment variables and common process-level PATH configuration.
 - Editor selection and fallback behavior.
 - Common aliases and utility functions.
 - Navigation and Git workflows.
 - PSReadLine and command completions.
 - Prompt initialization and shared prompt behavior.
-- Docker helpers and optional integration.
+- Optional tool integrations isolated in dedicated modules.
 - Profile help and command discovery.
 
 ### Platform-specific responsibilities
@@ -162,7 +191,7 @@ Shared functionality belongs in `profile/`.
 - [ ] VERIFY Linux-only CLI integrations.
 - [ ] VERIFY no Linux-only commands are loaded on Windows or macOS.
 
-#### macOS — `profile.d/macos.ps1`
+#### macOS — `profile.d/macOS.ps1`
 
 - [ ] VERIFY Homebrew environment initialization.
 - [ ] VERIFY macOS-specific environment variables.
@@ -205,8 +234,8 @@ Shared functionality belongs in `profile/`.
 ### Existing features
 
 - [x] `$script:PwshProfileLoadErrors` — profile load error tracking.
-- [x] `Get-ProfileHelp`.
-- [x] `Find-ProfileCommand`.
+- [ ] VERIFY `Get-ProfileHelp`.
+- [ ] VERIFY `Find-ProfileCommand`.
 
 ### Audit and improvements
 
@@ -359,7 +388,7 @@ For each legacy feature:
 - [ ] VERIFY zoxide add, query, list, and remove commands if retained.
 - [ ] VERIFY database clearing is explicit.
 - [ ] REVIEW zoxide environment variables and user-specific paths.
-- [ ] Document relationship with `zoxide-config.ps1`.
+- [ ] Document relationship with `scripts/config-tools/zoxide-config.ps1`.
 
 ### 5.8 Git workflows
 
@@ -417,8 +446,26 @@ For each legacy feature:
 - [ ] VERIFY Starship initialization occurs only once.
 - [ ] VERIFY prompt initialization does not interfere with diagnostics.
 - [ ] Keep prompt integration in `profile/09-prompt.ps1`.
+- [ ] VERIFY Native PowerShell prompt remains the default when no prompt mode is selected.
+- [ ] VERIFY Starship configuration is copied only when the destination does not already exist.
 
-### 5.12 Help and command discovery
+### 5.12 Optional tool integrations
+
+Keep optional tool integrations isolated in their dedicated modules.
+
+- [ ] VERIFY `profile/10-eza.ps1`.
+- [ ] VERIFY `profile/11-docker.ps1`.
+- [ ] VERIFY `profile/12-bat.ps1`.
+- [ ] VERIFY `profile/13-ripgrep.ps1`.
+- [ ] VERIFY `profile/14-delta.ps1`.
+- [ ] VERIFY `profile/15-fzf.ps1`.
+- [ ] VERIFY `profile/16-zoxide.ps1`.
+- [ ] VERIFY each module detects whether its tool is available.
+- [ ] VERIFY missing tools do not prevent unrelated modules from loading.
+- [ ] VERIFY optional integrations do not duplicate shared functions unnecessarily.
+- [ ] VERIFY tool aliases do not unintentionally shadow essential PowerShell commands.
+
+### 5.13 Help and command discovery
 
 - [ ] VERIFY legacy `Show-Help` capability through the current help system.
 - [ ] VERIFY profile update commands are documented.
@@ -431,7 +478,7 @@ For each legacy feature:
 - [ ] VERIFY external tool integrations are documented.
 - [ ] VERIFY help descriptions match actual behavior.
 - [ ] Remove obsolete or duplicated help entries.
-- [ ] Keep help in `profile/11-help.ps1`.
+- [ ] Keep help in `profile/17-help.ps1`.
 
 ---
 
@@ -451,6 +498,8 @@ For each legacy feature:
 - [ ] VERIFY setup operations are explicit and repeatable.
 - [ ] VERIFY status, warning, and error messages.
 - [ ] VERIFY optional tools are not all forced to install.
+- [ ] VERIFY the Windows developer-tool inventory matches the package declarations.
+- [ ] VERIFY tools installed by dedicated scripts are not counted in the main setup inventory.
 
 ### `setprofile.ps1`
 
@@ -465,6 +514,8 @@ For each legacy feature:
 - [x] Support safe repeated installation.
 - [x] Refuse to silently overwrite user-owned or modified files.
 - [ ] VERIFY all behavior against the current local script.
+- [ ] VERIFY deployment of `profile.d/` and its platform files.
+- [ ] VERIFY ownership tracking includes all managed runtime files.
 
 ### `uninstall.ps1`
 
@@ -484,19 +535,37 @@ For each legacy feature:
 
 ---
 
-## 7. Tool Configuration
+## 7. Tool Configuration and Installation
 
-Maintain independent configuration scripts under `scripts/toots-config/`.
+### Configuration scripts
 
-- [ ] VERIFY bat configuration.
-- [ ] VERIFY eza configuration.
-- [ ] VERIFY fzf configuration.
-- [ ] VERIFY Git configuration.
-- [ ] VERIFY Starship configuration.
-- [ ] VERIFY tldr configuration.
-- [ ] VERIFY Windows Terminal configuration.
-- [ ] VERIFY yt-dlp configuration.
-- [ ] VERIFY zoxide configuration.
+Maintain independent configuration scripts under `scripts/config-tools/`.
+
+- [ ] VERIFY `bat-config.ps1`.
+- [ ] VERIFY `duckdb-config.ps1`.
+- [ ] VERIFY `eza-config.ps1`.
+- [ ] VERIFY `fzf-config.ps1`.
+- [ ] VERIFY `git-config.ps1`.
+- [ ] VERIFY `PowerShell-native.ps1`.
+- [ ] VERIFY `starship-config.ps1`.
+- [ ] VERIFY `tldr-config.ps1`.
+- [ ] VERIFY `win-terminal-cfg.ps1`.
+- [ ] VERIFY Yazi terminal integration scripts.
+- [ ] VERIFY `yt-dlp-config.ps1`.
+- [ ] VERIFY `zoxide-config.ps1`.
+
+### Installation scripts
+
+Maintain dedicated installation and setup scripts under `scripts/install-tools/`.
+
+- [ ] VERIFY `bat-setup.ps1`.
+- [ ] VERIFY `eza-setup.ps1`.
+- [ ] VERIFY `fzf-setup.ps1`.
+- [ ] VERIFY `nerd-fonts-install.ps1`.
+- [ ] VERIFY `usvg-win-64-install.ps1`.
+- [ ] VERIFY `yazi-alt-install.ps1`.
+- [ ] VERIFY `yazi-dependencies-instal.ps1`.
+- [ ] VERIFY `yazi-plugins-install.ps1`.
 
 ### Tool configuration standards
 
@@ -509,6 +578,8 @@ Maintain independent configuration scripts under `scripts/toots-config/`.
 - [ ] Keep tool configuration separate from startup.
 - [ ] VERIFY missing tools are handled gracefully.
 - [ ] VERIFY scripts can be run independently.
+- [ ] VERIFY installation scripts do not silently overwrite user-owned configuration.
+- [ ] VERIFY tool installation and configuration are documented as separate operations.
 
 ### Legacy integrations
 
@@ -523,11 +594,6 @@ Maintain independent configuration scripts under `scripts/toots-config/`.
 - [ ] VERIFY fzf does not prevent unrelated modules from loading.
 - [ ] Keep all external integrations optional.
 
-### Directory naming
-
-- [ ] Decide whether `scripts/toots-config/` should remain or be renamed to `scripts/tools-config/`.
-- [ ] If renamed, update every script and documentation reference consistently.
-
 ---
 
 ## 8. Starship Configuration
@@ -540,6 +606,7 @@ Maintain independent configuration scripts under `scripts/toots-config/`.
 - [ ] VERIFY user-owned settings are preserved where appropriate.
 - [ ] VERIFY integration with `profile/09-prompt.ps1`.
 - [ ] VERIFY fallback prompt when Starship is unavailable.
+- [ ] VERIFY configuration is copied only when the destination does not already exist.
 
 ---
 
@@ -564,9 +631,17 @@ Maintain independent configuration scripts under `scripts/toots-config/`.
 - [ ] Document managed versus user-owned files.
 - [ ] Document startup versus maintenance operations.
 - [ ] Document legacy features retained, redesigned, or removed.
-- [ ] Document the shared `profile/` and platform-specific `profile.d/` responsibilities.
+- [ ] Document shared `profile/` and platform-specific `profile.d/` responsibilities.
 - [ ] Document platform detection and module selection.
-- [ ] Document the custom profile loading order.
+- [ ] Document personal customization loading order.
+
+### Roadmap and TODO
+
+- [ ] Keep `docs/roadmap.md` focused on milestones and completion criteria.
+- [ ] Keep `docs/TODO.md` focused on actionable tasks.
+- [ ] Keep `docs/pwsh-config-plan.md` focused on the broader project plan.
+- [ ] Remove completed items from the active TODO list.
+- [ ] Separate unresolved decisions from implementation tasks.
 
 ### Tool documentation
 
@@ -575,6 +650,7 @@ Maintain independent configuration scripts under `scripts/toots-config/`.
 - [ ] VERIFY installation and configuration commands.
 - [ ] Remove obsolete instructions.
 - [ ] Document bat, eza, fzf, Starship, and zoxide integrations.
+- [ ] Keep the main `setup.ps1` inventory separate from dedicated installers.
 
 ### Customization
 
@@ -584,14 +660,6 @@ Maintain independent configuration scripts under `scripts/toots-config/`.
 - [ ] Document preservation during updates and uninstallation.
 - [ ] Document editor, prompt, aliases, functions, and update customization.
 - [ ] Document how to add platform-specific preferences without modifying managed modules.
-
-### Maintenance
-
-- [ ] Review `docs/TODO.md` periodically.
-- [ ] Remove completed items.
-- [ ] Separate unresolved decisions from implementation tasks.
-- [ ] Keep documentation synchronized with behavior.
-- [ ] Maintain a legacy feature migration record until audit completion.
 
 ---
 

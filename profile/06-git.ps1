@@ -5,19 +5,21 @@
     Provides convenient Git functions for PowerShell.
 
 .DESCRIPTION
-    Defines lightweight Git command shortcuts while preserving the
-    native Git executable's behavior and output.
+    Defines lightweight Git command shortcuts while preserving
+    the native Git executable's behavior and output.
 
     Git must be installed and available on PATH.
 
-    This module does not:
-      - Modify Git configuration.
-      - Automatically stage or commit changes.
-      - Automatically push or pull repositories.
-      - Delete branches or rewrite Git history.
+    Design principles:
+      - Preserve existing commands and user-defined functions.
+      - Register shortcuts only when their names are available.
+      - Pass arguments directly to Git.
+      - Preserve Git output and exit-code behavior.
+      - Do not modify Git configuration.
+      - Do not automatically stage or commit changes.
+      - Do not automatically push or pull repositories.
+      - Do not delete branches or rewrite Git history.
 #>
-
-Set-StrictMode -Version Latest
 
 # ============================================================
 # Git Availability
@@ -26,6 +28,28 @@ Set-StrictMode -Version Latest
 if (-not (Test-ProfileCommand -Name git)) {
     Write-Warning 'Git was not found. Git profile functions were not loaded.'
     return
+}
+
+# ============================================================
+# Internal Git Invocation Helper
+# ============================================================
+
+if (-not (Get-Command -Name Invoke-PwshConfigGit -ErrorAction SilentlyContinue)) {
+    function Invoke-PwshConfigGit {
+        <#
+        .SYNOPSIS
+            Invokes the native Git executable with supplied arguments.
+        #>
+
+        [CmdletBinding()]
+        param(
+            [Parameter(Mandatory)]
+            [ValidateNotNull()]
+            [string[]]$Arguments
+        )
+
+        & git @Arguments
+    }
 }
 
 # ============================================================
@@ -39,16 +63,13 @@ if (-not (Get-Command -Name Get-PwshConfigGitRoot -ErrorAction SilentlyContinue)
             Gets the root directory of the current Git repository.
 
         .DESCRIPTION
-            Validates the current PowerShell location and asks Git to
-            resolve the repository root.
+            Validates the current PowerShell location and asks Git
+            to resolve the repository root.
 
         .OUTPUTS
             System.String
-
-        .NOTES
-            Throws an informative error when the current location is
-            outside a Git repository.
         #>
+
         [CmdletBinding()]
         [OutputType([string])]
         param()
@@ -87,16 +108,17 @@ if (-not (Get-Command -Name gst -ErrorAction SilentlyContinue)) {
     function gst {
         <#
         .SYNOPSIS
-            Display Git repository status.
+            Displays Git repository status.
 
         .DESCRIPTION
             Passes additional arguments directly to git status.
         #>
-        [CmdletBinding()]
-        param()
+
+        $GitArguments = @('status') + @($args)
 
         [void](Get-PwshConfigGitRoot)
-        & git status @args
+
+        Invoke-PwshConfigGit -Arguments $GitArguments
     }
 }
 
@@ -108,16 +130,17 @@ if (-not (Get-Command -Name gbr -ErrorAction SilentlyContinue)) {
     function gbr {
         <#
         .SYNOPSIS
-            List or manage Git branches.
+            Lists or manages Git branches.
 
         .DESCRIPTION
             Passes additional arguments directly to git branch.
         #>
-        [CmdletBinding()]
-        param()
+
+        $GitArguments = @('branch') + @($args)
 
         [void](Get-PwshConfigGitRoot)
-        & git branch @args
+
+        Invoke-PwshConfigGit -Arguments $GitArguments
     }
 }
 
@@ -129,13 +152,23 @@ if (-not (Get-Command -Name glog -ErrorAction SilentlyContinue)) {
     function glog {
         <#
         .SYNOPSIS
-            Display a concise Git commit history.
+            Displays a concise Git commit history.
+
+        .DESCRIPTION
+            Shows the latest 15 commits by default.
+            Additional arguments are passed directly to git log.
         #>
-        [CmdletBinding()]
-        param()
+
+        $GitArguments = @(
+            'log'
+            '--oneline'
+            '--decorate'
+            '-15'
+        ) + @($args)
 
         [void](Get-PwshConfigGitRoot)
-        & git log --oneline --decorate -15 @args
+
+        Invoke-PwshConfigGit -Arguments $GitArguments
     }
 }
 
@@ -147,16 +180,17 @@ if (-not (Get-Command -Name gdiff -ErrorAction SilentlyContinue)) {
     function gdiff {
         <#
         .SYNOPSIS
-            Display unstaged Git changes.
+            Displays unstaged Git changes.
 
         .DESCRIPTION
             Passes additional arguments directly to git diff.
         #>
-        [CmdletBinding()]
-        param()
+
+        $GitArguments = @('diff') + @($args)
 
         [void](Get-PwshConfigGitRoot)
-        & git diff @args
+
+        Invoke-PwshConfigGit -Arguments $GitArguments
     }
 }
 
@@ -164,17 +198,18 @@ if (-not (Get-Command -Name gds -ErrorAction SilentlyContinue)) {
     function gds {
         <#
         .SYNOPSIS
-            Display staged Git changes.
+            Displays staged Git changes.
 
         .DESCRIPTION
             Uses git diff --cached to display changes in the index.
             Passes additional arguments directly to git diff.
         #>
-        [CmdletBinding()]
-        param()
+
+        $GitArguments = @('diff', '--cached') + @($args)
 
         [void](Get-PwshConfigGitRoot)
-        & git diff --cached @args
+
+        Invoke-PwshConfigGit -Arguments $GitArguments
     }
 }
 
@@ -186,10 +221,8 @@ if (-not (Get-Command -Name groot -ErrorAction SilentlyContinue)) {
     function groot {
         <#
         .SYNOPSIS
-            Navigate to the root of the current Git repository.
+            Navigates to the root of the current Git repository.
         #>
-        [CmdletBinding()]
-        param()
 
         $RepositoryRoot = Get-PwshConfigGitRoot
 

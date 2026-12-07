@@ -5,28 +5,24 @@
     Installs or updates the modular PowerShell profile runtime.
 
 .DESCRIPTION
-    Deploys managed profile files to:
+    Deploys the managed profile runtime to:
+
         <current-host profile directory>\pwsh-config
 
-    Installs a stable loader at $PROFILE. The loader resolves the
-    runtime relative to its own directory.
+    Installs a stable loader at the current-host $PROFILE path.
 
-    Managed source scripts are parser-checked before deployment.
-    A SHA-256 manifest tracks installed managed files.
+    The installer:
+      - Parser-checks managed PowerShell source files.
+      - Deploys shared profile modules and platform extensions.
+      - Tracks managed files with a SHA-256 manifest.
+      - Refuses to overwrite modified or untracked managed files.
+      - Backs up existing managed files and the current-host profile.
+      - Preserves user customizations appended to the stable loader.
+      - Rolls back committed files if deployment verification fails.
+      - Preserves HETFSCustom.ps1, Modules, Scripts, and unrelated files.
 
-    Modified or untracked managed files are not overwritten.
-
-    Existing managed files and the current-host profile are backed up.
-    Deployment is rolled back if a commit operation fails.
-
-    An existing stable loader followed by user customizations is
-    recognized and preserved. The installer does not overwrite
-    custom profile content.
-
-    HETFSCustom.ps1, Modules, Scripts, and unrelated files are preserved.
-
-    Profile startup remains offline. Run this script explicitly
-    to install or update the profile.
+    This script must be run explicitly. Profile startup does not install
+    or update anything.
 
 .NOTES
     Project: https://github.com/hetfs/pwsh-config
@@ -56,14 +52,13 @@ if ([string]::IsNullOrWhiteSpace($ProfileDirectory)) {
     throw 'Unable to determine the current-host profile directory.'
 }
 
-$SourceEntryPoint = Join-Path -Path $ProjectRoot -ChildPath 'Microsoft.PowerShell_profile.ps1'
-$SourceProfileDirectory = Join-Path -Path $ProjectRoot -ChildPath 'profile'
+$RuntimeDirectory = Join-Path $ProfileDirectory 'pwsh-config'
+$ManifestPath = Join-Path $RuntimeDirectory '.pwsh-config-manifest.json'
 
-$RuntimeDirectory = Join-Path -Path $ProfileDirectory -ChildPath 'pwsh-config'
-$ManifestPath = Join-Path -Path $RuntimeDirectory -ChildPath '.pwsh-config-manifest.json'
-
+# Keep this inventory synchronized with the repository structure.
 $ManagedRelativePaths = @(
     'Microsoft.PowerShell_profile.ps1'
+
     'profile\00-core.ps1'
     'profile\01-environment.ps1'
     'profile\02-editor.ps1'
@@ -74,9 +69,26 @@ $ManagedRelativePaths = @(
     'profile\07-psreadline.ps1'
     'profile\08-completions.ps1'
     'profile\09-prompt.ps1'
-    'profile\10-docker.ps1'
-    'profile\11-help.ps1'
+    'profile\10-eza.ps1'
+    'profile\11-docker.ps1'
+    'profile\12-bat.ps1'
+    'profile\13-ripgrep.ps1'
+    'profile\14-delta.ps1'
+    'profile\15-fzf.ps1'
+    'profile\16-zoxide.ps1'
+    'profile\17-help.ps1'
+
+    'profile.d\windows.ps1'
+    'profile.d\linux.ps1'
+    'profile.d\macOS.ps1'
 )
+
+$PathComparison = if ($IsWindows) {
+    [System.StringComparison]::OrdinalIgnoreCase
+}
+else {
+    [System.StringComparison]::Ordinal
+}
 
 # ============================================================
 # Helper Functions
@@ -89,28 +101,7 @@ function Get-FileSha256 {
         [string]$Path
     )
 
-    (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
-}
-
-function Get-UniqueBackupDirectory {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)]
-        [string]$ParentPath
-    )
-
-    $Timestamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-    $Candidate = Join-Path -Path $ParentPath -ChildPath "pwsh-config.backup.$Timestamp"
-
-    while (Test-Path -LiteralPath $Candidate) {
-        $Candidate = Join-Path -Path $ParentPath -ChildPath (
-            'pwsh-config.backup.{0}.{1}' -f
-            $Timestamp,
-            [guid]::NewGuid().ToString('N')
-        )
-    }
-
-    $Candidate
+    (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToUpperInvariant()
 }
 
 function ConvertTo-NormalizedText {
@@ -159,8 +150,8 @@ function Test-ProfileHasStableLoaderPrefix {
         [string]$StableLoader
     )
 
-    $NormalizedContent = ConvertTo-NormalizedText -Text $Content
-    $NormalizedLoader = ConvertTo-NormalizedText -Text $StableLoader
+    $NormalizedContent = ConvertTo-NormalizedText $Content
+    $NormalizedLoader = ConvertTo-NormalizedText $StableLoader
 
     if ([string]::Equals(
         $NormalizedContent,
@@ -172,95 +163,31 @@ function Test-ProfileHasStableLoaderPrefix {
 
     $ExpectedPrefix = $NormalizedLoader + "`n"
 
-    return $NormalizedContent.StartsWith(
+    $NormalizedContent.StartsWith(
         $ExpectedPrefix,
         [System.StringComparison]::Ordinal
     )
 }
 
-function Test-PathIsWithinDirectory {
+function Get-UniqueBackupDirectory {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
-        [string]$ParentPath,
-
-        [Parameter(Mandatory)]
-        [string]$ChildPath
+        [string]$ParentPath
     )
 
-    $ParentFull = [System.IO.Path]::GetFullPath($ParentPath).TrimEnd(
-        [System.IO.Path]::DirectorySeparatorChar,
-        [System.IO.Path]::AltDirectorySeparatorChar
-    )
+    $Timestamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    $Candidate = Join-Path $ParentPath "pwsh-config.backup.$Timestamp"
 
-    $ChildFull = [System.IO.Path]::GetFullPath($ChildPath)
-    $Prefix = $ParentFull + [System.IO.Path]::DirectorySeparatorChar
-
-    $ChildFull.StartsWith(
-        $Prefix,
-        [System.StringComparison]::OrdinalIgnoreCase
-    )
-}
-
-function Test-RecognizedManagedLoader {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)]
-        [string]$Content
-    )
-
-    $Normalized = ConvertTo-NormalizedText -Text $Content
-
-    if ($Normalized -notmatch '(?m)^# Managed by hetfs/pwsh-config$') {
-        return $false
+    while (Test-Path -LiteralPath $Candidate) {
+        $Candidate = Join-Path $ParentPath (
+            'pwsh-config.backup.{0}.{1}' -f
+            $Timestamp,
+            [guid]::NewGuid().ToString('N')
+        )
     }
 
-    if ($Normalized -notmatch '(?m)^# https://github\.com/hetfs/pwsh-config$') {
-        return $false
-    }
-
-    if ($Normalized -notmatch '(?m)^\s*\$ProfileEntryPoint\s*=\s*Join-Path\b') {
-        return $false
-    }
-
-    if ($Normalized -notmatch '(?m)^\s*\.\s*\$ProfileEntryPoint\s*$') {
-        return $false
-    }
-
-    # Permit only known loader statements, comments, and blank lines.
-    # Customizations are handled separately by prefix recognition.
-    $Lines = $Normalized -split "`n"
-
-    foreach ($Line in $Lines) {
-        $Trimmed = $Line.Trim()
-
-        if ([string]::IsNullOrWhiteSpace($Trimmed)) {
-            continue
-        }
-
-        if ($Trimmed.StartsWith('#')) {
-            continue
-        }
-
-        $AllowedLine =
-            $Trimmed -match '^#Requires -Version 7\.0$' -or
-            $Trimmed -match '^\$Profile(Runtime|Project)Root\s*=\s*Join-Path\b' -or
-            $Trimmed -match '^\$ProfileProjectRoot\s*=\s*[''"].*[''"]$' -or
-            $Trimmed -match '^\$ProfileEntryPoint\s*=\s*Join-Path\b' -or
-            $Trimmed -match '^if\s*\(-not\s*\(Test-Path\b' -or
-            $Trimmed -match '^\}\s*$' -or
-            $Trimmed -match '^Write-Warning\b' -or
-            $Trimmed -match '^return\s*$' -or
-            $Trimmed -match '^\.\s*\$ProfileEntryPoint\s*$' -or
-            $Trimmed -match '^-ChildPath\s+[''"]Microsoft\.PowerShell_profile\.ps1[''"]$' -or
-            $Trimmed -match '^-ChildPath\s+[''"]pwsh-config[''"]$'
-
-        if (-not $AllowedLine) {
-            return $false
-        }
-    }
-
-    return $true
+    $Candidate
 }
 
 function Write-AtomicTextFile {
@@ -276,7 +203,7 @@ function Write-AtomicTextFile {
     $Parent = Split-Path -Path $Path -Parent
     New-Item -Path $Parent -ItemType Directory -Force | Out-Null
 
-    $TemporaryPath = Join-Path -Path $Parent -ChildPath (
+    $TemporaryPath = Join-Path $Parent (
         '.{0}.{1}.tmp' -f
         [System.IO.Path]::GetFileName($Path),
         [guid]::NewGuid().ToString('N')
@@ -303,38 +230,192 @@ function Write-AtomicTextFile {
     }
 }
 
-function Test-ManifestContainsPath {
+function Write-AtomicFileFromSource {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
-        [System.Collections.IDictionary]$Files,
+        [string]$SourcePath,
 
+        [Parameter(Mandatory)]
+        [string]$DestinationPath
+    )
+
+    $Parent = Split-Path -Path $DestinationPath -Parent
+    New-Item -Path $Parent -ItemType Directory -Force | Out-Null
+
+    $TemporaryPath = Join-Path $Parent (
+        '.{0}.{1}.tmp' -f
+        [System.IO.Path]::GetFileName($DestinationPath),
+        [guid]::NewGuid().ToString('N')
+    )
+
+    try {
+        [System.IO.File]::Copy($SourcePath, $TemporaryPath, $true)
+
+        if (Test-Path -LiteralPath $DestinationPath -PathType Leaf) {
+            [System.IO.File]::Move($TemporaryPath, $DestinationPath, $true)
+        }
+        else {
+            [System.IO.File]::Move($TemporaryPath, $DestinationPath)
+        }
+    }
+    finally {
+        if (Test-Path -LiteralPath $TemporaryPath -PathType Leaf) {
+            Remove-Item -LiteralPath $TemporaryPath -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+function Test-ManagedRelativePath {
+    [CmdletBinding()]
+    param(
         [Parameter(Mandatory)]
         [string]$RelativePath
     )
 
-    return $Files.Contains($RelativePath)
+    if ([string]::IsNullOrWhiteSpace($RelativePath)) {
+        return $false
+    }
+
+    if ([System.IO.Path]::IsPathRooted($RelativePath)) {
+        return $false
+    }
+
+    if ($RelativePath -match '(^|[\\/])\.\.([\\/]|$)') {
+        return $false
+    }
+
+    if ($RelativePath -match '^[\\/]' -or $RelativePath -match '^[A-Za-z]:') {
+        return $false
+    }
+
+    return $RelativePath -in $ManagedRelativePaths
+}
+
+function Test-ManifestHash {
+    [CmdletBinding()]
+    param(
+        [AllowNull()]
+        [string]$Hash
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Hash)) {
+        return $false
+    }
+
+    return $Hash -match '^[A-Fa-f0-9]{64}$'
+}
+
+function Get-FileSnapshot {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Path
+    )
+
+    if (Test-Path -LiteralPath $Path) {
+        $Item = Get-Item -LiteralPath $Path -Force
+
+        if ($Item.PSIsContainer) {
+            throw "Expected a file but found a directory: $Path"
+        }
+
+        if ($Item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+            throw "Refusing to manage a reparse-point destination: $Path"
+        }
+
+        return [pscustomobject]@{
+            Exists = $true
+            Hash   = Get-FileSha256 $Path
+        }
+    }
+
+    return [pscustomobject]@{
+        Exists = $false
+        Hash   = $null
+    }
+}
+
+function Test-SnapshotUnchanged {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Path,
+
+        [Parameter(Mandatory)]
+        [psobject]$Snapshot
+    )
+
+    $Current = Get-FileSnapshot $Path
+
+    if ($Current.Exists -ne $Snapshot.Exists) {
+        return $false
+    }
+
+    if (-not $Snapshot.Exists) {
+        return $true
+    }
+
+    return [string]::Equals(
+        [string]$Current.Hash,
+        [string]$Snapshot.Hash,
+        [System.StringComparison]::OrdinalIgnoreCase
+    )
+}
+
+function Restore-FileFromBackup {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$BackupPath,
+
+        [Parameter(Mandatory)]
+        [string]$DestinationPath
+    )
+
+    $Parent = Split-Path -Path $DestinationPath -Parent
+    New-Item -Path $Parent -ItemType Directory -Force | Out-Null
+
+    $TemporaryPath = Join-Path $Parent (
+        '.{0}.{1}.rollback' -f
+        [System.IO.Path]::GetFileName($DestinationPath),
+        [guid]::NewGuid().ToString('N')
+    )
+
+    try {
+        [System.IO.File]::Copy($BackupPath, $TemporaryPath, $true)
+
+        if (Test-Path -LiteralPath $DestinationPath -PathType Leaf) {
+            [System.IO.File]::Move($TemporaryPath, $DestinationPath, $true)
+        }
+        else {
+            [System.IO.File]::Move($TemporaryPath, $DestinationPath)
+        }
+    }
+    finally {
+        if (Test-Path -LiteralPath $TemporaryPath -PathType Leaf) {
+            Remove-Item -LiteralPath $TemporaryPath -Force -ErrorAction SilentlyContinue
+        }
+    }
 }
 
 # ============================================================
-# Validate Source Before Changing the Installation
+# Validate Source Files
 # ============================================================
 
-if (-not (Test-Path -LiteralPath $SourceEntryPoint -PathType Leaf)) {
-    throw "Required managed source file is missing: $SourceEntryPoint"
-}
+$SourceHashes = @{}
 
-if (-not (Test-Path -LiteralPath $SourceProfileDirectory -PathType Container)) {
-    throw "Required profile source directory is missing: $SourceProfileDirectory"
-}
+foreach ($RelativePath in $ManagedRelativePaths) {
+    $SourceFile = Join-Path $ProjectRoot $RelativePath
 
-$SourceFiles = foreach ($RelativePath in $ManagedRelativePaths) {
-    Join-Path -Path $ProjectRoot -ChildPath $RelativePath
-}
-
-foreach ($SourceFile in $SourceFiles) {
     if (-not (Test-Path -LiteralPath $SourceFile -PathType Leaf)) {
         throw "Required managed source file is missing: $SourceFile"
+    }
+
+    $SourceItem = Get-Item -LiteralPath $SourceFile -Force
+
+    if ($SourceItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+        throw "Refusing to deploy a source reparse point: $SourceFile"
     }
 
     $ParseTokens = $null
@@ -362,6 +443,22 @@ File: $SourceFile
 $($ErrorText -join [Environment]::NewLine)
 "@
     }
+
+    $SourceHashes[$RelativePath] = Get-FileSha256 $SourceFile
+}
+
+$LoaderContent = Get-StableLoaderContent
+$LoaderTokens = $null
+$LoaderErrors = $null
+
+[System.Management.Automation.Language.Parser]::ParseInput(
+    $LoaderContent,
+    [ref]$LoaderTokens,
+    [ref]$LoaderErrors
+) | Out-Null
+
+if ($LoaderErrors.Count -gt 0) {
+    throw 'The generated stable profile loader contains syntax errors.'
 }
 
 # ============================================================
@@ -370,14 +467,15 @@ $($ErrorText -join [Environment]::NewLine)
 
 $RuntimeExists = Test-Path -LiteralPath $RuntimeDirectory -PathType Container
 $ManifestExists = Test-Path -LiteralPath $ManifestPath -PathType Leaf
+
 $OldManifest = $null
+$OldManifestFiles = @{}
 
 if ($RuntimeExists -and -not $ManifestExists) {
     throw @"
-The runtime directory already exists but has no ownership manifest.
+The runtime directory exists but has no ownership manifest.
 
-To avoid overwriting unknown files, installation stopped without
-changing anything.
+To avoid overwriting unknown files, installation stopped.
 
 Runtime: $RuntimeDirectory
 "@
@@ -392,35 +490,55 @@ if ($ManifestExists) {
         throw "The installation manifest is unreadable: $ManifestPath"
     }
 
-    if ($OldManifest.Project -ne 'hetfs/pwsh-config' -or
-        -not ($OldManifest.Files -is [System.Collections.IDictionary])) {
+    if ($OldManifest -isnot [System.Collections.IDictionary]) {
+        throw "The installation manifest root is invalid: $ManifestPath"
+    }
+
+    if ($OldManifest.Project -ne 'hetfs/pwsh-config') {
         throw "The installation manifest is not recognized: $ManifestPath"
+    }
+
+    if ($OldManifest.Version -ne 1) {
+        throw "Unsupported manifest version: $($OldManifest.Version)"
+    }
+
+    if ($OldManifest.Files -isnot [System.Collections.IDictionary]) {
+        throw "The manifest Files entry is invalid: $ManifestPath"
     }
 
     foreach ($ManifestKey in $OldManifest.Files.Keys) {
         $RelativePath = [string]$ManifestKey
+        $RecordedHash = [string]$OldManifest.Files[$RelativePath]
 
-        if ($RelativePath -notin $ManagedRelativePaths) {
-            throw "The manifest contains an unexpected managed path: $RelativePath"
+     if (-not (Test-ManagedRelativePath $RelativePath)) {
+     throw "The manifest contains an unexpected path: $RelativePath"
+     }
+        if (-not (Test-ManifestHash $RecordedHash)) {
+            throw "The manifest contains an invalid SHA-256 value: $RelativePath"
         }
 
-        if ([System.IO.Path]::IsPathRooted($RelativePath) -or
-            ($RelativePath -split '[\\/]' | Where-Object { $_ -eq '..' })) {
-            throw "The manifest contains an unsafe path: $RelativePath"
+        $OldManifestFiles[$RelativePath] = $RecordedHash.ToUpperInvariant()
+
+        $InstalledFile = Join-Path $RuntimeDirectory $RelativePath
+
+        if (-not (Test-Path -LiteralPath $InstalledFile)) {
+            continue
         }
 
-        $InstalledFile = Join-Path -Path $RuntimeDirectory -ChildPath $RelativePath
+        $InstalledItem = Get-Item -LiteralPath $InstalledFile -Force
 
-        if (-not (Test-PathIsWithinDirectory -ParentPath $RuntimeDirectory -ChildPath $InstalledFile)) {
-            throw "The manifest path escapes the runtime directory: $RelativePath"
+        if ($InstalledItem.PSIsContainer) {
+            throw "A managed file path is occupied by a directory: $InstalledFile"
         }
 
-        if (Test-Path -LiteralPath $InstalledFile -PathType Leaf) {
-            $ActualHash = Get-FileSha256 -Path $InstalledFile
-            $RecordedHash = [string]$OldManifest.Files[$RelativePath]
+        if ($InstalledItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+            throw "Refusing to manage a reparse-point runtime file: $InstalledFile"
+        }
 
-            if ($ActualHash -ne $RecordedHash) {
-                throw @"
+        $ActualHash = Get-FileSha256 $InstalledFile
+
+        if ($ActualHash -ne $RecordedHash.ToUpperInvariant()) {
+            throw @"
 A managed runtime file has changed since the previous installation.
 
 The installer will not overwrite it automatically.
@@ -430,40 +548,39 @@ File: $InstalledFile
 Save your changes elsewhere or restore the managed file, then run
 the installer again.
 "@
-            }
         }
     }
 }
 
 # ============================================================
-# Inspect Existing Profile Loader
+# Inspect Existing Current-Host Profile
 # ============================================================
 
-$LoaderContent = Get-StableLoaderContent
-$LoaderNormalized = ConvertTo-NormalizedText -Text $LoaderContent
-
 $ProfileExists = Test-Path -LiteralPath $ProfilePath -PathType Leaf
-$ExistingProfileContent = $null
-
-$LoaderIsExact = $false
-$LoaderIsRecognizedLegacy = $false
 $PreserveExistingLoader = $false
+$LoaderIsExact = $false
 
 if ($ProfileExists) {
+    $ProfileItem = Get-Item -LiteralPath $ProfilePath -Force
+
+    if ($ProfileItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+        throw "Refusing to replace a reparse-point profile: $ProfilePath"
+    }
+
     $ExistingProfileContent = Get-Content -LiteralPath $ProfilePath -Raw
-    $ExistingNormalized = ConvertTo-NormalizedText -Text $ExistingProfileContent
+    $NormalizedExisting = ConvertTo-NormalizedText $ExistingProfileContent
+    $NormalizedLoader = ConvertTo-NormalizedText $LoaderContent
 
     if ([string]::Equals(
-        $ExistingNormalized,
-        $LoaderNormalized,
+        $NormalizedExisting,
+        $NormalizedLoader,
         [System.StringComparison]::Ordinal
     )) {
         $LoaderIsExact = $true
     }
-    elseif (
-        Test-ProfileHasStableLoaderPrefix `
-            -Content $ExistingProfileContent `
-            -StableLoader $LoaderContent
+    elseif (Test-ProfileHasStableLoaderPrefix `
+        -Content $ExistingProfileContent `
+        -StableLoader $LoaderContent
     ) {
         $LoaderIsExact = $true
         $PreserveExistingLoader = $true
@@ -471,82 +588,53 @@ if ($ProfileExists) {
         Write-Host 'Recognized stable loader with user customizations; preserving profile.' `
             -ForegroundColor Cyan
     }
-    elseif (
-        Test-RecognizedManagedLoader -Content $ExistingProfileContent
-    ) {
-        $LoaderIsRecognizedLegacy = $true
-    }
     else {
-        $HasManagedMarker = $ExistingProfileContent -match '(?m)^# Managed by hetfs/pwsh-config$'
-
-        if ($HasManagedMarker) {
-            throw @"
-The current-host profile contains the project-managed marker,
-but it is not a recognized managed loader.
-
-It may contain custom commands or user modifications.
-The installer will not replace it automatically.
-
-No files were changed.
-
-Profile: $ProfilePath
-"@
-        }
-
         throw @"
-The current-host profile already exists but is not a recognized
-pwsh-config loader.
+The current-host profile already exists but is not the recognized
+pwsh-config stable loader.
 
 To protect your existing profile, the installer will not replace it.
 
 Profile: $ProfilePath
-
-Back up your existing profile and configure it to load the managed
-runtime or HETFSCustom.ps1 as appropriate, then run the installer again.
 "@
     }
 }
+
 # ============================================================
 # Determine Whether an Update Is Required
 # ============================================================
-
-$SourceHashes = @{}
-
-foreach ($RelativePath in $ManagedRelativePaths) {
-    $SourceFile = Join-Path -Path $ProjectRoot -ChildPath $RelativePath
-    $SourceHashes[$RelativePath] = Get-FileSha256 -Path $SourceFile
-}
 
 $RuntimeMatchesSource = $RuntimeExists -and $ManifestExists
 
 if ($RuntimeMatchesSource) {
     foreach ($RelativePath in $ManagedRelativePaths) {
-        $InstalledFile = Join-Path -Path $RuntimeDirectory -ChildPath $RelativePath
+        $InstalledFile = Join-Path $RuntimeDirectory $RelativePath
 
         if (-not (Test-Path -LiteralPath $InstalledFile -PathType Leaf)) {
             $RuntimeMatchesSource = $false
             break
         }
 
-        if (-not (Test-ManifestContainsPath -Files $OldManifest.Files -RelativePath $RelativePath)) {
+        if (-not $OldManifestFiles.ContainsKey($RelativePath)) {
             $RuntimeMatchesSource = $false
             break
         }
 
-        if ([string]$OldManifest.Files[$RelativePath] -ne $SourceHashes[$RelativePath]) {
+        if ($OldManifestFiles[$RelativePath] -ne $SourceHashes[$RelativePath]) {
             $RuntimeMatchesSource = $false
             break
         }
 
-        if ((Get-FileSha256 -Path $InstalledFile) -ne $SourceHashes[$RelativePath]) {
+        if ((Get-FileSha256 $InstalledFile) -ne $SourceHashes[$RelativePath]) {
             $RuntimeMatchesSource = $false
             break
         }
     }
 }
 
-if (($LoaderIsExact -or $LoaderIsRecognizedLegacy) -and $RuntimeMatchesSource) {
-    Write-Host 'The PowerShell profile runtime is already up to date.' -ForegroundColor Green
+if ($LoaderIsExact -and $RuntimeMatchesSource) {
+    Write-Host 'The PowerShell profile runtime is already up to date.' `
+        -ForegroundColor Green
     Write-Host "Loader:  $ProfilePath"
     Write-Host "Runtime: $RuntimeDirectory"
     return
@@ -564,112 +652,107 @@ if (-not $PSCmdlet.ShouldProcess($ProfilePath, $Operation)) {
 }
 
 # ============================================================
-# Recheck Profile Destination
+# Snapshot Destinations
 # ============================================================
 
-if ((Test-Path -LiteralPath $ProfilePath -PathType Leaf) -ne $ProfileExists) {
-    throw 'The profile destination changed during inspection. Run the installer again.'
+$DestinationSnapshots = @{}
+
+$DestinationSnapshots[$ProfilePath] = Get-FileSnapshot $ProfilePath
+$DestinationSnapshots[$ManifestPath] = Get-FileSnapshot $ManifestPath
+
+foreach ($RelativePath in $ManagedRelativePaths) {
+    $DestinationFile = Join-Path $RuntimeDirectory $RelativePath
+    $DestinationSnapshots[$DestinationFile] = Get-FileSnapshot $DestinationFile
 }
 
-if ($ProfileExists) {
-    $RecheckedContent = Get-Content -LiteralPath $ProfilePath -Raw
+# Existing runtime files must be owned by the previous manifest.
+foreach ($RelativePath in $ManagedRelativePaths) {
+    $DestinationFile = Join-Path $RuntimeDirectory $RelativePath
 
-    if (-not [string]::Equals(
-        $RecheckedContent,
-        $ExistingProfileContent,
-        [System.StringComparison]::Ordinal
-    )) {
-        throw 'The profile changed during inspection. No files were installed.'
+    if (-not (Test-Path -LiteralPath $DestinationFile)) {
+        continue
+    }
+
+    if (-not $OldManifestFiles.ContainsKey($RelativePath)) {
+        throw "Refusing to replace an unmanaged runtime file: $DestinationFile"
     }
 }
 
 # ============================================================
-# Prepare Verified Backup
+# Create and Verify Backup
 # ============================================================
 
 $BackupDirectory = $null
-$BackupFiles = @()
+$BackupMap = @{}
 
-if ($ProfileExists -or $RuntimeExists) {
-    $BackupDirectory = Get-UniqueBackupDirectory -ParentPath $ProfileDirectory
-    New-Item -Path $BackupDirectory -ItemType Directory -Force | Out-Null
+$ExistingDestinationCount = @(
+    $DestinationSnapshots.Values |
+        Where-Object { $_.Exists }
+).Count
 
-    if ($ProfileExists) {
-        $BackupLoaderPath = Join-Path -Path $BackupDirectory -ChildPath 'Microsoft.PowerShell_profile.ps1'
-        Copy-Item -LiteralPath $ProfilePath -Destination $BackupLoaderPath
+if ($ExistingDestinationCount -gt 0) {
+    $BackupDirectory = Get-UniqueBackupDirectory $ProfileDirectory
+    New-Item -Path $BackupDirectory -ItemType Directory | Out-Null
+}
 
-        if ((Get-FileSha256 -Path $ProfilePath) -ne (Get-FileSha256 -Path $BackupLoaderPath)) {
-            throw 'Profile loader backup verification failed.'
-        }
+foreach ($DestinationPath in $DestinationSnapshots.Keys) {
+    $Snapshot = $DestinationSnapshots[$DestinationPath]
 
-        $BackupFiles += [pscustomobject]@{
-            Original = $ProfilePath
-            Backup   = $BackupLoaderPath
-        }
+    if (-not $Snapshot.Exists) {
+        continue
     }
 
-    if ($RuntimeExists -and $OldManifest) {
-        foreach ($ManifestKey in $OldManifest.Files.Keys) {
-            $RelativePath = [string]$ManifestKey
-            $InstalledFile = Join-Path -Path $RuntimeDirectory -ChildPath $RelativePath
-
-            if (Test-Path -LiteralPath $InstalledFile -PathType Leaf) {
-                $BackupFile = Join-Path -Path $BackupDirectory -ChildPath $RelativePath
-
-                New-Item -Path (Split-Path -Path $BackupFile -Parent) -ItemType Directory -Force |
-                    Out-Null
-
-                Copy-Item -LiteralPath $InstalledFile -Destination $BackupFile
-
-                if ((Get-FileSha256 -Path $InstalledFile) -ne (Get-FileSha256 -Path $BackupFile)) {
-                    throw "Backup verification failed for: $InstalledFile"
-                }
-
-                $BackupFiles += [pscustomobject]@{
-                    Original = $InstalledFile
-                    Backup   = $BackupFile
-                }
-            }
-        }
+    if ($DestinationPath -eq $ProfilePath) {
+        $BackupRelativePath = 'Microsoft.PowerShell_profile.ps1'
+    }
+    elseif ($DestinationPath -eq $ManifestPath) {
+        $BackupRelativePath = '.pwsh-config-manifest.json'
+    }
+    else {
+        $BackupRelativePath = [System.IO.Path]::GetRelativePath(
+            $RuntimeDirectory,
+            $DestinationPath
+        )
     }
 
-    if ($ManifestExists) {
-        $BackupManifestPath = Join-Path -Path $BackupDirectory -ChildPath '.pwsh-config-manifest.json'
-        Copy-Item -LiteralPath $ManifestPath -Destination $BackupManifestPath
+    $BackupPath = Join-Path $BackupDirectory $BackupRelativePath
 
-        if ((Get-FileSha256 -Path $ManifestPath) -ne (Get-FileSha256 -Path $BackupManifestPath)) {
-            throw 'Manifest backup verification failed.'
-        }
+    New-Item -Path (Split-Path $BackupPath -Parent) `
+        -ItemType Directory -Force | Out-Null
 
-        $BackupFiles += [pscustomobject]@{
-            Original = $ManifestPath
-            Backup   = $BackupManifestPath
-        }
+    Copy-Item -LiteralPath $DestinationPath -Destination $BackupPath
+
+    if ((Get-FileSha256 $DestinationPath) -ne (Get-FileSha256 $BackupPath)) {
+        throw "Backup verification failed: $DestinationPath"
     }
+
+    $BackupMap[$DestinationPath] = $BackupPath
 }
 
 # ============================================================
-# Stage Runtime Files
+# Stage Runtime and Manifest
 # ============================================================
 
-$StagingDirectory = Join-Path -Path $ProfileDirectory -ChildPath (
+$StagingDirectory = Join-Path $ProfileDirectory (
     '.pwsh-config-stage.{0}' -f [guid]::NewGuid().ToString('N')
 )
 
-New-Item -Path $StagingDirectory -ItemType Directory -Force | Out-Null
-
-$NewManifestFiles = @{}
+$TransactionSucceeded = $false
 
 try {
-    foreach ($RelativePath in $ManagedRelativePaths) {
-        $SourceFile = Join-Path -Path $ProjectRoot -ChildPath $RelativePath
-        $StagedFile = Join-Path -Path $StagingDirectory -ChildPath $RelativePath
+    New-Item -Path $StagingDirectory -ItemType Directory | Out-Null
 
-        New-Item -Path (Split-Path -Path $StagedFile -Parent) -ItemType Directory -Force |
-            Out-Null
+    $NewManifestFiles = @{}
+
+    foreach ($RelativePath in $ManagedRelativePaths) {
+        $SourceFile = Join-Path $ProjectRoot $RelativePath
+        $StagedFile = Join-Path $StagingDirectory $RelativePath
+
+        New-Item -Path (Split-Path $StagedFile -Parent) `
+            -ItemType Directory -Force | Out-Null
 
         Copy-Item -LiteralPath $SourceFile -Destination $StagedFile
-        $NewManifestFiles[$RelativePath] = Get-FileSha256 -Path $StagedFile
+        $NewManifestFiles[$RelativePath] = Get-FileSha256 $StagedFile
     }
 
     $Manifest = @{
@@ -680,175 +763,223 @@ try {
         Files            = $NewManifestFiles
     }
 
-    $ManifestJson = $Manifest | ConvertTo-Json -Depth 5
-    $StagedManifestPath = Join-Path -Path $StagingDirectory -ChildPath '.pwsh-config-manifest.json'
+    $StagedManifestPath = Join-Path $StagingDirectory '.pwsh-config-manifest.json'
 
     [System.IO.File]::WriteAllText(
         $StagedManifestPath,
-        $ManifestJson,
+        ($Manifest | ConvertTo-Json -Depth 5),
         [System.Text.UTF8Encoding]::new($false)
     )
 
+    # Verify staged files against source and manifest hashes.
+    foreach ($RelativePath in $ManagedRelativePaths) {
+        $SourceFile = Join-Path $ProjectRoot $RelativePath
+        $StagedFile = Join-Path $StagingDirectory $RelativePath
+
+        if ((Get-FileSha256 $SourceFile) -ne (Get-FileSha256 $StagedFile)) {
+            throw "Source/staged hash mismatch: $RelativePath"
+        }
+
+        if ($NewManifestFiles[$RelativePath] -ne (Get-FileSha256 $StagedFile)) {
+            throw "Staged file/manifest hash mismatch: $RelativePath"
+        }
+    }
+
     # ========================================================
-    # Commit Runtime and Loader
+    # Commit, Verify, and Roll Back
     # ========================================================
 
-    $CommittedPaths = @()
-    $ManifestCommitted = $false
-    $LoaderCommitted = $false
+    $CommitRecords = [System.Collections.Generic.List[string]]::new()
 
     try {
+        # Detect changes since the initial snapshot.
+        foreach ($DestinationPath in $DestinationSnapshots.Keys) {
+            if (-not (Test-SnapshotUnchanged `
+                -Path $DestinationPath `
+                -Snapshot $DestinationSnapshots[$DestinationPath]
+            )) {
+                throw "Destination changed during installation: $DestinationPath"
+            }
+        }
+
+        # Recheck source and staged files immediately before commit.
         foreach ($RelativePath in $ManagedRelativePaths) {
-            $StagedFile = Join-Path -Path $StagingDirectory -ChildPath $RelativePath
-            $DestinationFile = Join-Path -Path $RuntimeDirectory -ChildPath $RelativePath
+            $SourceFile = Join-Path $ProjectRoot $RelativePath
+            $StagedFile = Join-Path $StagingDirectory $RelativePath
 
-            New-Item -Path (Split-Path -Path $DestinationFile -Parent) -ItemType Directory -Force |
-                Out-Null
-
-            $HadOriginal = Test-Path -LiteralPath $DestinationFile -PathType Leaf
-
-            if ($HadOriginal) {
-                $CurrentHash = Get-FileSha256 -Path $DestinationFile
-                $KnownHash = $null
-
-                if ($OldManifest -and
-                    (Test-ManifestContainsPath -Files $OldManifest.Files -RelativePath $RelativePath)) {
-                    $KnownHash = [string]$OldManifest.Files[$RelativePath]
-                }
-
-                if ($null -eq $KnownHash -or $CurrentHash -ne $KnownHash) {
-                    throw "Refusing to replace an unmanaged or modified runtime file: $DestinationFile"
-                }
+            if ((Get-FileSha256 $SourceFile) -ne (Get-FileSha256 $StagedFile)) {
+                throw "Source file changed immediately before commit: $RelativePath"
             }
-
-            # Record the destination before copying so rollback can
-            # recover even if the copy operation fails partway through.
-            $CommittedPaths += [pscustomobject]@{
-                Path        = $DestinationFile
-                HadOriginal = $HadOriginal
-            }
-
-            [System.IO.File]::Copy($StagedFile, $DestinationFile, $true)
         }
 
-        # Commit manifest after all managed runtime files.
-        $StagedManifest = Get-Content -LiteralPath $StagedManifestPath -Raw
+        # Deploy all managed runtime files.
+        foreach ($RelativePath in $ManagedRelativePaths) {
+            $StagedFile = Join-Path $StagingDirectory $RelativePath
+            $DestinationFile = Join-Path $RuntimeDirectory $RelativePath
 
-        # Set before writing in case the atomic operation partially commits.
-        $ManifestCommitted = $true
-        Write-AtomicTextFile -Path $ManifestPath -Content $StagedManifest
+            $CommitRecords.Add($DestinationFile)
 
-        # Install the stable loader last, unless an existing
-        # stable loader has user customizations after it.
+            Write-AtomicFileFromSource `
+                -SourcePath $StagedFile `
+                -DestinationPath $DestinationFile
+        }
+
+        # Deploy the manifest after the runtime files.
+        $CommitRecords.Add($ManifestPath)
+
+        Write-AtomicFileFromSource `
+            -SourcePath $StagedManifestPath `
+            -DestinationPath $ManifestPath
+
+        # Install the stable loader last.
         if (-not $PreserveExistingLoader) {
-            # Set before writing in case the atomic operation partially commits.
-            $LoaderCommitted = $true
-            Write-AtomicTextFile -Path $ProfilePath -Content $LoaderContent
+            $CommitRecords.Add($ProfilePath)
+
+            Write-AtomicTextFile `
+                -Path $ProfilePath `
+                -Content $LoaderContent
         }
+
+        # Verify stable loader.
+        $InstalledLoader = Get-Content -LiteralPath $ProfilePath -Raw
+
+        if ($PreserveExistingLoader) {
+            $LoaderVerified = Test-ProfileHasStableLoaderPrefix `
+                -Content $InstalledLoader `
+                -StableLoader $LoaderContent
+        }
+        else {
+            $LoaderVerified = [string]::Equals(
+                (ConvertTo-NormalizedText $InstalledLoader),
+                (ConvertTo-NormalizedText $LoaderContent),
+                [System.StringComparison]::Ordinal
+            )
+        }
+
+        if (-not $LoaderVerified) {
+            throw "Stable loader verification failed: $ProfilePath"
+        }
+
+        # Verify deployed runtime hashes.
+        foreach ($RelativePath in $ManagedRelativePaths) {
+            $InstalledFile = Join-Path $RuntimeDirectory $RelativePath
+
+            if (-not (Test-Path -LiteralPath $InstalledFile -PathType Leaf)) {
+                throw "Runtime file is missing after deployment: $InstalledFile"
+            }
+
+            if ((Get-FileSha256 $InstalledFile) -ne $NewManifestFiles[$RelativePath]) {
+                throw "Runtime hash verification failed: $InstalledFile"
+            }
+        }
+
+        # Verify the deployed manifest.
+        $InstalledManifest = Get-Content -LiteralPath $ManifestPath -Raw |
+            ConvertFrom-Json -AsHashtable
+
+        if (
+            $InstalledManifest -isnot [System.Collections.IDictionary] -or
+            $InstalledManifest.Project -ne 'hetfs/pwsh-config' -or
+            $InstalledManifest.Version -ne 1 -or
+            $InstalledManifest.Files -isnot [System.Collections.IDictionary]
+        ) {
+            throw "Installed manifest verification failed: $ManifestPath"
+        }
+
+        foreach ($RelativePath in $ManagedRelativePaths) {
+            if (-not $InstalledManifest.Files.Contains($RelativePath)) {
+                throw "Manifest is missing a managed file: $RelativePath"
+            }
+
+            if ([string]$InstalledManifest.Files[$RelativePath] -ne
+                [string]$NewManifestFiles[$RelativePath]
+            ) {
+                throw "Manifest hash mismatch: $RelativePath"
+            }
+        }
+
+        $TransactionSucceeded = $true
     }
     catch {
         $CommitError = $_
+        $RollbackErrors = [System.Collections.Generic.List[string]]::new()
 
-        # Restore runtime files that were replaced.
-        foreach ($Committed in $CommittedPaths) {
-            $BackupRecord = $BackupFiles |
-                Where-Object { $_.Original -eq $Committed.Path } |
-                Select-Object -First 1
+        # Restore files in reverse commit order.
+        $CommitRecords.Reverse()
 
-            if ($Committed.HadOriginal -and $null -ne $BackupRecord) {
-                Copy-Item -LiteralPath $BackupRecord.Backup -Destination $Committed.Path -Force
-            }
-            elseif (-not $Committed.HadOriginal -and
-                (Test-Path -LiteralPath $Committed.Path -PathType Leaf)) {
-                Remove-Item -LiteralPath $Committed.Path -Force
-            }
-        }
-
-        # Restore or remove manifest.
-        if ($ManifestCommitted) {
-            if ($ManifestExists) {
-                $ManifestBackup = Join-Path -Path $BackupDirectory -ChildPath '.pwsh-config-manifest.json'
-                Copy-Item -LiteralPath $ManifestBackup -Destination $ManifestPath -Force
-            }
-            elseif (Test-Path -LiteralPath $ManifestPath -PathType Leaf) {
-                Remove-Item -LiteralPath $ManifestPath -Force
-            }
-        }
-
-        # Restore or remove loader.
-        if ($LoaderCommitted) {
-            if ($ProfileExists) {
-                $LoaderBackup = $BackupFiles |
-                    Where-Object { $_.Original -eq $ProfilePath } |
-                    Select-Object -First 1
-
-                if ($null -ne $LoaderBackup) {
-                    Copy-Item -LiteralPath $LoaderBackup.Backup -Destination $ProfilePath -Force
+        foreach ($DestinationPath in $CommitRecords) {
+            try {
+                if ($BackupMap.ContainsKey($DestinationPath)) {
+                    Restore-FileFromBackup `
+                        -BackupPath $BackupMap[$DestinationPath] `
+                        -DestinationPath $DestinationPath
+                }
+                elseif (Test-Path -LiteralPath $DestinationPath -PathType Leaf) {
+                    Remove-Item -LiteralPath $DestinationPath -Force
                 }
             }
-            elseif (Test-Path -LiteralPath $ProfilePath -PathType Leaf) {
-                Remove-Item -LiteralPath $ProfilePath -Force
+            catch {
+                $RollbackErrors.Add(
+                    '{0}: {1}' -f
+                    $DestinationPath,
+                    $_.Exception.Message
+                )
             }
         }
 
-        throw "Installation failed and rollback was attempted: $($CommitError.Exception.Message)"
+        if ($RollbackErrors.Count -gt 0) {
+            throw @"
+Installation failed.
+
+Original error:
+$($CommitError.Exception.Message)
+
+Rollback errors:
+$($RollbackErrors -join [Environment]::NewLine)
+
+Backup directory:
+$BackupDirectory
+
+Inspect the backup and destination files before retrying.
+"@
+        }
+
+        throw @"
+Installation failed. Rollback completed successfully.
+
+Error:
+$($CommitError.Exception.Message)
+
+Backup directory:
+$BackupDirectory
+"@
     }
 }
 finally {
     if (Test-Path -LiteralPath $StagingDirectory -PathType Container) {
-        Remove-Item -LiteralPath $StagingDirectory -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $StagingDirectory `
+            -Recurse -Force -ErrorAction SilentlyContinue
     }
+}
+
+if (-not $TransactionSucceeded) {
+    throw 'Installation did not complete successfully.'
 }
 
 # ============================================================
-# Verify Installation
+# Final Result
 # ============================================================
-
-$InstalledLoader = Get-Content -LiteralPath $ProfilePath -Raw
-
-if ($PreserveExistingLoader) {
-    $LoaderVerified = Test-ProfileHasStableLoaderPrefix `
-        -Content $InstalledLoader `
-        -StableLoader $LoaderContent
-}
-else {
-    $LoaderVerified = [string]::Equals(
-        (ConvertTo-NormalizedText -Text $InstalledLoader),
-        (ConvertTo-NormalizedText -Text $LoaderContent),
-        [System.StringComparison]::Ordinal
-    )
-}
-
-if (-not $LoaderVerified) {
-    throw "Stable profile loader verification failed: $ProfilePath"
-}
-
-foreach ($RelativePath in $ManagedRelativePaths) {
-    $InstalledFile = Join-Path -Path $RuntimeDirectory -ChildPath $RelativePath
-
-    if (-not (Test-Path -LiteralPath $InstalledFile -PathType Leaf)) {
-        throw "Runtime deployment verification failed: $InstalledFile"
-    }
-
-    if ((Get-FileSha256 -Path $InstalledFile) -ne $NewManifestFiles[$RelativePath]) {
-        throw "Runtime file hash verification failed: $InstalledFile"
-    }
-}
-
-$InstalledManifest = Get-Content -LiteralPath $ManifestPath -Raw |
-    ConvertFrom-Json -AsHashtable
-
-if ($InstalledManifest.Project -ne 'hetfs/pwsh-config') {
-    throw "Installed manifest verification failed: $ManifestPath"
-}
 
 Write-Host ''
-Write-Host 'PowerShell profile runtime installed successfully.' -ForegroundColor Green
+Write-Host 'PowerShell profile runtime installed successfully.' `
+    -ForegroundColor Green
+
 Write-Host "Loader:  $ProfilePath"
 Write-Host "Runtime: $RuntimeDirectory"
 
 if ($PreserveExistingLoader) {
-    Write-Host 'Profile: existing loader and customizations preserved.' -ForegroundColor Cyan
+    Write-Host 'Profile: existing loader and customizations preserved.' `
+        -ForegroundColor Cyan
 }
 
 if ($BackupDirectory) {
@@ -856,5 +987,5 @@ if ($BackupDirectory) {
 }
 
 Write-Host ''
-Write-Host 'Preserved: HETFSCustom.ps1, Modules, Scripts, and other user files.'
+Write-Host 'Preserved: HETFSCustom.ps1, Modules, Scripts, and unrelated files.'
 Write-Host 'Restart PowerShell to load the installed profile.'
