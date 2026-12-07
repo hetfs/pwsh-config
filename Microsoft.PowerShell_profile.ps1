@@ -22,20 +22,37 @@ Set-StrictMode -Version Latest
 # Runtime paths
 # ---------------------------------------------------------------------------
 
-$ProfileRuntimeRoot = $PSScriptRoot
-$ProfileDirectory = Join-Path -Path $ProfileRuntimeRoot -ChildPath 'profile'
-$PlatformProfileDirectory = Join-Path -Path $ProfileRuntimeRoot -ChildPath 'profile.d'
-$PersonalProfileDirectory = Split-Path -Path $ProfileRuntimeRoot -Parent
+$script:PwshProfileRuntimeRoot = $PSScriptRoot
+$script:PwshProfileModuleDirectory = Join-Path `
+    -Path $script:PwshProfileRuntimeRoot `
+    -ChildPath 'profile'
+
+$script:PwshProfilePlatformDirectory = Join-Path `
+    -Path $script:PwshProfileRuntimeRoot `
+    -ChildPath 'profile.d'
+
+$script:PwshProfilePersonalDirectory = Split-Path `
+    -Path $script:PwshProfileRuntimeRoot `
+    -Parent
 
 # ---------------------------------------------------------------------------
 # Diagnostics
 # ---------------------------------------------------------------------------
 
-$script:PwshProfileLoadedModules = [System.Collections.Generic.List[string]]::new()
-$script:PwshProfileSkippedModules = [System.Collections.Generic.List[string]]::new()
-$script:PwshProfileFailedModules = [System.Collections.Generic.List[string]]::new()
-$script:PwshProfileLoadErrors = [System.Collections.Generic.List[string]]::new()
-$script:PwshProfileLoadWarnings = [System.Collections.Generic.List[string]]::new()
+$script:PwshProfileLoadedModules =
+    [System.Collections.Generic.List[string]]::new()
+
+$script:PwshProfileSkippedModules =
+    [System.Collections.Generic.List[string]]::new()
+
+$script:PwshProfileFailedModules =
+    [System.Collections.Generic.List[string]]::new()
+
+$script:PwshProfileLoadErrors =
+    [System.Collections.Generic.List[string]]::new()
+
+$script:PwshProfileLoadWarnings =
+    [System.Collections.Generic.List[string]]::new()
 
 $script:PwshProfileCoreInitialized = $false
 $script:PwshProfilePlatform = 'Unknown'
@@ -64,67 +81,45 @@ function Add-PwshProfileLoadWarning {
     Write-Warning $Message
 }
 
-function Invoke-PwshProfileFile {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)]
-        [string]$Path,
+# ---------------------------------------------------------------------------
+# Core
+# ---------------------------------------------------------------------------
 
-        [Parameter(Mandatory)]
-        [string]$ModuleName,
+$CoreModulePath = Join-Path `
+    -Path $script:PwshProfileModuleDirectory `
+    -ChildPath '00-core.ps1'
 
-        [switch]$Required
-    )
-
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
-        if ($Required) {
-            Add-PwshProfileLoadError -Message (
-                'Required profile file not found: {0}' -f $Path
-            )
-            [void]$script:PwshProfileFailedModules.Add($ModuleName)
-        }
-        else {
-            [void]$script:PwshProfileSkippedModules.Add($ModuleName)
-            Add-PwshProfileLoadWarning -Message (
-                'Profile file not found; skipped: {0}' -f $Path
-            )
-        }
-
-        return $false
-    }
-
+if (Test-Path -LiteralPath $CoreModulePath -PathType Leaf) {
     $PreviousErrorActionPreference = $ErrorActionPreference
 
     try {
         $ErrorActionPreference = 'Stop'
-        . $Path | Out-Null
 
-        [void]$script:PwshProfileLoadedModules.Add($ModuleName)
-        return $true
+        # Dot-source directly in the loader's scope.
+        . $CoreModulePath | Out-Null
+
+        [void]$script:PwshProfileLoadedModules.Add('00-core.ps1')
+        $script:PwshProfileCoreInitialized = $true
     }
     catch {
-        [void]$script:PwshProfileFailedModules.Add($ModuleName)
+        [void]$script:PwshProfileFailedModules.Add('00-core.ps1')
+
         Add-PwshProfileLoadError -Message (
-            "Profile file '{0}' failed: {1}" -f
-            $ModuleName, $_.Exception.Message
+            "Profile file '00-core.ps1' failed: {0}" -f
+            $_.Exception.Message
         )
-        return $false
     }
     finally {
         $ErrorActionPreference = $PreviousErrorActionPreference
     }
 }
+else {
+    [void]$script:PwshProfileFailedModules.Add('00-core.ps1')
 
-# ---------------------------------------------------------------------------
-# Core
-# ---------------------------------------------------------------------------
-
-$CoreModule = Join-Path -Path $ProfileDirectory -ChildPath '00-core.ps1'
-
-$script:PwshProfileCoreInitialized = Invoke-PwshProfileFile `
-    -Path $CoreModule `
-    -ModuleName '00-core.ps1' `
-    -Required
+    Add-PwshProfileLoadError -Message (
+        'Required profile file not found: {0}' -f $CoreModulePath
+    )
+}
 
 # ---------------------------------------------------------------------------
 # Shared modules (explicit order)
@@ -152,11 +147,42 @@ $ProfileModules = @(
 
 if ($script:PwshProfileCoreInitialized) {
     foreach ($ModuleName in $ProfileModules) {
-        $ModulePath = Join-Path -Path $ProfileDirectory -ChildPath $ModuleName
+        $ModulePath = Join-Path `
+            -Path $script:PwshProfileModuleDirectory `
+            -ChildPath $ModuleName
 
-        [void](Invoke-PwshProfileFile `
-            -Path $ModulePath `
-            -ModuleName $ModuleName)
+        if (-not (Test-Path -LiteralPath $ModulePath -PathType Leaf)) {
+            [void]$script:PwshProfileSkippedModules.Add($ModuleName)
+
+            Add-PwshProfileLoadWarning -Message (
+                'Profile file not found; skipped: {0}' -f $ModulePath
+            )
+
+            continue
+        }
+
+        $PreviousErrorActionPreference = $ErrorActionPreference
+
+        try {
+            $ErrorActionPreference = 'Stop'
+
+            # Dot-source directly in the loader's scope.
+            . $ModulePath | Out-Null
+
+            [void]$script:PwshProfileLoadedModules.Add($ModuleName)
+        }
+        catch {
+            [void]$script:PwshProfileFailedModules.Add($ModuleName)
+
+            Add-PwshProfileLoadError -Message (
+                "Profile file '{0}' failed: {1}" -f
+                $ModuleName,
+                $_.Exception.Message
+            )
+        }
+        finally {
+            $ErrorActionPreference = $PreviousErrorActionPreference
+        }
     }
 }
 else {
@@ -165,7 +191,7 @@ else {
     }
 
     Add-PwshProfileLoadWarning -Message (
-        'Shared profile modules were skipped because core initialization failed.'
+        'Shared profile modules were skipped because core loading failed.'
     )
 }
 
@@ -198,30 +224,61 @@ else {
 
 if ($script:PwshProfileCoreInitialized -and $PlatformProfileName) {
     $PlatformProfilePath = Join-Path `
-        -Path $PlatformProfileDirectory `
+        -Path $script:PwshProfilePlatformDirectory `
         -ChildPath $PlatformProfileName
 
     $PlatformModuleName = "profile.d/$PlatformProfileName"
 
-    if (Invoke-PwshProfileFile `
-        -Path $PlatformProfilePath `
-        -ModuleName $PlatformModuleName) {
-        $script:PwshProfilePlatformStatus = 'Loaded'
+    if (Test-Path -LiteralPath $PlatformProfilePath -PathType Leaf) {
+        $PreviousErrorActionPreference = $ErrorActionPreference
+
+        try {
+            $ErrorActionPreference = 'Stop'
+
+            # Dot-source directly in the loader's scope.
+            . $PlatformProfilePath | Out-Null
+
+            [void]$script:PwshProfileLoadedModules.Add(
+                $PlatformModuleName
+            )
+
+            $script:PwshProfilePlatformStatus = 'Loaded'
+        }
+        catch {
+            [void]$script:PwshProfileFailedModules.Add(
+                $PlatformModuleName
+            )
+
+            $script:PwshProfilePlatformStatus = 'Failed'
+
+            Add-PwshProfileLoadError -Message (
+                "Platform profile '{0}' failed: {1}" -f
+                $PlatformModuleName,
+                $_.Exception.Message
+            )
+        }
+        finally {
+            $ErrorActionPreference = $PreviousErrorActionPreference
+        }
     }
     else {
-        if ($script:PwshProfileFailedModules.Contains($PlatformModuleName)) {
-            $script:PwshProfilePlatformStatus = 'Failed'
-        }
-        else {
-            $script:PwshProfilePlatformStatus = 'NotFound'
-        }
+        [void]$script:PwshProfileSkippedModules.Add(
+            $PlatformModuleName
+        )
+
+        $script:PwshProfilePlatformStatus = 'NotFound'
+
+        Add-PwshProfileLoadWarning -Message (
+            'Platform profile not found; skipped: {0}' -f
+            $PlatformProfilePath
+        )
     }
 }
 elseif (-not $script:PwshProfileCoreInitialized) {
     $script:PwshProfilePlatformStatus = 'Skipped'
 
     Add-PwshProfileLoadWarning -Message (
-        'Platform profile was skipped because core initialization failed.'
+        'Platform profile was skipped because core loading failed.'
     )
 }
 
@@ -229,18 +286,39 @@ elseif (-not $script:PwshProfileCoreInitialized) {
 # Personal customization (last)
 # ---------------------------------------------------------------------------
 
-$CustomProfile = Join-Path `
-    -Path $PersonalProfileDirectory `
+$CustomProfilePath = Join-Path `
+    -Path $script:PwshProfilePersonalDirectory `
     -ChildPath 'HETFSCustom.ps1'
 
-if (Test-Path -LiteralPath $CustomProfile -PathType Leaf) {
-    if (Invoke-PwshProfileFile `
-        -Path $CustomProfile `
-        -ModuleName 'HETFSCustom.ps1') {
+if (Test-Path -LiteralPath $CustomProfilePath -PathType Leaf) {
+    $PreviousErrorActionPreference = $ErrorActionPreference
+
+    try {
+        $ErrorActionPreference = 'Stop'
+
+        # Dot-source directly in the loader's scope.
+        . $CustomProfilePath | Out-Null
+
+        [void]$script:PwshProfileLoadedModules.Add(
+            'HETFSCustom.ps1'
+        )
+
         $script:PwshProfileCustomizationStatus = 'Loaded'
     }
-    else {
+    catch {
+        [void]$script:PwshProfileFailedModules.Add(
+            'HETFSCustom.ps1'
+        )
+
         $script:PwshProfileCustomizationStatus = 'Failed'
+
+        Add-PwshProfileLoadError -Message (
+            "Personal customization failed: {0}" -f
+            $_.Exception.Message
+        )
+    }
+    finally {
+        $ErrorActionPreference = $PreviousErrorActionPreference
     }
 }
 
@@ -254,7 +332,8 @@ $ProfileWarningCount = $script:PwshProfileLoadWarnings.Count
 if (($ProfileErrorCount + $ProfileWarningCount) -gt 0) {
     Write-Warning (
         'PowerShell profile startup completed with {0} error(s) and {1} warning(s).' -f
-        $ProfileErrorCount, $ProfileWarningCount
+        $ProfileErrorCount,
+        $ProfileWarningCount
     )
 }
 
@@ -268,4 +347,3 @@ if (($ProfileErrorCount + $ProfileWarningCount) -gt 0) {
 # $script:PwshProfilePlatform
 # $script:PwshProfilePlatformStatus
 # $script:PwshProfileCustomizationStatus
-

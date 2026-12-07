@@ -134,107 +134,112 @@ function Edit-Profile {
 # File Utilities
 # ============================================================
 
-function touch {
-    <#
-    .SYNOPSIS
-        Creates a file or updates an existing file's timestamp.
+# Preserve an existing alias, function, cmdlet, or application
+# named touch. Define the profile helper only when the name is free.
 
-    .DESCRIPTION
-        Creates a new empty file when the specified path does not exist.
-        Existing files are never overwritten; only their LastWriteTime
-        is updated.
+if (-not (Get-Command -Name touch -ErrorAction SilentlyContinue)) {
+    function touch {
+        <#
+        .SYNOPSIS
+            Creates a file or updates an existing file's timestamp.
 
-        Supports -WhatIf and -Confirm.
+        .DESCRIPTION
+            Creates a new empty file when the specified path does not exist.
+            Existing files are never overwritten; only their LastWriteTime
+            is updated.
 
-    .EXAMPLE
-        touch notes.txt
+            Supports -WhatIf and -Confirm.
 
-    .EXAMPLE
-        touch file1.txt, file2.txt
+        .EXAMPLE
+            touch notes.txt
 
-    .EXAMPLE
-        touch notes.txt -WhatIf
-    #>
+        .EXAMPLE
+            touch file1.txt, file2.txt
 
-    [CmdletBinding(SupportsShouldProcess)]
-    param(
-        [Parameter(
-            Mandatory,
-            ValueFromPipeline,
-            ValueFromPipelineByPropertyName
-        )]
-        [Alias('FullName')]
-        [string[]]$Path
-    )
+        .EXAMPLE
+            touch notes.txt -WhatIf
+        #>
 
-    process {
-        foreach ($FilePath in $Path) {
-            if ([string]::IsNullOrWhiteSpace($FilePath)) {
-                Write-Warning 'Skipping an empty file path.'
-                continue
-            }
+        [CmdletBinding(SupportsShouldProcess)]
+        param(
+            [Parameter(
+                Mandatory,
+                ValueFromPipeline,
+                ValueFromPipelineByPropertyName
+            )]
+            [Alias('FullName')]
+            [string[]]$Path
+        )
 
-            try {
-                if ((Get-Location).Provider.Name -ne 'FileSystem') {
-                    throw 'touch requires a FileSystem location.'
+        process {
+            foreach ($FilePath in $Path) {
+                if ([string]::IsNullOrWhiteSpace($FilePath)) {
+                    Write-Warning 'Skipping an empty file path.'
+                    continue
                 }
 
-                $ResolvedPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath(
-                    $FilePath
-                )
-
-                if (Test-Path -LiteralPath $ResolvedPath) {
-                    $Item = Get-Item -LiteralPath $ResolvedPath -ErrorAction Stop
-
-                    if ($Item.PSIsContainer) {
-                        Write-Warning "Skipping directory: $FilePath"
-                        continue
+                try {
+                    if ((Get-Location).Provider.Name -ne 'FileSystem') {
+                        throw 'touch requires a FileSystem location.'
                     }
 
-                    if ($PSCmdlet.ShouldProcess(
-                        $Item.FullName,
-                        'Update file timestamp'
-                    )) {
-                        [System.IO.File]::SetLastWriteTime(
+                    $ResolvedPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath(
+                        $FilePath
+                    )
+
+                    if (Test-Path -LiteralPath $ResolvedPath) {
+                        $Item = Get-Item -LiteralPath $ResolvedPath -ErrorAction Stop
+
+                        if ($Item.PSIsContainer) {
+                            Write-Warning "Skipping directory: $FilePath"
+                            continue
+                        }
+
+                        if ($PSCmdlet.ShouldProcess(
                             $Item.FullName,
-                            [DateTime]::Now
-                        )
-                    }
-                }
-                else {
-                    if ($PSCmdlet.ShouldProcess(
-                        $ResolvedPath,
-                        'Create empty file'
-                    )) {
-                        $ParentPath = [System.IO.Path]::GetDirectoryName($ResolvedPath)
-
-                        if (
-                            -not [string]::IsNullOrWhiteSpace($ParentPath) -and
-                            -not (Test-Path -LiteralPath $ParentPath -PathType Container)
-                        ) {
-                            throw "Parent directory does not exist: $ParentPath"
+                            'Update file timestamp'
+                        )) {
+                            [System.IO.File]::SetLastWriteTime(
+                                $Item.FullName,
+                                [DateTime]::Now
+                            )
                         }
-
-                        # CreateNew is atomic and prevents overwriting a file
-                        # created by another process after the existence check.
-                        $Stream = [System.IO.File]::Open(
+                    }
+                    else {
+                        if ($PSCmdlet.ShouldProcess(
                             $ResolvedPath,
-                            [System.IO.FileMode]::CreateNew,
-                            [System.IO.FileAccess]::Write,
-                            [System.IO.FileShare]::None
-                        )
+                            'Create empty file'
+                        )) {
+                            $ParentPath = [System.IO.Path]::GetDirectoryName($ResolvedPath)
 
-                        try {
-                            # The file is intentionally empty.
-                        }
-                        finally {
-                            $Stream.Dispose()
+                            if (
+                                -not [string]::IsNullOrWhiteSpace($ParentPath) -and
+                                -not (Test-Path -LiteralPath $ParentPath -PathType Container)
+                            ) {
+                                throw "Parent directory does not exist: $ParentPath"
+                            }
+
+                            # CreateNew is atomic and prevents overwriting a file
+                            # created by another process after the existence check.
+                            $Stream = [System.IO.File]::Open(
+                                $ResolvedPath,
+                                [System.IO.FileMode]::CreateNew,
+                                [System.IO.FileAccess]::Write,
+                                [System.IO.FileShare]::None
+                            )
+
+                            try {
+                                # The file is intentionally empty.
+                            }
+                            finally {
+                                $Stream.Dispose()
+                            }
                         }
                     }
                 }
-            }
-            catch {
-                Write-Error "Could not process '$FilePath': $($_.Exception.Message)"
+                catch {
+                    Write-Error "Could not process '$FilePath': $($_.Exception.Message)"
+                }
             }
         }
     }
@@ -498,40 +503,6 @@ function Get-PublicIP {
 # ============================================================
 # Portable System Utilities
 # ============================================================
-
-function Get-Uptime {
-    <#
-    .SYNOPSIS
-        Displays the current system uptime.
-
-    .DESCRIPTION
-        Uses the .NET system tick count.
-        Does not rely on operating-system-specific commands.
-
-    .EXAMPLE
-        Get-Uptime
-    #>
-
-    [CmdletBinding()]
-    param()
-
-    try {
-        $Uptime = [TimeSpan]::FromMilliseconds(
-            [Environment]::TickCount64
-        )
-
-        [PSCustomObject]@{
-            ComputerName = [Environment]::MachineName
-            Days         = $Uptime.Days
-            Hours        = $Uptime.Hours
-            Minutes      = $Uptime.Minutes
-            TotalHours   = [math]::Round($Uptime.TotalHours, 2)
-        }
-    }
-    catch {
-        Write-Error "Could not retrieve system uptime: $($_.Exception.Message)"
-    }
-}
 
 function Get-SystemInfo {
     <#

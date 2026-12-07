@@ -36,7 +36,7 @@ function Test-ProfileCommand {
     .DESCRIPTION
         Checks for an executable application without invoking it.
 
-    PowerShell functions, aliases, and cmdlets are not considered
+        PowerShell functions, aliases, and cmdlets are not considered
         external applications by this helper.
 
     .PARAMETER Name
@@ -75,8 +75,12 @@ function Get-ProfilePath {
     .DESCRIPTION
         Resolves a relative path against the profile project root.
 
-        Absolute paths and paths that escape the project root are
-        rejected to prevent accidental access outside the repository.
+        Absolute paths and normalized paths that escape the project
+        root are rejected to prevent accidental path traversal.
+
+        This is a lexical path check. It does not resolve symbolic
+        links or guarantee that the resulting path refers to a
+        location physically inside the project root.
 
     .PARAMETER RelativePath
         The path relative to the project root.
@@ -154,9 +158,6 @@ function Write-ProfileMessage {
 
     .PARAMETER Tag
         Optional message category.
-
-    .OUTPUTS
-        System.String
     #>
 
     [CmdletBinding()]

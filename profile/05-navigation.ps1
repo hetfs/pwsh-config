@@ -7,7 +7,7 @@
 .DESCRIPTION
     Adds shortcuts for common user directories, moving up
     directory levels, creating directories and entering them,
-    and navigating to the pwsh-config repository root.
+    and navigating to the pwsh-config profile runtime root.
 
     Design principles:
       - Preserve existing commands and user-defined functions.
@@ -244,28 +244,28 @@ if (-not (Get-Command -Name croot -ErrorAction SilentlyContinue)) {
     function croot {
         <#
         .SYNOPSIS
-            Navigate to the pwsh-config repository root.
+            Navigate to the pwsh-config profile runtime root.
         #>
 
         [CmdletBinding()]
         param()
 
-        $ProjectRootVariable = Get-Variable `
-            -Name PwshConfigRoot `
-            -Scope Script `
-            -ErrorAction SilentlyContinue
-
-        if ($null -eq $ProjectRootVariable) {
-            throw 'The project root is unavailable. Ensure profile/00-core.ps1 has loaded and initialized PwshConfigRoot.'
+        if (-not (Get-Command -Name Get-ProfilePath -ErrorAction SilentlyContinue)) {
+            throw 'Get-ProfilePath is unavailable. Ensure profile/00-core.ps1 has loaded.'
         }
 
-        $ProjectRoot = [string]$ProjectRootVariable.Value
-
-        if ([string]::IsNullOrWhiteSpace($ProjectRoot)) {
-            throw 'The pwsh-config project root is empty.'
+        try {
+            $ProjectRoot = Get-ProfilePath -RelativePath '.'
+        }
+        catch {
+            throw "Could not resolve the pwsh-config profile root. $($_.Exception.Message)"
         }
 
-        Set-ProfileNavigationLocation -Path $ProjectRoot
+        if ([string]::IsNullOrWhiteSpace([string]$ProjectRoot)) {
+            throw 'The pwsh-config profile root is empty.'
+        }
+
+        Set-ProfileNavigationLocation -Path ([string]$ProjectRoot)
     }
 }
 

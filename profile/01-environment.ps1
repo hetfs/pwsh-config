@@ -26,11 +26,16 @@ function Add-ProfilePath {
         Adds an existing directory to the current process PATH.
 
     .DESCRIPTION
-        Adds a directory to PATH without adding a duplicate entry.
+        Adds a directory to PATH without adding a duplicate normalized
+        path entry.
 
         Environment variables in the supplied path are expanded before
         validation. Existing PATH entries are preserved except for
         empty entries, which are removed when PATH is rebuilt.
+
+        Duplicate detection compares normalized full paths. Symbolic
+        links are not resolved, so different paths to the same physical
+        directory may still be treated as separate entries.
 
         Path comparisons are case-insensitive on Windows and
         case-sensitive on Unix-like platforms.
@@ -184,4 +189,3 @@ function Add-ProfileUserPaths {
 # ============================================================
 
 Add-ProfileUserPaths
-
