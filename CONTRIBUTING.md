@@ -1,319 +1,308 @@
-# Contributing to pwsh-config
+Contributing to pwsh-config
 
-Thank you for your interest in contributing to **pwsh-config**.
+Thank you for your interest in contributing to pwsh-config.
 
-`pwsh-config` is a Windows-first, modular PowerShell profile designed to provide a clean, reliable, and customizable terminal experience.
+"pwsh-config" is a modular PowerShell configuration project built around a predictable startup process, explicit configuration ownership, and portable profile functionality across Windows, macOS, and Linux.
 
-The project follows one guiding principle:
+Its guiding principle is:
 
-> **Minimum installation. Compose the rest.**
+«Minimum installation. Compose the rest.»
 
-Contributions should preserve this philosophy by keeping the profile lightweight, modular, predictable, and safe to install or update.
+Contributions should keep the project modular, reliable, maintainable, and safe to install, update, and remove.
 
-## Table of Contents
+Before You Begin
 
-- [Project Goals](#project-goals)
-- [Before You Begin](#before-you-begin)
-- [Development Environment](#development-environment)
-- [Repository Structure](#repository-structure)
-- [Contribution Workflow](#contribution-workflow)
-- [PowerShell Coding Guidelines](#powershell-coding-guidelines)
-- [Profile Architecture](#profile-architecture)
-- [Configuration Script Guidelines](#configuration-script-guidelines)
-- [Documentation Guidelines](#documentation-guidelines)
-- [Testing and Validation](#testing-and-validation)
-- [Submitting a Pull Request](#submitting-a-pull-request)
-- [Reporting Bugs](#reporting-bugs)
-- [Suggesting Features](#suggesting-features)
+Before starting work:
 
-## Project Goals
+1. Read the "project README" (README.md).
+2. Review the "documentation index" (docs/README.md).
+3. Understand the "architecture overview" (docs/architecture/overview.md).
+4. Check the "roadmap" (docs/planning/roadmap.md) and "TODO list" (docs/planning/todo.md).
+5. Check existing issues and pull requests for related work.
 
-Contributions should support the following goals:
+For substantial changes, discuss the proposed approach before implementation.
 
-- **Modularity:** Keep functionality organized into focused modules.
-- **Native-first:** Prefer built-in PowerShell capabilities when they are sufficient.
-- **Reliability:** Avoid unnecessary startup failures and unpredictable behavior.
-- **Safety:** Preserve user data and existing configuration.
-- **Portability:** Avoid dependencies on a specific repository checkout path.
-- **Maintainability:** Use clear naming, consistent structure, and useful documentation.
-- **User control:** Keep installation, updates, configuration, and removal explicit.
-- **Performance:** Keep profile startup responsive and free from unnecessary work.
+Avoid introducing dependencies or changing installation and deployment behavior without explaining the architectural reason.
 
-The profile should remain useful without requiring every optional tool or integration.
+Project Principles
 
-## Before You Begin
+Contributions should preserve these principles:
 
-Before contributing:
+- Modularity: Keep functionality organized into focused modules.
+- Portability: Support shared profile functionality across Windows, macOS, and Linux.
+- Native-first: Prefer built-in PowerShell capabilities when they are sufficient.
+- Reliability: Prevent optional integrations from breaking unrelated profile functionality.
+- Safety: Preserve user data and existing configuration.
+- User control: Keep installation, updates, configuration, and removal explicit.
+- Performance: Avoid unnecessary work during profile startup.
+- Maintainability: Use clear naming, consistent conventions, and useful documentation.
 
-1. Read the project README.
-2. Review the architecture and roadmap documentation.
-3. Check existing issues and pull requests for related work.
-4. Confirm that your proposed change fits the project's goals.
-5. For substantial changes, open an issue or discussion before implementation.
+Optional tools should remain optional. The profile must not require every supported application to be installed.
 
-Avoid introducing a new dependency or changing the installation architecture without explaining why it is necessary.
+Development Environment
 
-## Development Environment
+Use PowerShell 7.0 or later and Git.
 
-The project is developed primarily for Windows using PowerShell 7 or later.
+Component| Requirement
+PowerShell| 7.0 or later
+Git| Required for repository development
+Windows| Supported
+macOS| Supported
+Linux| Supported
+Neovim| Optional editor
 
-Recommended environment:
+Check the installed PowerShell version:
 
-| Component | Requirement |
-|---|---|
-| Operating system | Windows |
-| PowerShell | 7.0 or later |
-| Git | Required for repository development |
-| Neovim | Recommended editor, not required |
-
-Check your PowerShell version:
-
-```powershell
 $PSVersionTable
-```
 
 Clone the repository:
 
-```powershell
 git clone https://github.com/hetfs/pwsh-config.git
-Set-Location pwsh-config
-```
+Set-Location ./pwsh-config
 
-Use PowerShell 7 (`pwsh`) when running or validating project scripts.
+Use "pwsh" to execute and validate project scripts.
 
-## Repository Structure
+Cross-platform development
 
-The repository is organized into profile modules, lifecycle scripts, documentation, and optional tool configuration scripts.
+The shared profile runtime is designed for Windows, macOS, and Linux. Platform-specific functionality belongs in the appropriate platform extension.
 
-```text
+Do not assume that every installation, configuration, or integration script supports all three operating systems.
+
+In particular:
+
+- "setup.ps1" is Windows-oriented and uses Windows package-management facilities.
+- "bootstrap.ps1" is Windows-oriented.
+- Shared profile modules should avoid unnecessary operating-system dependencies.
+- Platform-specific behavior must account for the capabilities and available utilities of its target operating system.
+
+See the "cross-platform guide" (docs/operations/cross-platform.md) and "platform architecture" (docs/architecture/platform-layer.md).
+
+Repository Organization
+
+The repository separates runtime modules, platform extensions, lifecycle scripts, optional tool integrations, and documentation.
+
 pwsh-config/
+├── profile/                 # Shared profile modules
+├── profile.d/               # Platform-specific extensions
+├── scripts/
+│   ├── config-tools/        # Application configuration scripts
+│   └── install-tools/       # Optional tool installation scripts
+├── starship/                # Starship configuration files
+├── yazi/                    # Yazi configuration files
+├── duckdb/                  # DuckDB configuration
+├── docs/
+│   ├── architecture/
+│   ├── operations/
+│   ├── guides/
+│   ├── contributing/
+│   └── planning/
 ├── bootstrap.ps1
 ├── setup.ps1
 ├── setprofile.ps1
 ├── uninstall.ps1
 ├── HETFSCustom.ps1
 ├── Microsoft.PowerShell_profile.ps1
-├── profile/
-│   ├── 00-core.ps1
-│   ├── 01-environment.ps1
-│   ├── 02-editor.ps1
-│   ├── 03-aliases.ps1
-│   ├── 04-functions.ps1
-│   ├── 05-navigation.ps1
-│   ├── 06-git.ps1
-│   ├── 07-psreadline.ps1
-│   ├── 08-completions.ps1
-│   ├── 09-prompt.ps1
-│   ├── 10-docker.ps1
-│   └── 11-help.ps1
-├── scripts/
-│   └── toots-config/
-├── starship/
-├── docs/
 ├── README.md
-├── TODO.md
 └── CONTRIBUTING.md
-```
 
-This structure describes the project's intended organization. If a file or directory has been renamed or removed in the current branch, follow the actual repository contents.
+For the detailed file inventory and ownership boundaries, see "Repository Layout" (docs/architecture/repository-layout.md).
 
-## Contribution Workflow
+Contribution Workflow
 
-Create a branch for your change:
+Create a focused branch:
 
-```powershell
 git switch -c feature/short-description
-```
 
 For bug fixes:
 
-```powershell
 git switch -c fix/short-description
-```
 
-Make focused changes and avoid combining unrelated fixes, refactoring, and features in one pull request.
+Make changes related to one objective. Avoid combining unrelated features, fixes, and refactoring in a single pull request.
 
-Before committing, review the changes:
+Review your changes before committing:
 
-```powershell
 git status
 git diff
-```
 
-Commit with a clear message:
+Use clear commit messages that describe the change:
 
-```powershell
 git add .
 git commit -m "Improve profile startup diagnostics"
-```
 
-Use descriptive commit messages that explain the change.
+PowerShell Coding Guidelines
 
-## PowerShell Coding Guidelines
+General conventions
 
-### General conventions
-
-- Use PowerShell 7+ syntax and features.
-- Use consistent indentation.
-- Prefer descriptive variable and function names.
+- Use PowerShell 7+.
 - Use approved PowerShell verbs for functions.
-- Use single quotes for literal strings when interpolation is unnecessary.
-- Use double quotes when variable expansion or escape sequences are needed.
-- Avoid unnecessary global variables.
-- Avoid duplicating shared functionality.
+- Prefer descriptive variable and function names.
 - Keep functions focused on one responsibility.
-- Use comments to explain non-obvious decisions, not to narrate every line.
+- Avoid unnecessary global variables.
+- Reuse existing helpers where appropriate.
+- Use single-quoted strings when interpolation is unnecessary.
+- Use double-quoted strings when variable expansion is required.
+- Explain non-obvious implementation decisions with comments.
 
-### Script requirements
+Script requirements
 
-Where appropriate, scripts should begin with:
+Use appropriate version requirements and error-handling settings:
 
-```powershell
 #Requires -Version 7.0
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-```
 
-Use these settings consistently with the script's purpose. If a script intentionally handles errors locally, document and implement that behavior explicitly.
+Apply strict mode and terminating-error behavior according to the script's purpose. Handle expected errors explicitly rather than suppressing them.
 
-### Error handling
+Error handling
 
-Use `try` / `catch` when an operation can fail and the script needs to recover, provide context, or clean up.
+Use "try" and "catch" when an operation needs recovery, cleanup, or useful error reporting.
 
-Avoid silently swallowing errors:
-
-```powershell
 try {
     Invoke-SomeOperation
 }
 catch {
     Write-Warning "Operation failed: $($_.Exception.Message)"
 }
-```
 
-Do not use broad error suppression to make a script appear successful.
+Do not silently swallow errors or report success when an operation has failed.
 
-### Idempotency
+Idempotency
 
-Installation and configuration scripts should be safe to run more than once.
+Installation and configuration scripts should be safe to run repeatedly.
 
-Prefer checking the current state before changing it. Repeated execution should not create duplicate entries, duplicate configuration blocks, or unnecessary backups.
+Where practical:
 
-## Profile Architecture
+- Check the current state before modifying it.
+- Avoid duplicate configuration entries.
+- Preserve unrelated user settings.
+- Validate paths before writing files.
+- Back up files before destructive operations.
+- Support "-WhatIf" and "-Confirm" for appropriate state-changing commands.
 
-The profile is modular and loads its managed modules in a defined order.
+Profile Architecture
 
-| Module | Responsibility |
-|---|---|
-| `00-core.ps1` | Shared infrastructure and helpers |
-| `01-environment.ps1` | Environment configuration |
-| `02-editor.ps1` | Editor configuration |
-| `03-aliases.ps1` | Aliases |
-| `04-functions.ps1` | General functions |
-| `05-navigation.ps1` | Navigation |
-| `06-git.ps1` | Git integration |
-| `07-psreadline.ps1` | PSReadLine configuration |
-| `08-completions.ps1` | Command completions |
-| `09-prompt.ps1` | Prompt configuration |
-| `10-docker.ps1` | Docker integration |
-| `11-help.ps1` | Profile help and discovery |
+The profile loader uses an explicit module list. Adding a file to "profile/" does not automatically register it.
 
-When adding profile functionality:
+The current managed load order is:
 
-- Place it in the module that owns the relevant responsibility.
-- Keep shared helpers in the core module.
-- Preserve the existing load order.
-- Avoid creating a new module for a small function that clearly belongs in an existing module.
-- Do not make optional integrations mandatory unless there is a strong architectural reason.
-- Do not perform downloads, installations, updates, or other network operations during profile startup.
+1. "00-core.ps1"
+2. "01-environment.ps1"
+3. "02-editor.ps1"
+4. "03-aliases.ps1"
+5. "04-functions.ps1"
+6. "05-navigation.ps1"
+7. "06-git.ps1"
+8. "07-psreadline.ps1"
+9. "08-completions.ps1"
+10. "09-prompt.ps1"
+11. "10-eza.ps1"
+12. "11-docker.ps1"
+13. "12-bat.ps1"
+14. "13-ripgrep.ps1"
+15. "14-delta.ps1"
+16. "15-fzf.ps1"
+17. "16-zoxide.ps1"
+18. "17-help.ps1"
 
-### Installed profile and repository
+The loader initializes the core module first, loads shared modules independently, selects the appropriate platform extension, and attempts personal customization last.
 
-The repository is the source of the configuration. The installed profile is the runtime.
+When adding or changing a module:
 
-The installed profile must not depend on the absolute path of a developer's repository checkout.
+- Keep its responsibility focused.
+- Preserve the established load order unless a change is necessary.
+- Register new managed modules in the loader explicitly.
+- Keep optional integrations independent where possible.
+- Avoid downloads, installations, or network operations during profile startup.
+- Record and handle failures without unnecessarily interrupting unrelated modules.
 
-Use paths relative to the installed profile or script location when resolving managed files. Do not hardcode paths such as:
+See "Profile Runtime" (docs/architecture/profile-runtime.md) for the loader contract and module behavior.
 
-```powershell
-C:\Users\Administrator\Desktop\project\pwsh-config
-```
+Platform extensions
 
-### Personal customization
+Platform-specific functionality belongs in "profile.d/":
 
-`HETFSCustom.ps1` is intended for user-owned customization.
+File| Target
+"windows.ps1"| Windows
+"linux.ps1"| Linux
+"macOS.ps1"| macOS
 
-Contributions to installation or update scripts must preserve this file when it already exists. Managed updates must not overwrite personal customizations.
+Do not place operating-system-specific commands in shared modules when they can be isolated in a platform extension.
 
-Do not add personal machine-specific settings to managed modules.
+Use PowerShell platform variables such as "$IsWindows", "$IsLinux", and "$IsMacOS" when runtime platform detection is necessary.
 
-## Configuration Script Guidelines
+Personal customization
 
-Scripts under `scripts/toots-config/` configure optional tools and applications.
+"HETFSCustom.ps1" is the user-owned customization layer.
 
-Examples include configuration for:
+It must remain separate from managed runtime files. Installation and update changes must preserve an existing customization file and must not overwrite personal settings.
 
-- bat
-- eza
-- fzf
-- Git
-- Starship
-- tldr / tlrc
-- Windows Terminal
-- yt-dlp
-- zoxide
+Do not add machine-specific paths, personal credentials, or user-specific preferences to shared modules.
 
-When modifying these scripts:
+See "Personalization Architecture" (docs/architecture/personalization.md) and the "Customization Guide" (docs/operations/customization.md).
 
-- Keep each script focused on its target application.
-- Check whether the required application is installed.
-- Validate paths before modifying files.
+Configuration and Installation Scripts
+
+Scripts under "scripts/" have distinct responsibilities:
+
+- "scripts/install-tools/" installs optional applications and dependencies.
+- "scripts/config-tools/" configures applications and integrations.
+
+Keep these responsibilities separate from profile startup.
+
+When modifying installation or configuration scripts:
+
+- Check whether the target application is available.
+- Validate input paths and destination files.
 - Preserve existing user configuration whenever possible.
-- Back up files before destructive changes.
-- Make repeated execution safe.
-- Do not run configuration scripts automatically during profile startup.
-- Provide clear output describing what was changed.
+- Avoid destructive changes without explicit user control.
+- Provide clear output describing the operation.
+- Document platform and dependency requirements.
+- Do not assume a script is portable simply because it uses PowerShell.
 
-Do not assume a configuration file belongs exclusively to this project unless the installation process explicitly manages it.
+Application configuration must have a clearly defined owner. Avoid modifying files that are also managed by another installer or profile component without documenting the interaction.
 
-## Documentation Guidelines
+See "Tooling Architecture" (docs/architecture/tooling.md).
 
-Documentation is part of the project and should be updated alongside behavior changes.
+Documentation Guidelines
 
-Use clear, concise Markdown and include practical examples where they help users understand or execute a task.
+Documentation must be updated alongside relevant behavior changes.
 
-When changing installation behavior, update the relevant installation documentation and README instructions.
+Use clear, concise Markdown, meaningful headings, valid relative links, and practical examples.
 
-When changing module responsibilities, update the architecture documentation.
+Document:
 
-When adding or completing planned functionality, update the roadmap or TODO list as appropriate.
+- Implemented behavior and tested capabilities.
+- Requirements and external dependencies.
+- Platform-specific limitations.
+- Installation, update, and removal implications.
+- Configuration ownership and user-data preservation.
+- Known issues and migration requirements.
 
-Documentation should distinguish between:
+Do not describe planned functionality as implemented.
 
-- Current implemented behavior
-- Planned behavior
-- Optional functionality
-- Requirements and limitations
+Keep the root "README.md" focused on project introduction and essential usage. Put detailed architecture, operational procedures, guides, and contributor references in "docs/".
 
-Do not document a feature as available until it has been implemented and tested.
+Start with the "documentation index" (docs/README.md). Follow the conventions in "Documentation and Contribution Conventions" (docs/contributing/conventions.md).
 
-## Testing and Validation
+Testing and Validation
 
-Before submitting a contribution, validate the affected scripts in PowerShell 7.
+Validate the affected functionality before submitting a pull request.
 
 At minimum:
 
 1. Review the diff for unintended changes.
-2. Check script syntax.
-3. Run the modified script in a suitable test environment.
-4. Verify error handling.
-5. Verify repeated execution where applicable.
+2. Check PowerShell syntax.
+3. Execute the modified code in an appropriate test environment.
+4. Verify error handling and cleanup.
+5. Check repeated execution for state-changing scripts.
 6. Confirm that existing user configuration is preserved.
+7. Update documentation where necessary.
 
-For syntax validation, you can use:
+Syntax validation
 
-```powershell
+Use the PowerShell parser to check a modified script:
+
 $Path = '.\profile\00-core.ps1'
 
 $Tokens = $null
@@ -327,106 +316,111 @@ $ParseErrors = $null
 
 if ($ParseErrors.Count -gt 0) {
     $ParseErrors | Format-List
-    throw "Syntax validation failed."
+    throw 'Syntax validation failed.'
 }
 
-Write-Host "Syntax validation passed."
-```
+Write-Host 'Syntax validation passed.'
 
-For broader validation, run the project's available tests and checks. Do not claim tests passed unless they were actually executed.
+Cross-platform validation
 
-### Installation and update testing
+Test shared runtime changes on the operating systems they are intended to support.
 
-Changes to lifecycle scripts should be tested carefully.
+Validation area| Windows| Linux| macOS
+Shared profile loading| Required| Required| Required
+Platform extension| Required| Required| Required
+Personal customization| Required| Required| Required
+External tool integration| Where supported| Where supported| Where supported
+Windows-specific installers| Required for applicable changes| Not applicable| Not applicable
+
+Use isolated environments or test accounts for installation, update, and uninstall testing.
+
+Lifecycle script validation
+
+Changes to "setprofile.ps1", "bootstrap.ps1", "setup.ps1", or "uninstall.ps1" require particular care.
 
 Verify that:
 
-- Installation targets the current user's PowerShell profile location.
-- The installed loader resolves managed files from the installed runtime.
-- Updates preserve `HETFSCustom.ps1`.
-- Existing unrelated profile files remain untouched.
-- Uninstallation removes only files owned by the project.
-- Profile startup works without network access.
+- Installation targets the intended PowerShell profile.
+- The installed loader resolves files from the installed runtime.
+- Updates preserve "HETFSCustom.ps1".
+- Unrelated profile content remains untouched.
+- Uninstallation removes only content owned by the project.
+- Startup does not depend on network access.
+- Failure and rollback behavior are handled correctly.
 
-Use a test account or isolated environment for destructive installation and uninstall tests whenever possible.
+Do not claim a test passed unless it was actually executed.
 
-## Submitting a Pull Request
+Submitting a Pull Request
 
-Before opening a pull request:
+Before opening a pull request, check the following:
 
 - [ ] The change has a clear purpose.
 - [ ] The implementation follows the project architecture.
 - [ ] No unrelated changes are included.
 - [ ] PowerShell syntax has been validated.
-- [ ] Relevant scripts have been tested.
-- [ ] Documentation has been updated where necessary.
+- [ ] Relevant behavior has been tested.
+- [ ] Cross-platform impact has been considered.
 - [ ] User data and existing configuration are preserved.
+- [ ] Documentation has been updated.
 - [ ] The diff has been reviewed.
 
-A pull request should include:
+Include these details in your pull request:
 
-**Summary**
+Summary
 
 Explain what changed and why.
 
-**Implementation**
+Implementation
 
 Describe the important implementation decisions.
 
-**Testing**
+Testing
 
-List the commands or scenarios used to validate the change.
+List the commands, operating systems, and scenarios used for validation.
 
-**Compatibility**
+Compatibility
 
-Mention any requirements, behavior changes, or migration steps.
+Mention requirements, platform limitations, behavior changes, and migration steps.
 
-Keep pull requests focused and reasonably small. If a change is large, explain why it cannot be divided into smaller contributions.
+Keep pull requests focused and reasonably small. Explain why a change needs a larger scope when it cannot be divided safely.
 
-## Reporting Bugs
+Reporting Bugs
 
-When reporting a bug, include:
+Include the following information when reporting a bug:
 
-- PowerShell version
-- Windows version, when relevant
-- The command or action that triggered the issue
-- Expected behavior
-- Actual behavior
-- Relevant error output
-- Steps to reproduce the problem
+- PowerShell version.
+- Operating system and version.
+- Command or action that triggered the issue.
+- Expected behavior.
+- Actual behavior.
+- Relevant error output.
+- Steps to reproduce the problem.
 
-Remove personal paths, credentials, tokens, and other sensitive information before sharing logs.
+Remove personal paths, credentials, access tokens, and other sensitive information before sharing logs.
 
-## Suggesting Features
+Suggesting Features
 
-Feature requests should explain:
+A useful feature request explains:
 
-- The problem the feature solves
-- Why the current profile does not adequately solve it
-- The proposed behavior
-- Whether the feature should be core or optional
-- Any additional dependencies or maintenance costs
+- The problem being solved.
+- Why existing functionality is insufficient.
+- The proposed behavior.
+- Whether the feature belongs in the core profile or an optional integration.
+- Additional dependencies and maintenance costs.
+- Expected platform support.
 
-The project prioritizes practical improvements that preserve a minimal and reliable profile.
+Prefer focused improvements that preserve the project's minimal and reliable design.
 
-A feature should not become part of the core profile merely because it is useful to one workflow. Optional functionality should remain modular whenever possible.
-
-## Code of Conduct
+Code of Conduct
 
 Contributors are expected to communicate respectfully and constructively.
 
-Be considerate of different experience levels, focus discussion on technical decisions, and accept feedback professionally.
+Keep discussions focused on technical decisions, respect different experience levels, and respond professionally to feedback. Harassment, personal attacks, and discriminatory behavior are not acceptable.
 
-Harassment, personal attacks, and discriminatory behavior are not acceptable.
+License
 
-## License
-
-By submitting a contribution, you agree that it may be distributed under the project's applicable license.
-
-Review the repository's `LICENSE` file for the exact licensing terms.
+Contributions are distributed under the terms of the project's "LICENSE" (LICENSE).
 
 ---
 
-Thank you for helping improve **pwsh-config**.
-
-Contributions that make the profile simpler, safer, more reliable, and easier to maintain are especially welcome.
+Thank you for helping improve pwsh-config. Contributions that make the project simpler, safer, more portable, and easier to maintain are especially welcome.
