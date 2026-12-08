@@ -12,9 +12,13 @@
     Get-ProfileStatus returns structured diagnostic data. Show-ProfileStatus
     presents that data in a human-readable terminal format.
 
-    Module diagnostics consume state reported by the profile loader. When
-    loader state is unavailable, the module reports that limitation instead
-    of interpreting missing data as successful loading.
+    Module diagnostics consume state reported by the profile loader and
+    diagnostic messages recorded by 00-core.ps1.
+
+    Loader lifecycle state, module diagnostic history, filesystem
+    observations, and command availability are reported separately.
+
+    Missing loader state is never interpreted as successful loading.
 
     This module is portable across Windows, Linux, and macOS.
 
@@ -33,7 +37,10 @@
       PwshProfileLoadErrors
       PwshProfileLoadWarnings
 
-    These variables must be available in the script scope shared by the
+    The core module is responsible for initializing:
+      PwshConfigDiagnostics
+
+    All state must be available in the script scope shared by the
     dot-sourced profile modules.
 #>
 
@@ -44,11 +51,12 @@
 # Keep this inventory synchronized with the module list in
 # Microsoft.PowerShell_profile.ps1.
 #
-# Loading order follows base-shell priority:
+# Loading order:
 #   00-09  Core shell, environment, interaction, and prompt
 #   10     Docker integration
-#   11-16  Navigation, discovery, file tools, and Git enhancements
+#   11-16  External tool integrations
 #   17     Help and diagnostics
+
 $script:PwshProfileHelpModules = @(
     # Base shell
     '00-core.ps1'
@@ -64,12 +72,12 @@ $script:PwshProfileHelpModules = @(
 
     # External tool integrations
     '10-docker.ps1'
-    '11-zoxide.ps1'
-    '12-fzf.ps1'
-    '13-eza.ps1'
-    '14-bat.ps1'
-    '15-ripgrep.ps1'
-    '16-delta.ps1'
+    '11-eza.ps1'
+    '12-bat.ps1'
+    '13-ripgrep.ps1'
+    '14-delta.ps1'
+    '15-fzf.ps1'
+    '16-zoxide.ps1'
 
     # Help and diagnostics
     '17-help.ps1'
@@ -94,11 +102,11 @@ $script:PwshProfileHelpCommands = @(
     [pscustomobject]@{ Name = 'home';                Description = 'Navigate to the home directory'; Group = 'NAVIGATION'; Availability = 'Core' }
     [pscustomobject]@{ Name = 'desktop';             Description = 'Navigate to the Desktop'; Group = 'NAVIGATION'; Availability = 'Core' }
     [pscustomobject]@{ Name = 'documents';           Description = 'Navigate to Documents'; Group = 'NAVIGATION'; Availability = 'Core' }
-    [pscustomobject]@{ Name = 'downloads';           Description = 'Navigate to Downloads'; Group = 'NAVIGATION'; Availability = 'Core' }
+    [pscustomobject]@{ Name = 'downloads';            Description = 'Navigate to Downloads'; Group = 'NAVIGATION'; Availability = 'Core' }
     [pscustomobject]@{ Name = 'temp';                Description = 'Navigate to the temporary directory'; Group = 'NAVIGATION'; Availability = 'Core' }
     [pscustomobject]@{ Name = 'up';                  Description = 'Navigate to a parent directory'; Group = 'NAVIGATION'; Availability = 'Core' }
     [pscustomobject]@{ Name = 'mkcd';                Description = 'Create and enter a directory'; Group = 'NAVIGATION'; Availability = 'Core' }
-    [pscustomobject]@{ Name = 'croot';               Description = 'Navigate to the pwsh-config profile runtime root'; Group = 'NAVIGATION'; Availability = 'Core' }
+    [pscustomobject]@{ Name = 'croot';               Description = 'Navigate to the pwsh-config runtime root'; Group = 'NAVIGATION'; Availability = 'Core' }
 
     # Git
     [pscustomobject]@{ Name = 'gst';                 Description = 'Show Git status'; Group = 'GIT'; Availability = 'Optional' }
@@ -134,9 +142,25 @@ $script:PwshProfileHelpAliases = @(
 )
 
 $script:PwshProfileHelpTools = @(
-    'git', 'lazygit', 'nvim', 'eza', 'fzf', 'bat', 'fd', 'rg', 'delta',
-    'zoxide', 'starship', 'gsudo', 'curl', 'wget2', 'node', 'npm',
-    'python', 'py', 'docker'
+    'git'
+    'lazygit'
+    'nvim'
+    'eza'
+    'fzf'
+    'bat'
+    'fd'
+    'rg'
+    'delta'
+    'zoxide'
+    'starship'
+    'gsudo'
+    'curl'
+    'wget2'
+    'node'
+    'npm'
+    'python'
+    'py'
+    'docker'
 )
 
 # ---------------------------------------------------------------------------
@@ -147,7 +171,11 @@ function Get-PwshProfileHelpDirectory {
     <#
     .SYNOPSIS
         Resolves the profile runtime directory.
+
+    .OUTPUTS
+        System.String
     #>
+
     [CmdletBinding()]
     param()
 
@@ -165,7 +193,11 @@ function Get-PwshProfileLoaderState {
     <#
     .SYNOPSIS
         Reads a loader-state variable without assuming it exists.
+
+    .OUTPUTS
+        System.Management.Automation.PSCustomObject
     #>
+
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -173,7 +205,10 @@ function Get-PwshProfileLoaderState {
         [string]$Name
     )
 
-    $Variable = Get-Variable -Name $Name -Scope Script -ErrorAction SilentlyContinue
+    $Variable = Get-Variable `
+        -Name $Name `
+        -Scope Script `
+        -ErrorAction SilentlyContinue
 
     if ($null -eq $Variable) {
         return [pscustomobject]@{
@@ -192,7 +227,11 @@ function Get-PwshProfilePlatformName {
     <#
     .SYNOPSIS
         Identifies the current PowerShell platform.
+
+    .OUTPUTS
+        System.String
     #>
+
     [CmdletBinding()]
     param()
 
@@ -209,6 +248,61 @@ function Get-PwshProfilePlatformName {
     }
 
     return 'Unknown'
+}
+
+function Get-PwshProfileDiagnosticState {
+    <#
+    .SYNOPSIS
+        Reads accumulated module diagnostics.
+
+    .DESCRIPTION
+        Reads the diagnostic collection initialized by 00-core.ps1.
+        It returns an explicit unavailable state when the core diagnostic
+        collection has not been initialized.
+
+    .OUTPUTS
+        System.Management.Automation.PSCustomObject
+    #>
+
+    [CmdletBinding()]
+    param()
+
+    $DiagnosticState = Get-PwshProfileLoaderState `
+        -Name 'PwshConfigDiagnostics'
+
+    if (-not $DiagnosticState.Available) {
+        return [pscustomobject]@{
+            Available = $false
+            Items     = @()
+            Errors    = @()
+            Warnings  = @()
+        }
+    }
+
+    $Items = @()
+
+    if ($null -ne $DiagnosticState.Value) {
+        $Items = @($DiagnosticState.Value)
+    }
+
+    $Errors = @(
+        $Items | Where-Object {
+            $_.Status -eq 'Error'
+        }
+    )
+
+    $Warnings = @(
+        $Items | Where-Object {
+            $_.Status -eq 'Warning'
+        }
+    )
+
+    return [pscustomobject]@{
+        Available = $true
+        Items     = $Items
+        Errors    = $Errors
+        Warnings  = $Warnings
+    }
 }
 
 # ---------------------------------------------------------------------------
@@ -230,6 +324,7 @@ function Get-ProfileHelp {
     .EXAMPLE
         Get-ProfileHelp
     #>
+
     [CmdletBinding()]
     param()
 
@@ -255,7 +350,11 @@ function Get-ProfileHelp {
         }
 
         if ($AliasName) {
-            Write-Host ('  {0,-8} {1}' -f $AliasName, $Item.Description)
+            Write-Host (
+                '  {0,-8} {1}' -f
+                $AliasName,
+                $Item.Description
+            )
         }
     }
 
@@ -266,31 +365,62 @@ function Get-ProfileHelp {
     Write-Host "`nProfile modules (expected load order)" -ForegroundColor Yellow
 
     foreach ($Module in $script:PwshProfileHelpModules) {
-        $ModulePath = Join-Path -Path $ProfileDirectory -ChildPath $Module
-        $Exists = Test-Path -LiteralPath $ModulePath -PathType Leaf
-        $ModuleStatus = if ($Exists) { 'Present' } else { 'Missing' }
-        $Color = if ($Exists) { 'Green' } else { 'Red' }
+        $ModulePath = Join-Path `
+            -Path $ProfileDirectory `
+            -ChildPath $Module
 
-        Write-Host ('  {0,-24} {1}' -f $Module, $ModuleStatus) -ForegroundColor $Color
+        $Exists = Test-Path `
+            -LiteralPath $ModulePath `
+            -PathType Leaf
+
+        $ModuleStatus = if ($Exists) {
+            'Present'
+        }
+        else {
+            'Missing'
+        }
+
+        $Color = if ($Exists) {
+            'Green'
+        }
+        else {
+            'Red'
+        }
+
+        Write-Host (
+            '  {0,-24} {1}' -f
+            $Module,
+            $ModuleStatus
+        ) -ForegroundColor $Color
     }
 
     Write-Host "`nProfile command inventory" -ForegroundColor Yellow
 
-    foreach ($GroupName in ($script:PwshProfileHelpCommands.Group | Select-Object -Unique)) {
+    $Groups = $script:PwshProfileHelpCommands.Group |
+        Select-Object -Unique
+
+    foreach ($GroupName in $Groups) {
         Write-Host ('  {0}' -f $GroupName) -ForegroundColor Cyan
 
-        foreach ($Item in ($script:PwshProfileHelpCommands | Where-Object Group -eq $GroupName)) {
-            $Command = Get-Command -Name $Item.Name -ErrorAction SilentlyContinue |
+        $GroupItems = $script:PwshProfileHelpCommands |
+            Where-Object Group -eq $GroupName
+
+        foreach ($Item in $GroupItems) {
+            $Command = Get-Command `
+                -Name $Item.Name `
+                -ErrorAction SilentlyContinue |
                 Select-Object -First 1
 
-            $Status = if ($Command) {
+            $CommandAvailable = $null -ne $Command
+
+            $DisplayStatus = if ($CommandAvailable) {
                 'Available'
             }
             else {
-                "Not loaded ($($Item.Availability))"
+                'Not currently available'
             }
 
-            $Color = if ($Command) {
+            $Color = if ($CommandAvailable) {
                 'Green'
             }
             elseif ($Item.Availability -eq 'Core') {
@@ -302,7 +432,9 @@ function Get-ProfileHelp {
 
             Write-Host (
                 '    {0,-24} {1,-24} {2}' -f
-                $Item.Name, $Status, $Item.Description
+                $Item.Name,
+                $DisplayStatus,
+                $Item.Description
             ) -ForegroundColor $Color
         }
     }
@@ -310,18 +442,28 @@ function Get-ProfileHelp {
     Write-Host "`nCommon aliases" -ForegroundColor Yellow
 
     foreach ($AliasName in $script:PwshProfileHelpAliases) {
-        $AliasCommand = Get-Command -Name $AliasName -CommandType Alias -ErrorAction SilentlyContinue |
+        $AliasCommand = Get-Command `
+            -Name $AliasName `
+            -CommandType Alias `
+            -ErrorAction SilentlyContinue |
             Select-Object -First 1
 
         if ($AliasCommand) {
-            Write-Host ('  {0,-12} {1}' -f $AliasName, $AliasCommand.Definition)
+            Write-Host (
+                '  {0,-12} {1}' -f
+                $AliasName,
+                $AliasCommand.Definition
+            )
         }
     }
 
     Write-Host "`nAvailable optional external tools" -ForegroundColor Yellow
 
     foreach ($Tool in $script:PwshProfileHelpTools) {
-        $ToolCommand = Get-Command -Name $Tool -CommandType Application -ErrorAction SilentlyContinue |
+        $ToolCommand = Get-Command `
+            -Name $Tool `
+            -CommandType Application `
+            -ErrorAction SilentlyContinue |
             Select-Object -First 1
 
         if ($ToolCommand) {
@@ -345,7 +487,9 @@ function Get-ProfileStatus {
         Performs local-only diagnostics and returns a structured object
         suitable for formatting, filtering, serialization, or automation.
 
-        Loader-reported state is kept separate from filesystem observations.
+        Loader-reported state, module diagnostic history, filesystem
+        observations, and command availability are reported separately.
+
         Missing loader state is represented explicitly and never interpreted
         as successful loading.
 
@@ -359,15 +503,19 @@ function Get-ProfileStatus {
         Get-ProfileStatus
 
     .EXAMPLE
-        Get-ProfileStatus | ConvertTo-Json -Depth 6
+        Get-ProfileStatus | ConvertTo-Json -Depth 8
     #>
+
     [CmdletBinding()]
     param()
 
     $ProfileDirectory = Get-PwshProfileHelpDirectory
-    $DirectoryExists = Test-Path -LiteralPath $ProfileDirectory -PathType Container
 
-    # Read loader state.
+    $DirectoryExists = Test-Path `
+        -LiteralPath $ProfileDirectory `
+        -PathType Container
+
+    # Read loader lifecycle state.
     $LoadedState = Get-PwshProfileLoaderState -Name 'PwshProfileLoadedModules'
     $SkippedState = Get-PwshProfileLoaderState -Name 'PwshProfileSkippedModules'
     $FailedState = Get-PwshProfileLoaderState -Name 'PwshProfileFailedModules'
@@ -376,6 +524,9 @@ function Get-ProfileStatus {
     $CustomizationState = Get-PwshProfileLoaderState -Name 'PwshProfileCustomizationStatus'
     $LoadErrorsState = Get-PwshProfileLoaderState -Name 'PwshProfileLoadErrors'
     $LoadWarningsState = Get-PwshProfileLoaderState -Name 'PwshProfileLoadWarnings'
+
+    # Read module diagnostic history independently of loader state.
+    $DiagnosticState = Get-PwshProfileDiagnosticState
 
     # All eight loader properties are required before reporting complete state.
     $LoaderStates = @(
@@ -390,47 +541,50 @@ function Get-ProfileStatus {
     )
 
     $LoaderStateAvailable = @(
-        $LoaderStates | Where-Object { -not $_.Available }
+        $LoaderStates | Where-Object {
+            -not $_.Available
+        }
     ).Count -eq 0
 
-    $LoadedModules = @()
-    if ($LoadedState.Available -and $null -ne $LoadedState.Value) {
-        $LoadedModules = @($LoadedState.Value)
-    }
+    # Normalize loader collections.
+    $LoadedModules = @(
+        if ($LoadedState.Available -and $null -ne $LoadedState.Value) {
+            $LoadedState.Value
+        }
+    )
 
-    $SkippedModules = @()
-    if ($SkippedState.Available -and $null -ne $SkippedState.Value) {
-        $SkippedModules = @($SkippedState.Value)
-    }
+    $SkippedModules = @(
+        if ($SkippedState.Available -and $null -ne $SkippedState.Value) {
+            $SkippedState.Value
+        }
+    )
 
-    $FailedModules = @()
-    if ($FailedState.Available -and $null -ne $FailedState.Value) {
-        $FailedModules = @($FailedState.Value)
-    }
+    $FailedModules = @(
+        if ($FailedState.Available -and $null -ne $FailedState.Value) {
+            $FailedState.Value
+        }
+    )
 
-    $LoadErrors = @()
-    if ($LoadErrorsState.Available -and $null -ne $LoadErrorsState.Value) {
-        $LoadErrors = @(
+    $LoadErrors = @(
+        if ($LoadErrorsState.Available -and $null -ne $LoadErrorsState.Value) {
             $LoadErrorsState.Value |
                 Where-Object {
                     $null -ne $_ -and
                     -not [string]::IsNullOrWhiteSpace([string]$_)
                 }
-        )
-    }
+        }
+    )
 
-    $LoadWarnings = @()
-    if ($LoadWarningsState.Available -and $null -ne $LoadWarningsState.Value) {
-        $LoadWarnings = @(
+    $LoadWarnings = @(
+        if ($LoadWarningsState.Available -and $null -ne $LoadWarningsState.Value) {
             $LoadWarningsState.Value |
                 Where-Object {
                     $null -ne $_ -and
                     -not [string]::IsNullOrWhiteSpace([string]$_)
                 }
-        )
-    }
+        }
+    )
 
-    # A missing state variable is different from an initialized empty list.
     $LoaderStatePropertiesAvailable = [pscustomobject]@{
         LoadedModules       = $LoadedState.Available
         SkippedModules      = $SkippedState.Available
@@ -444,8 +598,13 @@ function Get-ProfileStatus {
 
     # Module inventory combines filesystem observations with loader reports.
     $ModuleResults = foreach ($Module in $script:PwshProfileHelpModules) {
-        $ModulePath = Join-Path -Path $ProfileDirectory -ChildPath $Module
-        $Exists = Test-Path -LiteralPath $ModulePath -PathType Leaf
+        $ModulePath = Join-Path `
+            -Path $ProfileDirectory `
+            -ChildPath $Module
+
+        $Exists = Test-Path `
+            -LiteralPath $ModulePath `
+            -PathType Leaf
 
         $Loaded = $Module -in $LoadedModules
         $Skipped = $Module -in $SkippedModules
@@ -481,11 +640,17 @@ function Get-ProfileStatus {
         }
     }
 
-    $MissingModules = @($ModuleResults | Where-Object { -not $_.Exists })
+    $MissingModules = @(
+        $ModuleResults | Where-Object {
+            -not $_.Exists
+        }
+    )
 
     # Command availability is a session observation, not proof of ownership.
     $CommandResults = foreach ($Item in $script:PwshProfileHelpCommands) {
-        $Command = Get-Command -Name $Item.Name -ErrorAction SilentlyContinue |
+        $Command = Get-Command `
+            -Name $Item.Name `
+            -ErrorAction SilentlyContinue |
             Select-Object -First 1
 
         [pscustomobject]@{
@@ -494,50 +659,84 @@ function Get-ProfileStatus {
             Group        = $Item.Group
             Availability = $Item.Availability
             Available    = ($null -ne $Command)
-            CommandType  = if ($Command) { [string]$Command.CommandType } else { $null }
-            Source       = if ($Command) { $Command.Source } else { $null }
+            CommandType  = if ($Command) {
+                [string]$Command.CommandType
+            }
+            else {
+                $null
+            }
+            Source       = if ($Command) {
+                $Command.Source
+            }
+            else {
+                $null
+            }
         }
     }
 
     $MissingCoreCommands = @(
         $CommandResults |
             Where-Object {
-                -not $_.Available -and $_.Availability -eq 'Core'
+                -not $_.Available -and
+                $_.Availability -eq 'Core'
             }
     )
 
-    $CommandGroupResults = foreach ($GroupName in ($CommandResults.Group | Select-Object -Unique)) {
-        $GroupItems = @($CommandResults | Where-Object Group -eq $GroupName)
+    $CommandGroups = $CommandResults.Group |
+        Select-Object -Unique
+
+    $CommandGroupResults = foreach ($GroupName in $CommandGroups) {
+        $GroupItems = @(
+            $CommandResults |
+                Where-Object Group -eq $GroupName
+        )
 
         [pscustomobject]@{
             Name        = $GroupName
             Total       = $GroupItems.Count
-            Available   = @($GroupItems | Where-Object Available).Count
-            Missing     = @($GroupItems | Where-Object { -not $_.Available }).Count
+            Available   = @(
+                $GroupItems | Where-Object Available
+            ).Count
+            Missing     = @(
+                $GroupItems | Where-Object {
+                    -not $_.Available
+                }
+            ).Count
             MissingCore = @(
                 $GroupItems |
                     Where-Object {
-                        -not $_.Available -and $_.Availability -eq 'Core'
+                        -not $_.Available -and
+                        $_.Availability -eq 'Core'
                     }
             )
         }
     }
 
-    # External applications are detected without executing them.
+    # Detect external applications without executing them.
     $ToolResults = foreach ($Tool in $script:PwshProfileHelpTools) {
-        $ToolCommand = Get-Command -Name $Tool -CommandType Application -ErrorAction SilentlyContinue |
+        $ToolCommand = Get-Command `
+            -Name $Tool `
+            -CommandType Application `
+            -ErrorAction SilentlyContinue |
             Select-Object -First 1
 
         [pscustomobject]@{
             Name      = $Tool
             Available = ($null -ne $ToolCommand)
-            Path      = if ($ToolCommand) { $ToolCommand.Source } else { $null }
+            Path      = if ($ToolCommand) {
+                $ToolCommand.Source
+            }
+            else {
+                $null
+            }
         }
     }
 
-    $AvailableToolCount = @($ToolResults | Where-Object Available).Count
+    $AvailableToolCount = @(
+        $ToolResults | Where-Object Available
+    ).Count
 
-    # Platform fallback is an OS observation, not a loader confirmation.
+    # Platform fallback is an OS observation, not loader confirmation.
     $DetectedPlatform = if (
         $PlatformState.Available -and
         -not [string]::IsNullOrWhiteSpace([string]$PlatformState.Value)
@@ -562,17 +761,27 @@ function Get-ProfileStatus {
         'Not reported by loader'
     }
 
-    # Do not claim the profile is healthy when loader state is unavailable.
+    # Evaluate summary status without double-counting loader and module
+    # diagnostic errors. Each source remains separately visible.
+    $HasLoaderFailures = (
+        $FailedModules.Count -gt 0 -or
+        $LoadErrors.Count -gt 0
+    )
+
+    $HasModuleDiagnosticErrors = $DiagnosticState.Errors.Count -gt 0
+
+    $HasRequiredFailures = (
+        -not $DirectoryExists -or
+        $MissingModules.Count -gt 0 -or
+        $HasLoaderFailures -or
+        $HasModuleDiagnosticErrors -or
+        $MissingCoreCommands.Count -gt 0
+    )
+
     $SummaryStatus = if (-not $LoaderStateAvailable) {
         'UNKNOWN'
     }
-    elseif (
-        -not $DirectoryExists -or
-        $MissingModules.Count -gt 0 -or
-        $FailedModules.Count -gt 0 -or
-        $LoadErrors.Count -gt 0 -or
-        $MissingCoreCommands.Count -gt 0
-    ) {
+    elseif ($HasRequiredFailures) {
         'REVIEW'
     }
     else {
@@ -582,7 +791,7 @@ function Get-ProfileStatus {
     [pscustomobject]@{
         PSTypeName = 'PwshConfig.ProfileStatus'
 
-        Timestamp = Get-Date
+        Timestamp = [DateTimeOffset]::Now
 
         Profile = [pscustomobject]@{
             Directory       = $ProfileDirectory
@@ -590,20 +799,28 @@ function Get-ProfileStatus {
         }
 
         Loader = [pscustomobject]@{
-            StateAvailable   = $LoaderStateAvailable
-            StateProperties  = $LoaderStatePropertiesAvailable
-            LoadedModules    = $LoadedModules
-            SkippedModules   = $SkippedModules
-            FailedModules    = $FailedModules
-            LoadErrors       = $LoadErrors
-            LoadWarnings     = $LoadWarnings
+            StateAvailable  = $LoaderStateAvailable
+            StateProperties = $LoaderStatePropertiesAvailable
+            LoadedModules   = $LoadedModules
+            SkippedModules  = $SkippedModules
+            FailedModules   = $FailedModules
+            LoadErrors      = $LoadErrors
+            LoadWarnings    = $LoadWarnings
+        }
+
+        Diagnostics = [pscustomobject]@{
+            Available = $DiagnosticState.Available
+            Items     = $DiagnosticState.Items
+            Errors    = $DiagnosticState.Errors
+            Warnings  = $DiagnosticState.Warnings
+            Total     = $DiagnosticState.Items.Count
         }
 
         Platform = [pscustomobject]@{
-            Name            = $DetectedPlatform
-            NameReported    = $PlatformState.Available
+            Name           = $DetectedPlatform
+            NameReported   = $PlatformState.Available
             ExtensionStatus = $ReportedPlatformStatus
-            StatusReported  = $PlatformStatusState.Available
+            StatusReported = $PlatformStatusState.Available
         }
 
         Customization = [pscustomobject]@{
@@ -624,18 +841,24 @@ function Get-ProfileStatus {
             Items     = $ToolResults
             Available = $AvailableToolCount
             Total     = $ToolResults.Count
-            Missing   = @($ToolResults | Where-Object { -not $_.Available })
+            Missing   = @(
+                $ToolResults | Where-Object {
+                    -not $_.Available
+                }
+            )
         }
 
         Summary = [pscustomobject]@{
-            Status                = $SummaryStatus
-            MissingModuleFiles    = $MissingModules.Count
-            FailedModules         = $FailedModules.Count
-            RecordedLoadErrors    = $LoadErrors.Count
-            RecordedLoadWarnings  = $LoadWarnings.Count
-            MissingCoreCommands   = $MissingCoreCommands.Count
-            AvailableTools        = $AvailableToolCount
-            TotalTools            = $ToolResults.Count
+            Status                  = $SummaryStatus
+            MissingModuleFiles      = $MissingModules.Count
+            FailedModules           = $FailedModules.Count
+            RecordedLoadErrors      = $LoadErrors.Count
+            RecordedLoadWarnings    = $LoadWarnings.Count
+            ModuleDiagnosticErrors  = $DiagnosticState.Errors.Count
+            ModuleDiagnosticWarnings = $DiagnosticState.Warnings.Count
+            MissingCoreCommands     = $MissingCoreCommands.Count
+            AvailableTools          = $AvailableToolCount
+            TotalTools              = $ToolResults.Count
         }
     }
 }
@@ -656,8 +879,9 @@ function Show-ProfileStatus {
         Show-ProfileStatus
 
     .EXAMPLE
-        Get-ProfileStatus | ConvertTo-Json -Depth 6
+        Get-ProfileStatus | ConvertTo-Json -Depth 8
     #>
+
     [CmdletBinding()]
     param()
 
@@ -667,14 +891,33 @@ function Show-ProfileStatus {
     Write-Host 'PowerShell Profile Status' -ForegroundColor Cyan
     Write-Host '=========================' -ForegroundColor Cyan
 
+    # Profile
     Write-Host "`nPROFILE" -ForegroundColor Yellow
-    Write-Host ('  Profile module directory: {0}' -f $Status.Profile.Directory)
 
-    $DirectoryColor = if ($Status.Profile.DirectoryExists) { 'Green' } else { 'Red' }
-    $DirectoryLabel = if ($Status.Profile.DirectoryExists) { 'Available' } else { 'Missing' }
+    Write-Host (
+        '  Profile module directory: {0}' -f
+        $Status.Profile.Directory
+    )
 
-    Write-Host ('  Directory: {0}' -f $DirectoryLabel) -ForegroundColor $DirectoryColor
+    $DirectoryColor = if ($Status.Profile.DirectoryExists) {
+        'Green'
+    }
+    else {
+        'Red'
+    }
 
+    $DirectoryLabel = if ($Status.Profile.DirectoryExists) {
+        'Available'
+    }
+    else {
+        'Missing'
+    }
+
+    Write-Host (
+        '  Directory: {0}' -f $DirectoryLabel
+    ) -ForegroundColor $DirectoryColor
+
+    # Loader
     Write-Host "`nLOADER" -ForegroundColor Yellow
 
     if ($Status.Loader.StateAvailable) {
@@ -685,6 +928,7 @@ function Show-ProfileStatus {
         Write-Host '  Module loading outcomes cannot be verified.' -ForegroundColor DarkYellow
     }
 
+    # Modules
     Write-Host "`nMODULES" -ForegroundColor Yellow
 
     foreach ($Module in $Status.Modules) {
@@ -697,12 +941,22 @@ function Show-ProfileStatus {
             default { 'DarkYellow' }
         }
 
-        Write-Host ('  {0,-24} {1}' -f $Module.Name, $Module.Status.ToUpperInvariant()) -ForegroundColor $Color
+        Write-Host (
+            '  {0,-24} {1}' -f
+            $Module.Name,
+            $Module.Status.ToUpperInvariant()
+        ) -ForegroundColor $Color
     }
 
+    # Platform and customization
     Write-Host "`nPLATFORM & PERSONAL CUSTOMIZATION" -ForegroundColor Yellow
 
-    $PlatformColor = if ($Status.Platform.StatusReported) { 'Green' } else { 'DarkYellow' }
+    $PlatformColor = if ($Status.Platform.StatusReported) {
+        'Green'
+    }
+    else {
+        'DarkYellow'
+    }
 
     Write-Host (
         '  Platform: {0} ({1})' -f
@@ -710,41 +964,87 @@ function Show-ProfileStatus {
         $Status.Platform.ExtensionStatus
     ) -ForegroundColor $PlatformColor
 
-    $CustomizationColor = if ($Status.Customization.StatusReported) { 'Green' } else { 'DarkYellow' }
+    $CustomizationColor = if ($Status.Customization.StatusReported) {
+        'Green'
+    }
+    else {
+        'DarkYellow'
+    }
 
     Write-Host (
         '  HETFSCustom.ps1: {0}' -f
         $Status.Customization.Status
     ) -ForegroundColor $CustomizationColor
 
-    Write-Host "`nLOAD ERRORS" -ForegroundColor Yellow
+    # Loader errors and warnings
+    Write-Host "`nLOADER ERRORS" -ForegroundColor Yellow
 
     if (-not $Status.Loader.StateProperties.LoadErrors) {
-        Write-Host '  Loader did not report load errors; state unavailable.' -ForegroundColor DarkYellow
+        Write-Host '  Loader error state is unavailable.' -ForegroundColor DarkYellow
     }
     elseif ($Status.Loader.LoadErrors.Count -eq 0) {
         Write-Host '  No recorded profile load errors.' -ForegroundColor Green
     }
     else {
         foreach ($LoadError in $Status.Loader.LoadErrors) {
-            Write-Host ('  - {0}' -f $LoadError) -ForegroundColor Red
+            Write-Host (
+                '  - {0}' -f $LoadError
+            ) -ForegroundColor Red
         }
     }
 
+    Write-Host "`nLOADER WARNINGS" -ForegroundColor Yellow
+
     if (-not $Status.Loader.StateProperties.LoadWarnings) {
-        Write-Host '  Loader warnings: Not reported.' -ForegroundColor DarkYellow
+        Write-Host '  Loader warning state is unavailable.' -ForegroundColor DarkYellow
     }
     elseif ($Status.Loader.LoadWarnings.Count -eq 0) {
         Write-Host '  No recorded profile load warnings.' -ForegroundColor Green
     }
     else {
-        Write-Host ('  Recorded loader warnings: {0}' -f $Status.Loader.LoadWarnings.Count) -ForegroundColor Yellow
-
         foreach ($LoadWarning in $Status.Loader.LoadWarnings) {
-            Write-Host ('  - {0}' -f $LoadWarning) -ForegroundColor DarkYellow
+            Write-Host (
+                '  - {0}' -f $LoadWarning
+            ) -ForegroundColor DarkYellow
         }
     }
 
+    # Module diagnostics
+    Write-Host "`nMODULE DIAGNOSTICS" -ForegroundColor Yellow
+
+    if (-not $Status.Diagnostics.Available) {
+        Write-Host '  Core diagnostic collection is unavailable.' -ForegroundColor DarkYellow
+    }
+    elseif ($Status.Diagnostics.Total -eq 0) {
+        Write-Host '  No module diagnostics have been recorded.' -ForegroundColor Green
+    }
+    else {
+        foreach ($Diagnostic in $Status.Diagnostics.Items) {
+            $DiagnosticColor = switch ($Diagnostic.Status) {
+                'Error'   { 'Red' }
+                'Warning' { 'Yellow' }
+                default   { 'DarkGray' }
+            }
+
+            $DiagnosticMessage = if (
+                [string]::IsNullOrWhiteSpace([string]$Diagnostic.Message)
+            ) {
+                ''
+            }
+            else {
+                ': {0}' -f $Diagnostic.Message
+            }
+
+            Write-Host (
+                '  [{0}] {1}{2}' -f
+                $Diagnostic.Status.ToUpperInvariant(),
+                $Diagnostic.Module,
+                $DiagnosticMessage
+            ) -ForegroundColor $DiagnosticColor
+        }
+    }
+
+    # Command groups
     Write-Host "`nCOMMAND GROUPS" -ForegroundColor Yellow
 
     foreach ($Group in $Status.Commands.Groups) {
@@ -769,10 +1069,13 @@ function Show-ProfileStatus {
             $MissingNames = @(
                 $Status.Commands.Items |
                     Where-Object {
-                        $_.Group -eq $Group.Name -and -not $_.Available
+                        $_.Group -eq $Group.Name -and
+                        -not $_.Available
                     } |
                     ForEach-Object {
-                        '{0} [{1}]' -f $_.Name, $_.Availability
+                        '{0} [{1}]' -f
+                        $_.Name,
+                        $_.Availability
                     }
             )
 
@@ -783,17 +1086,23 @@ function Show-ProfileStatus {
         }
     }
 
+    # Optional tools
     Write-Host "`nOPTIONAL EXTERNAL TOOLS" -ForegroundColor Yellow
 
     foreach ($Tool in $Status.Tools.Items) {
         if ($Tool.Available) {
-            Write-Host ('  [OK]       {0}' -f $Tool.Name) -ForegroundColor Green
+            Write-Host (
+                '  [OK]       {0}' -f $Tool.Name
+            ) -ForegroundColor Green
         }
         else {
-            Write-Host ('  [OPTIONAL] {0} not found' -f $Tool.Name) -ForegroundColor DarkYellow
+            Write-Host (
+                '  [OPTIONAL] {0} not found' -f $Tool.Name
+            ) -ForegroundColor DarkYellow
         }
     }
 
+    # Summary
     Write-Host "`nSUMMARY" -ForegroundColor Yellow
 
     $SummaryColor = switch ($Status.Summary.Status) {
@@ -803,12 +1112,45 @@ function Show-ProfileStatus {
         default   { 'Yellow' }
     }
 
-    Write-Host ('  Status: {0}' -f $Status.Summary.Status) -ForegroundColor $SummaryColor
-    Write-Host ('  Missing module files: {0}' -f $Status.Summary.MissingModuleFiles)
-    Write-Host ('  Failed modules: {0}' -f $Status.Summary.FailedModules)
-    Write-Host ('  Recorded load errors: {0}' -f $Status.Summary.RecordedLoadErrors)
-    Write-Host ('  Recorded load warnings: {0}' -f $Status.Summary.RecordedLoadWarnings)
-    Write-Host ('  Missing core commands: {0}' -f $Status.Summary.MissingCoreCommands)
+    Write-Host (
+        '  Status: {0}' -f $Status.Summary.Status
+    ) -ForegroundColor $SummaryColor
+
+    Write-Host (
+        '  Missing module files: {0}' -f
+        $Status.Summary.MissingModuleFiles
+    )
+
+    Write-Host (
+        '  Failed modules: {0}' -f
+        $Status.Summary.FailedModules
+    )
+
+    Write-Host (
+        '  Recorded loader errors: {0}' -f
+        $Status.Summary.RecordedLoadErrors
+    )
+
+    Write-Host (
+        '  Recorded loader warnings: {0}' -f
+        $Status.Summary.RecordedLoadWarnings
+    )
+
+    Write-Host (
+        '  Module diagnostic errors: {0}' -f
+        $Status.Summary.ModuleDiagnosticErrors
+    )
+
+    Write-Host (
+        '  Module diagnostic warnings: {0}' -f
+        $Status.Summary.ModuleDiagnosticWarnings
+    )
+
+    Write-Host (
+        '  Missing core commands: {0}' -f
+        $Status.Summary.MissingCoreCommands
+    )
+
     Write-Host (
         '  Optional tools available: {0}/{1}' -f
         $Status.Summary.AvailableTools,
@@ -863,6 +1205,7 @@ function Find-ProfileCommand {
     .EXAMPLE
         pf '*docker*' | Format-Table -AutoSize
     #>
+
     [CmdletBinding()]
     param(
         [Parameter(Mandatory, Position = 0)]
@@ -890,7 +1233,9 @@ function Find-ProfileCommand {
     }
 
     Get-Command @SearchParameters |
-        Sort-Object -Property Name, { [string]$_.CommandType } |
+        Sort-Object -Property Name, {
+            [string]$_.CommandType
+        } |
         Select-Object Name, CommandType, Source, Definition
 }
 
@@ -899,13 +1244,21 @@ function Find-ProfileCommand {
 # ---------------------------------------------------------------------------
 
 # Register aliases only when their names are not already defined.
-# Existing user or platform aliases are never overwritten.
+# Existing user and platform aliases are never overwritten.
+
 foreach ($AliasDefinition in @(
     @{ Name = 'ph';  Target = 'Get-ProfileHelp' }
     @{ Name = 'pf';  Target = 'Find-ProfileCommand' }
     @{ Name = 'pss'; Target = 'Show-ProfileStatus' }
 )) {
-    if (-not (Get-Command -Name $AliasDefinition.Name -ErrorAction SilentlyContinue)) {
-        Set-Alias -Name $AliasDefinition.Name -Value $AliasDefinition.Target -Scope Global
+    $ExistingCommand = Get-Command `
+        -Name $AliasDefinition.Name `
+        -ErrorAction SilentlyContinue
+
+    if ($null -eq $ExistingCommand) {
+        Set-Alias `
+            -Name $AliasDefinition.Name `
+            -Value $AliasDefinition.Target `
+            -Scope Global
     }
 }
