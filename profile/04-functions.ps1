@@ -1,3 +1,4 @@
+
 #Requires -Version 7.0
 
 <#
@@ -28,6 +29,60 @@
 # Do not enable strict mode in a dot-sourced interactive profile module.
 
 # ============================================================
+# Diagnostics
+# ============================================================
+
+function Write-ProfileFunctionsDiagnostic {
+    <#
+    .SYNOPSIS
+        Writes a diagnostic message for this profile module.
+
+    .DESCRIPTION
+        Delegates to the shared diagnostic function when available.
+        Provides a fallback for isolated module loading and testing.
+    #>
+
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [ValidateSet('Loaded', 'Skipped', 'Warning', 'Error', 'Info')]
+        [string]$Status,
+
+        [Parameter(Mandatory)]
+        [ValidateNotNullOrEmpty()]
+        [string]$Message
+    )
+
+    $DiagnosticCommand = Get-Command `
+        -Name Write-PwshConfigDiagnostic `
+        -CommandType Function `
+        -ErrorAction SilentlyContinue
+
+    if ($null -ne $DiagnosticCommand) {
+        Write-PwshConfigDiagnostic `
+            -Module '04-functions.ps1' `
+            -Status $Status `
+            -Message $Message
+
+        return
+    }
+
+    switch ($Status) {
+        'Error' {
+            Write-Error $Message -ErrorAction Continue
+        }
+
+        'Warning' {
+            Write-Warning $Message -WarningAction Continue
+        }
+
+        default {
+            Write-Verbose $Message
+        }
+    }
+}
+
+# ============================================================
 # Profile Management
 # ============================================================
 
@@ -36,6 +91,14 @@ function Edit-Profile {
     .SYNOPSIS
         Opens the main PowerShell profile configuration.
 
+    .DESCRIPTION
+        Uses Get-ProfileEditor from 02-editor.ps1 to resolve the
+        configured editor. Does not implement a separate editor
+        discovery or fallback mechanism.
+
+    .OUTPUTS
+        System.Object
+
     .EXAMPLE
         Edit-Profile
     #>
@@ -43,89 +106,82 @@ function Edit-Profile {
     [CmdletBinding()]
     param()
 
-    # Use the shared path helper when it is available. Fall back to
-    # PowerShell's current-user/current-host profile path so this
-    # function does not fail because a helper module was not loaded.
-    $ProfilePath = $PROFILE
+    $ProfilePath = [string]$PROFILE
 
-    if (Get-Command -Name Get-ProfilePath -ErrorAction SilentlyContinue) {
+    if (Get-Command -Name Get-ProfilePath -CommandType Function -ErrorAction SilentlyContinue) {
         try {
-            $ResolvedProfilePath = Get-ProfilePath -RelativePath 'Microsoft.PowerShell_profile.ps1'
+            $ResolvedProfilePath = Get-ProfilePath `
+                -RelativePath 'Microsoft.PowerShell_profile.ps1'
 
             if (-not [string]::IsNullOrWhiteSpace([string]$ResolvedProfilePath)) {
                 $ProfilePath = [string]$ResolvedProfilePath
             }
         }
         catch {
-            Write-Verbose "Get-ProfilePath failed; using the active profile path. $($_.Exception.Message)"
+            Write-ProfileFunctionsDiagnostic `
+                -Status Warning `
+                -Message (
+                    'Could not resolve the managed profile path. ' +
+                    "Using the active profile path instead. $($_.Exception.Message)"
+                )
         }
+    }
+
+    if ([string]::IsNullOrWhiteSpace($ProfilePath)) {
+        throw 'The active PowerShell profile path is unavailable.'
     }
 
     if (-not (Test-Path -LiteralPath $ProfilePath -PathType Leaf)) {
         throw "Profile entry point was not found: $ProfilePath"
     }
 
-    $Editor = $null
+    $EditorResolver = Get-Command `
+        -Name Get-ProfileEditor `
+        -CommandType Function `
+        -ErrorAction SilentlyContinue
 
-    if (Get-Command -Name Get-ProfileEditor -ErrorAction SilentlyContinue) {
-        try {
-            $Editor = Get-ProfileEditor
-        }
-        catch {
-            Write-Verbose "Get-ProfileEditor failed; selecting an available editor. $($_.Exception.Message)"
-        }
+    if ($null -eq $EditorResolver) {
+        throw (
+            'Get-ProfileEditor is unavailable. Ensure 02-editor.ps1 ' +
+            'is loaded before invoking Edit-Profile.'
+        )
     }
 
-    if ($null -eq $Editor) {
-        $EditorCandidates = @()
-
-        foreach ($EnvironmentVariable in @('VISUAL', 'EDITOR')) {
-            $EnvironmentEditor = [Environment]::GetEnvironmentVariable($EnvironmentVariable)
-
-            if (-not [string]::IsNullOrWhiteSpace($EnvironmentEditor)) {
-                $EditorCandidates += $EnvironmentEditor
-            }
-        }
-
-        $EditorCandidates += @('nvim', 'vim', 'vi', 'notepad')
-
-        foreach ($Candidate in $EditorCandidates) {
-            $EditorCommand = Get-Command -Name $Candidate -ErrorAction SilentlyContinue
-
-            if ($null -ne $EditorCommand) {
-                $Editor = $EditorCommand
-                break
-            }
-        }
+    try {
+        $Editor = Get-ProfileEditor
+    }
+    catch {
+        throw "Could not resolve the configured profile editor: $($_.Exception.Message)"
     }
 
-    if ($null -eq $Editor) {
-        throw 'No supported profile editor is available.'
+    if (
+        $null -eq $Editor -or
+        $Editor -isnot [System.Management.Automation.CommandInfo] -or
+        $Editor.CommandType -ne [System.Management.Automation.CommandTypes]::Application
+    ) {
+        throw 'Get-ProfileEditor did not return a valid executable application.'
     }
 
-    if ($Editor -is [string]) {
-        $EditorCommand = Get-Command -Name $Editor -ErrorAction SilentlyContinue
-
-        if ($null -eq $EditorCommand) {
-            throw "The configured profile editor was not found: $Editor"
-        }
-
-        $Editor = $EditorCommand
+    $EditorPath = if (-not [string]::IsNullOrWhiteSpace([string]$Editor.Path)) {
+        [string]$Editor.Path
     }
-
-    $EditorPath = if ($Editor.Source) {
-        $Editor.Source
-    }
-    elseif ($Editor.Path) {
-        $Editor.Path
+    elseif (-not [string]::IsNullOrWhiteSpace([string]$Editor.Source)) {
+        [string]$Editor.Source
     }
     else {
-        $Editor.Name
+        $null
     }
 
-    if ([string]::IsNullOrWhiteSpace([string]$EditorPath)) {
-        throw 'The profile editor could not be resolved to an executable.'
+    if (
+        [string]::IsNullOrWhiteSpace($EditorPath) -or
+        -not (Test-Path -LiteralPath $EditorPath -PathType Leaf)
+    ) {
+        throw 'The configured profile editor does not resolve to an existing executable.'
     }
+
+    Write-ProfileFunctionsDiagnostic `
+        -Status Info `
+        -Message "Opening the PowerShell profile with $EditorPath."
 
     & $EditorPath $ProfilePath
 }
@@ -148,7 +204,12 @@ if (-not (Get-Command -Name touch -ErrorAction SilentlyContinue)) {
             Existing files are never overwritten; only their LastWriteTime
             is updated.
 
+            A directory is never modified.
+
             Supports -WhatIf and -Confirm.
+
+        .OUTPUTS
+            System.IO.FileInfo
 
         .EXAMPLE
             touch notes.txt
@@ -168,13 +229,17 @@ if (-not (Get-Command -Name touch -ErrorAction SilentlyContinue)) {
                 ValueFromPipelineByPropertyName
             )]
             [Alias('FullName')]
+            [ValidateNotNullOrEmpty()]
             [string[]]$Path
         )
 
         process {
             foreach ($FilePath in $Path) {
                 if ([string]::IsNullOrWhiteSpace($FilePath)) {
-                    Write-Warning 'Skipping an empty file path.'
+                    Write-ProfileFunctionsDiagnostic `
+                        -Status Warning `
+                        -Message 'Skipping an empty file path.'
+
                     continue
                 }
 
@@ -188,10 +253,15 @@ if (-not (Get-Command -Name touch -ErrorAction SilentlyContinue)) {
                     )
 
                     if (Test-Path -LiteralPath $ResolvedPath) {
-                        $Item = Get-Item -LiteralPath $ResolvedPath -ErrorAction Stop
+                        $Item = Get-Item `
+                            -LiteralPath $ResolvedPath `
+                            -ErrorAction Stop
 
                         if ($Item.PSIsContainer) {
-                            Write-Warning "Skipping directory: $FilePath"
+                            Write-ProfileFunctionsDiagnostic `
+                                -Status Warning `
+                                -Message "Skipping directory: $FilePath"
+
                             continue
                         }
 
@@ -203,6 +273,8 @@ if (-not (Get-Command -Name touch -ErrorAction SilentlyContinue)) {
                                 $Item.FullName,
                                 [DateTime]::Now
                             )
+
+                            Get-Item -LiteralPath $Item.FullName
                         }
                     }
                     else {
@@ -210,17 +282,24 @@ if (-not (Get-Command -Name touch -ErrorAction SilentlyContinue)) {
                             $ResolvedPath,
                             'Create empty file'
                         )) {
-                            $ParentPath = [System.IO.Path]::GetDirectoryName($ResolvedPath)
+                            $ParentPath = [System.IO.Path]::GetDirectoryName(
+                                $ResolvedPath
+                            )
 
                             if (
                                 -not [string]::IsNullOrWhiteSpace($ParentPath) -and
-                                -not (Test-Path -LiteralPath $ParentPath -PathType Container)
+                                -not (
+                                    Test-Path `
+                                        -LiteralPath $ParentPath `
+                                        -PathType Container
+                                )
                             ) {
                                 throw "Parent directory does not exist: $ParentPath"
                             }
 
-                            # CreateNew is atomic and prevents overwriting a file
-                            # created by another process after the existence check.
+                            # The initial existence check is subject to a
+                            # race with other processes. CreateNew provides
+                            # the final atomic protection against overwrites.
                             $Stream = [System.IO.File]::Open(
                                 $ResolvedPath,
                                 [System.IO.FileMode]::CreateNew,
@@ -234,51 +313,19 @@ if (-not (Get-Command -Name touch -ErrorAction SilentlyContinue)) {
                             finally {
                                 $Stream.Dispose()
                             }
+
+                            Get-Item -LiteralPath $ResolvedPath
                         }
                     }
                 }
                 catch {
-                    Write-Error "Could not process '$FilePath': $($_.Exception.Message)"
+                    Write-ProfileFunctionsDiagnostic `
+                        -Status Error `
+                        -Message "Could not process '$FilePath': $($_.Exception.Message)"
                 }
             }
         }
     }
-}
-
-function Find-File {
-    <#
-    .SYNOPSIS
-        Searches recursively for files by name.
-
-    .DESCRIPTION
-        Searches the specified directory recursively.
-        Hidden files and directories are included.
-
-    .EXAMPLE
-        Find-File -Name '*.ps1'
-
-    .EXAMPLE
-        Find-File -Name 'README.md' -Path ./Projects
-    #>
-
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory, Position = 0)]
-        [ValidateNotNullOrEmpty()]
-        [string]$Name,
-
-        [Parameter(Position = 1)]
-        [ValidateNotNullOrEmpty()]
-        [string]$Path = '.'
-    )
-
-    Get-ChildItem `
-        -LiteralPath $Path `
-        -Filter $Name `
-        -File `
-        -Recurse `
-        -Force `
-        -ErrorAction SilentlyContinue
 }
 
 # ============================================================
@@ -298,6 +345,13 @@ if (
         .SYNOPSIS
             Copies text to the system clipboard.
 
+        .DESCRIPTION
+            Joins the supplied arguments with spaces and copies the
+            resulting string to the system clipboard.
+
+        .OUTPUTS
+            None
+
         .EXAMPLE
             cpy some text to copy
         #>
@@ -309,6 +363,7 @@ if (
                 Position = 0,
                 ValueFromRemainingArguments
             )]
+            [ValidateNotNullOrEmpty()]
             [string[]]$Text
         )
 
@@ -324,6 +379,12 @@ if (
         <#
         .SYNOPSIS
             Retrieves text from the system clipboard.
+
+        .OUTPUTS
+            System.String
+
+        .EXAMPLE
+            pst
         #>
 
         [CmdletBinding()]
@@ -347,12 +408,21 @@ if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) {
             Extracts a ZIP archive to a destination directory.
 
         .DESCRIPTION
-            Uses Expand-Archive.
+            Uses the .NET ZIP extraction API.
 
-            Existing destination contents are protected unless -Force
-            is explicitly supplied.
+            Without -Force, extraction is rejected when the destination
+            directory contains existing items.
+
+            With -Force, existing files with matching archive paths can
+            be overwritten. Unrelated destination files are not deleted.
+
+            ZIP entry paths are handled by the .NET extraction API, which
+            validates extraction paths against directory traversal.
 
             Supports -WhatIf and -Confirm.
+
+        .OUTPUTS
+            None
 
         .EXAMPLE
             unzip ./archive.zip
@@ -383,9 +453,7 @@ if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) {
             [switch]$Force
         )
 
-        $CurrentLocation = Get-Location
-
-        if ($CurrentLocation.Provider.Name -ne 'FileSystem') {
+        if ((Get-Location).Provider.Name -ne 'FileSystem') {
             throw 'ZIP extraction requires a FileSystem location.'
         }
 
@@ -400,6 +468,7 @@ if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) {
         }
 
         $ArchivePath = $Archive.FullName
+
         $Destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath(
             $DestinationPath
         )
@@ -424,12 +493,15 @@ if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) {
             )
 
             if ($ExistingItems.Count -gt 0) {
-                throw "Destination contains existing items. Use -Force to allow extraction: $Destination"
+                throw (
+                    'Destination contains existing items. Use -Force to ' +
+                    "allow extraction without deleting unrelated files: $Destination"
+                )
             }
         }
 
         $Action = if ($Force) {
-            'Extract ZIP archive and overwrite existing files'
+            'Extract ZIP archive and overwrite matching files'
         }
         else {
             'Extract ZIP archive without overwriting existing files'
@@ -448,17 +520,30 @@ if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) {
                     Out-Null
             }
 
-            $ExpandParameters = @{
-                LiteralPath     = $ArchivePath
-                DestinationPath = $Destination
-                ErrorAction     = 'Stop'
-            }
+            try {
+                # The overload with overwriteFiles is available in the
+                # .NET runtime used by PowerShell 7.
+                Add-Type `
+                    -AssemblyName System.IO.Compression.ZipFile `
+                    -ErrorAction Stop
 
-            if ($Force) {
-                $ExpandParameters.Force = $true
-            }
+                [System.IO.Compression.ZipFile]::ExtractToDirectory(
+                    $ArchivePath,
+                    $Destination,
+                    [bool]$Force
+                )
 
-            Expand-Archive @ExpandParameters
+                Write-ProfileFunctionsDiagnostic `
+                    -Status Info `
+                    -Message "Extracted '$ArchivePath' to '$Destination'."
+            }
+            catch {
+                Write-ProfileFunctionsDiagnostic `
+                    -Status Error `
+                    -Message "Could not extract '$ArchivePath': $($_.Exception.Message)"
+
+                throw
+            }
         }
     }
 }
@@ -473,7 +558,17 @@ function Get-PublicIP {
         Retrieves the public IP address.
 
     .DESCRIPTION
-        Makes an HTTPS request only when explicitly invoked.
+        Makes HTTPS requests only when explicitly invoked.
+
+        Tries multiple public IP lookup services in sequence. Returns
+        the first valid IPv4 or IPv6 address.
+
+        Returns $null and writes a warning if all services fail.
+
+    .OUTPUTS
+        System.String
+        System.String[]
+        $null
 
     .EXAMPLE
         Get-PublicIP
@@ -482,39 +577,75 @@ function Get-PublicIP {
     [CmdletBinding()]
     param()
 
-    try {
-        $PublicIP = Invoke-RestMethod `
-            -Uri 'https://api.ipify.org' `
-            -Method Get `
-            -TimeoutSec 10 `
-            -ErrorAction Stop
+    $Providers = @(
+        'https://api.ipify.org'
+        'https://icanhazip.com'
+        'https://checkip.amazonaws.com'
+    )
 
-        if ([string]::IsNullOrWhiteSpace([string]$PublicIP)) {
-            throw 'The IP lookup service returned an empty response.'
+    foreach ($Provider in $Providers) {
+        try {
+            $Response = Invoke-RestMethod `
+                -Uri $Provider `
+                -Method Get `
+                -TimeoutSec 10 `
+                -ErrorAction Stop
+
+            $Address = ([string]$Response).Trim()
+
+            if ([string]::IsNullOrWhiteSpace($Address)) {
+                throw 'The lookup service returned an empty response.'
+            }
+
+            $ParsedAddress = $null
+
+            if (
+                -not [System.Net.IPAddress]::TryParse(
+                    $Address,
+                    [ref]$ParsedAddress
+                )
+            ) {
+                throw 'The lookup service returned an invalid IP address.'
+            }
+
+            return $Address
         }
+        catch {
+            Write-Verbose (
+                "Public IP provider '$Provider' failed: " +
+                $_.Exception.Message
+            )
+        }
+    }
 
-        [string]$PublicIP
-    }
-    catch {
-        Write-Error "Could not retrieve the public IP address: $($_.Exception.Message)"
-    }
+    Write-ProfileFunctionsDiagnostic `
+        -Status Warning `
+        -Message 'Could not retrieve a valid public IP address from the available providers.'
+
+    return $null
 }
 
 # ============================================================
 # Portable System Utilities
 # ============================================================
 
-function Get-SystemInfo {
+function Get-PortableSystemInfo {
     <#
     .SYNOPSIS
-        Displays basic cross-platform system information.
+        Retrieves basic cross-platform system information.
 
     .DESCRIPTION
         Uses .NET runtime and environment information.
-        Does not use operating-system-specific management APIs.
+
+        This shared function does not use operating-system-specific
+        management APIs. Platform-specific system information remains
+        the responsibility of the corresponding platform module.
+
+    .OUTPUTS
+        System.Management.Automation.PSCustomObject
 
     .EXAMPLE
-        Get-SystemInfo
+        Get-PortableSystemInfo
     #>
 
     [CmdletBinding()]
@@ -532,6 +663,10 @@ function Get-SystemInfo {
         }
     }
     catch {
-        Write-Error "Could not retrieve system information: $($_.Exception.Message)"
+        Write-ProfileFunctionsDiagnostic `
+            -Status Warning `
+            -Message "Could not retrieve portable system information: $($_.Exception.Message)"
+
+        return $null
     }
 }
