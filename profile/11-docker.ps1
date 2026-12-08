@@ -2,232 +2,475 @@
 
 <#
 .SYNOPSIS
-    Defines convenient Docker commands for the PowerShell profile.
+Defines convenient Docker commands for the PowerShell profile.
 
 .DESCRIPTION
-    Provides shortcuts for Docker and Docker Compose operations.
+Provides optional shortcuts for Docker and Docker Compose operations.
 
-    Shortcuts are registered even when Docker is unavailable.
-    Docker availability is checked when a shortcut is invoked.
+Shortcuts are registered even when Docker is unavailable. The Docker
+executable is resolved at invocation time, allowing Docker to be
+installed or added to PATH without reloading the profile.
 
-    Design principles:
-      - Keep Docker functionality separate from Git.
-      - Preserve existing PowerShell commands and aliases.
-      - Forward arguments directly to the Docker CLI.
-      - Avoid Docker installation or daemon startup during profile loading.
-      - Require confirmation for Docker system cleanup.
-      - Do not modify global PowerShell settings.
-      - Keep the profile module portable across Windows, Linux, and macOS.
+Design principles:
+  - Keep Docker integration independent from Git.
+  - Preserve existing user commands, aliases, and cmdlets.
+  - Forward native arguments without PowerShell parameter interpretation.
+  - Avoid Docker installation or daemon startup during profile loading.
+  - Require confirmation for destructive Docker cleanup.
+  - Support -WhatIf and -Confirm on dclean.
+  - Replace this module's own functions when the profile is re-sourced.
+  - Avoid dynamically generated PowerShell source strings.
+  - Preserve native output and exit-code behavior.
+
+SHORTCUTS
+
+  d          docker
+  dc         docker compose
+  dps        docker ps
+  dpsa       docker ps --all
+  dlog       docker logs
+  dexec      docker exec --interactive --tty
+  dstart     docker start
+  dstop      docker stop
+  drestart   docker restart
+  di         docker images
+  dclean     docker system prune --all --force
+
+.NOTES
+Load order:
+Module 11 of the shared profile runtime.
+
+Does not require 00-core.ps1. The diagnostics helper is shimmed when
+unavailable.
+
+This file must be dot-sourced from the top-level profile:
+
+    . ./11-docker.ps1
+
+Functions are registered in the caller's scope.
+
+Docker availability is checked when a shortcut is invoked, not during
+profile initialization.
+
+Native executables are ignored when checking shortcut-name collisions.
+Therefore, dc intentionally shadows the Unix desk calculator when
+registered. Use the calculator executable directly when needed.
+
+Docker Compose uses the Docker CLI plugin:
+
+    docker compose
+
+The legacy standalone docker-compose executable is not used.
+
+Existing user customizations loaded after this module can override
+any shortcut.
+
 #>
 
-# ---------------------------------------------------------------------------
-# Internal Docker invocation helper
-# ---------------------------------------------------------------------------
+---------------------------------------------------------------------------
 
-if (-not (Get-Command -Name 'Invoke-PwshConfigDockerCommand' -ErrorAction SilentlyContinue)) {
-    function global:Invoke-PwshConfigDockerCommand {
-        [CmdletBinding()]
-        param(
-            [Parameter(ValueFromRemainingArguments)]
-            [AllowEmptyCollection()]
-            [string[]]$Arguments
-        )
+Diagnostics integration
 
-        # Request an external application specifically so an alias or function
-        # named 'docker' cannot redirect these profile shortcuts.
-        $DockerCommand = Get-Command `
-            -Name 'docker' `
-            -CommandType Application `
-            -ErrorAction SilentlyContinue |
-            Select-Object -First 1
+---------------------------------------------------------------------------
 
-        if (-not $DockerCommand) {
-            Write-Warning 'Docker CLI was not found. Install Docker and ensure it is available in PATH.'
-            return
-        }
+$PwshConfigDockerDiagnosticShimCreated = $false
 
-        try {
-            $DockerPath = $DockerCommand.Source
+Prefer the shared diagnostics implementation from 00-core.ps1.
 
-            if ([string]::IsNullOrWhiteSpace($DockerPath)) {
-                & $DockerCommand @Arguments
-            }
-            else {
-                & $DockerPath @Arguments
-            }
-        }
-        catch {
-            Write-Warning ('Unable to invoke Docker: ' + $_.Exception.Message)
-        }
-    }
-}
+Provide a temporary fallback when no command with this name exists.
 
-# ---------------------------------------------------------------------------
-# Internal command registration helper
-# ---------------------------------------------------------------------------
+if (-not (Get-Command -Name 'Write-PwshConfigDiagnostic' -ErrorAction SilentlyContinue)) {
 
-function Register-ProfileDockerFunction {
+function Write-PwshConfigDiagnostic {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
-        [ValidateNotNullOrEmpty()]
-        [string]$Name,
+        [string]$Module,
 
         [Parameter(Mandatory)]
-        [ValidateNotNull()]
-        [scriptblock]$ScriptBlock
+        [ValidateSet('Loaded', 'Skipped', 'Warning', 'Error', 'Info')]
+        [string]$Status,
+
+        [Parameter()]
+        [AllowEmptyString()]
+        [string]$Message
     )
 
-    if (Get-Command -Name $Name -ErrorAction SilentlyContinue) {
-        Write-Verbose "Command '$Name' already exists. Docker function was not registered."
-        return
+    $DiagnosticPrefix = "pwsh-config [$Module] $Status"
+
+    if ([string]::IsNullOrWhiteSpace($Message)) {
+        Write-Verbose $DiagnosticPrefix
+    }
+    else {
+        Write-Verbose "${DiagnosticPrefix}: $Message"
+    }
+}
+
+$PwshConfigDockerDiagnosticShimCreated = $true
+
+}
+
+---------------------------------------------------------------------------
+
+Internal Docker executable resolver
+
+---------------------------------------------------------------------------
+
+The resolver is captured by the registered shortcuts.
+
+Docker is resolved at invocation time so changes to PATH and Docker
+
+installation state are reflected without reloading the profile.
+
+Only Application commands are accepted. User-defined aliases and
+
+functions named docker cannot redirect these shortcuts.
+
+$PwshConfigDockerInvoker = {
+
+[CmdletBinding()]
+param(
+    [Parameter()]
+    [AllowEmptyCollection()]
+    [string[]]$DockerArguments = @()
+)
+
+$PwshConfigDockerCommand = Get-Command `
+    -Name 'docker' `
+    -CommandType Application `
+    -ErrorAction SilentlyContinue |
+    Select-Object -First 1
+
+if (-not $PwshConfigDockerCommand) {
+    throw 'Docker CLI was not found. Install Docker and ensure it is available in PATH.'
+}
+
+& $PwshConfigDockerCommand.Source @DockerArguments
+
+}.GetNewClosure()
+
+---------------------------------------------------------------------------
+
+Registration support
+
+---------------------------------------------------------------------------
+
+$PwshConfigDockerMarker = 'pwsh-config:11-docker'
+
+$PwshConfigDockerSkipped = [System.Collections.Generic.List[string]]::new()
+
+A command name is available when:
+
+- No Alias, Function, or Cmdlet owns the name.
+
+- An existing Function belongs to this module.
+
+Native applications are intentionally ignored.
+
+The ownership marker allows safe replacement when the profile is
+
+dot-sourced repeatedly.
+
+$PwshConfigDockerNameFree = {
+
+param(
+    [Parameter(Mandatory)]
+    [string]$CommandName
+)
+
+$PwshConfigDockerExistingCommand = Get-Command `
+    -Name $CommandName `
+    -CommandType Alias, Function, Cmdlet `
+    -ErrorAction SilentlyContinue |
+    Select-Object -First 1
+
+if (-not $PwshConfigDockerExistingCommand) {
+    return $true
+}
+
+if ($PwshConfigDockerExistingCommand.CommandType -eq 'Function') {
+
+    $PwshConfigDockerExistingDefinition = $PwshConfigDockerExistingCommand.ScriptBlock.ToString()
+
+    if ($PwshConfigDockerExistingDefinition.Contains($PwshConfigDockerMarker)) {
+        return $true
+    }
+}
+
+return $false
+
+}.GetNewClosure()
+
+---------------------------------------------------------------------------
+
+Pass-through shortcuts
+
+---------------------------------------------------------------------------
+
+Plain functions are intentional.
+
+Do not add CmdletBinding to these wrappers.
+
+Advanced functions can interpret native flags such as -Debug and -Verbose
+
+before they reach the Docker executable.
+
+$args preserves the caller's positional arguments.
+
+Name = arguments prepended to caller-supplied arguments.
+
+$PwshConfigDockerShortcuts = [ordered]@{
+d        = @()
+dc       = @('compose')
+dps      = @('ps')
+dpsa     = @('ps', '--all')
+dlog     = @('logs')
+dstart   = @('start')
+dstop    = @('stop')
+drestart = @('restart')
+di       = @('images')
+}
+
+foreach ($PwshConfigDockerShortcutName in $PwshConfigDockerShortcuts.Keys) {
+
+if (-not (& $PwshConfigDockerNameFree $PwshConfigDockerShortcutName)) {
+
+    $PwshConfigDockerSkipped.Add($PwshConfigDockerShortcutName)
+    continue
+}
+
+$PwshConfigDockerPrefix = [string[]]$PwshConfigDockerShortcuts[$PwshConfigDockerShortcutName]
+
+# Capture the fixed arguments and executable resolver.
+# The generated function does not require source-code interpolation.
+
+$PwshConfigDockerShortcutBody = {
+
+    # pwsh-config:11-docker
+
+    $PwshConfigDockerArguments = @($PwshConfigDockerPrefix) + @($args)
+
+    & $PwshConfigDockerInvoker -DockerArguments $PwshConfigDockerArguments
+
+}.GetNewClosure()
+
+Set-Item `
+    -Path "Function:\$PwshConfigDockerShortcutName" `
+    -Value $PwshConfigDockerShortcutBody `
+    -Force
+
+}
+
+---------------------------------------------------------------------------
+
+dexec
+
+---------------------------------------------------------------------------
+
+Usage:
+
+dexec <container> <command> [args...]
+
+dexec mycontainer bash
+
+dexec mycontainer sh
+
+dexec --workdir /app mycontainer ls -la
+
+Docker exec options can precede the container name.
+
+A container and command are required.
+
+This is intentionally a plain function to preserve native arguments.
+
+if (& $PwshConfigDockerNameFree 'dexec') {
+
+$PwshConfigDockerExecBody = {
+
+    # pwsh-config:11-docker
+
+    if ($args.Count -lt 2) {
+
+        throw 'Usage: dexec [docker exec options] <container> <command> [args...]'
     }
 
-    Set-Item -Path "Function:Global:$Name" -Value $ScriptBlock
+    $PwshConfigDockerArguments = @(
+        'exec',
+        '--interactive',
+        '--tty'
+    ) + @($args)
+
+    & $PwshConfigDockerInvoker -DockerArguments $PwshConfigDockerArguments
+
+}.GetNewClosure()
+
+Set-Item `
+    -Path 'Function:\dexec' `
+    -Value $PwshConfigDockerExecBody `
+    -Force
+
+}
+else {
+
+$PwshConfigDockerSkipped.Add('dexec')
+
 }
 
-# ---------------------------------------------------------------------------
-# Docker alias
-# ---------------------------------------------------------------------------
+---------------------------------------------------------------------------
 
-if (-not (Get-Command -Name 'd' -ErrorAction SilentlyContinue)) {
-    Set-Alias -Name 'd' -Value 'docker' -Scope Global
-}
+dclean
 
-# ---------------------------------------------------------------------------
-# Docker Compose
-# ---------------------------------------------------------------------------
+---------------------------------------------------------------------------
 
-Register-ProfileDockerFunction -Name 'dc' -ScriptBlock {
-    [CmdletBinding()]
-    param(
-        [Parameter(ValueFromRemainingArguments)]
-        [AllowEmptyCollection()]
-        [string[]]$Arguments
-    )
+Usage:
 
-    Invoke-PwshConfigDockerCommand compose @Arguments
-}
+dclean
 
-# ---------------------------------------------------------------------------
-# Containers
-# ---------------------------------------------------------------------------
+dclean -WhatIf
 
-Register-ProfileDockerFunction -Name 'dps' -ScriptBlock {
-    [CmdletBinding()]
-    param(
-        [Parameter(ValueFromRemainingArguments)]
-        [AllowEmptyCollection()]
-        [string[]]$Arguments
-    )
+dclean -Confirm
 
-    Invoke-PwshConfigDockerCommand ps @Arguments
-}
+dclean -Confirm:$false
 
-Register-ProfileDockerFunction -Name 'dpsa' -ScriptBlock {
-    [CmdletBinding()]
-    param(
-        [Parameter(ValueFromRemainingArguments)]
-        [AllowEmptyCollection()]
-        [string[]]$Arguments
-    )
+Removes:
 
-    Invoke-PwshConfigDockerCommand ps --all @Arguments
-}
+- Stopped containers
 
-Register-ProfileDockerFunction -Name 'dlog' -ScriptBlock {
-    [CmdletBinding()]
-    param(
-        [Parameter(ValueFromRemainingArguments)]
-        [AllowEmptyCollection()]
-        [string[]]$Arguments
-    )
+- Unused networks
 
-    Invoke-PwshConfigDockerCommand logs @Arguments
-}
+- All unused images
 
-Register-ProfileDockerFunction -Name 'dexec' -ScriptBlock {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory, Position = 0)]
-        [ValidateNotNullOrEmpty()]
-        [string]$Container,
+- Build cache
 
-        [Parameter(Mandatory, Position = 1, ValueFromRemainingArguments)]
-        [ValidateNotNullOrEmpty()]
-        [string[]]$Command
-    )
+Does not remove volumes.
 
-    Invoke-PwshConfigDockerCommand exec --interactive --tty $Container @Command
-}
+ConfirmImpact = High ensures that PowerShell prompts by default when
 
-Register-ProfileDockerFunction -Name 'dstart' -ScriptBlock {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory, ValueFromRemainingArguments)]
-        [ValidateNotNullOrEmpty()]
-        [string[]]$Container
-    )
+$ConfirmPreference is set to its standard High value.
 
-    Invoke-PwshConfigDockerCommand start @Container
-}
+Docker --force suppresses Docker's own confirmation prompt.
 
-Register-ProfileDockerFunction -Name 'dstop' -ScriptBlock {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory, ValueFromRemainingArguments)]
-        [ValidateNotNullOrEmpty()]
-        [string[]]$Container
-    )
+PowerShell ShouldProcess remains responsible for user confirmation.
 
-    Invoke-PwshConfigDockerCommand stop @Container
-}
+if (& $PwshConfigDockerNameFree 'dclean') {
 
-Register-ProfileDockerFunction -Name 'drestart' -ScriptBlock {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory, ValueFromRemainingArguments)]
-        [ValidateNotNullOrEmpty()]
-        [string[]]$Container
-    )
+$PwshConfigDockerCleanBody = {
 
-    Invoke-PwshConfigDockerCommand restart @Container
-}
+    <#
+    .SYNOPSIS
+        Removes unused Docker resources after confirmation.
 
-# ---------------------------------------------------------------------------
-# Images
-# ---------------------------------------------------------------------------
+    .DESCRIPTION
+        Executes docker system prune --all --force.
 
-Register-ProfileDockerFunction -Name 'di' -ScriptBlock {
-    [CmdletBinding()]
-    param(
-        [Parameter(ValueFromRemainingArguments)]
-        [AllowEmptyCollection()]
-        [string[]]$Arguments
-    )
+        Supports PowerShell confirmation and WhatIf semantics.
 
-    Invoke-PwshConfigDockerCommand images @Arguments
-}
+        Volumes are not removed.
+    #>
 
-# ---------------------------------------------------------------------------
-# Docker system cleanup
-# ---------------------------------------------------------------------------
+    # pwsh-config:11-docker
 
-Register-ProfileDockerFunction -Name 'dclean' -ScriptBlock {
     [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
     param()
 
-    $Target = 'Docker system'
-    $Action = 'Remove unused containers, networks, images and build cache'
+    # Resolve Docker before prompting.
+    # This prevents confirmation requests when Docker is unavailable.
 
-    if ($PSCmdlet.ShouldProcess($Target, $Action)) {
-        Invoke-PwshConfigDockerCommand system prune --force
+    $PwshConfigDockerCommand = Get-Command `
+        -Name 'docker' `
+        -CommandType Application `
+        -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+
+    if (-not $PwshConfigDockerCommand) {
+
+        throw 'Docker CLI was not found. Install Docker and ensure it is available in PATH.'
     }
+
+    $PwshConfigDockerAction = 'Remove all unused containers, networks, images, and build cache'
+
+    if (
+        $PSCmdlet.ShouldProcess(
+            'Docker system',
+            $PwshConfigDockerAction
+        )
+    ) {
+
+        & $PwshConfigDockerCommand.Source `
+            system `
+            prune `
+            --all `
+            --force
+    }
+
+}.GetNewClosure()
+
+Set-Item `
+    -Path 'Function:\dclean' `
+    -Value $PwshConfigDockerCleanBody `
+    -Force
+
+}
+else {
+
+$PwshConfigDockerSkipped.Add('dclean')
+
 }
 
-# ---------------------------------------------------------------------------
-# Cleanup registration helper
-# ---------------------------------------------------------------------------
+---------------------------------------------------------------------------
 
-Remove-Item -Path 'Function:\Register-ProfileDockerFunction' -ErrorAction SilentlyContinue
+Diagnostics
 
+---------------------------------------------------------------------------
+
+if ($PwshConfigDockerSkipped.Count -gt 0) {
+
+Write-PwshConfigDiagnostic -Module '11-docker' -Status 'Info' `
+    -Message "Shortcuts preserved because their names are already in use: $($PwshConfigDockerSkipped -join ', ')."
+
+}
+
+$PwshConfigDockerRegisteredCount = (
+$PwshConfigDockerShortcuts.Count +
+2 -
+$PwshConfigDockerSkipped.Count
+)
+
+Write-PwshConfigDiagnostic -Module '11-docker' -Status 'Loaded' `
+-Message "$PwshConfigDockerRegisteredCount Docker shortcuts registered. Docker availability will be checked when invoked."
+
+---------------------------------------------------------------------------
+
+Cleanup
+
+---------------------------------------------------------------------------
+
+Registered functions retain their own closure state.
+
+Remove temporary initialization variables without touching the
+
+registered functions or the user's existing environment.
+
+Remove-Variable -Name @(
+'PwshConfigDockerMarker',
+'PwshConfigDockerSkipped',
+'PwshConfigDockerNameFree',
+'PwshConfigDockerShortcuts',
+'PwshConfigDockerShortcutName',
+'PwshConfigDockerPrefix',
+'PwshConfigDockerShortcutBody',
+'PwshConfigDockerExecBody',
+'PwshConfigDockerCleanBody',
+'PwshConfigDockerRegisteredCount'
+) -ErrorAction SilentlyContinue
+
+if ($PwshConfigDockerDiagnosticShimCreated) {
+
+Remove-Item `
+    -Path 'Function:\Write-PwshConfigDiagnostic' `
+    -ErrorAction SilentlyContinue
+
+}
+
+Remove-Variable "-Name 'PwshConfigDockerDiagnosticShimCreated'"
+-ErrorAction SilentlyContinue
