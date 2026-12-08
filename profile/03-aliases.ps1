@@ -21,6 +21,9 @@
     or overwrite existing commands.
 
 .NOTES
+    Project: https://github.com/hetfs/pwsh-config
+    Module:  03-aliases.ps1
+
     Load this module after 00-core.ps1 when core diagnostics are available.
 
     Aliases are created only when their names are not already in use.
@@ -37,9 +40,12 @@
         n       -> nvim
         which   -> Get-Command
         grep    -> Select-String
+        ff      -> Get-ChildItem
         df      -> Get-Volume (when available)
         np      -> notepad.exe (Windows, when available)
 #>
+
+# Do not enable strict mode in a dot-sourced interactive profile module.
 
 # ============================================================
 # Diagnostics
@@ -67,13 +73,15 @@ function Write-ProfileAliasDiagnostic {
         [string]$Message
     )
 
-    if (Get-Command -Name Write-PwshConfigDiagnostic `
+    $DiagnosticCommand = Get-Command `
+        -Name Write-PwshConfigDiagnostic `
         -CommandType Function `
-        -ErrorAction SilentlyContinue) {
+        -ErrorAction SilentlyContinue
 
+    if ($null -ne $DiagnosticCommand) {
         try {
             $null = Write-PwshConfigDiagnostic `
-                -Module '03-aliases' `
+                -Module '03-aliases.ps1' `
                 -Status $Status `
                 -Message $Message
 
@@ -88,7 +96,11 @@ function Write-ProfileAliasDiagnostic {
     }
 
     switch ($Status) {
-        { $_ -in 'Warning', 'Error' } {
+        'Error' {
+            Write-Error -Message $Message -ErrorAction Continue
+        }
+
+        'Warning' {
             Write-Warning -Message $Message -WarningAction Continue
         }
 
@@ -121,6 +133,13 @@ $ProfileAliases = @(
         Name        = 'grep'
         Value       = 'Select-String'
         Description = 'Search text using Select-String'
+        TargetType  = 'Command'
+    }
+
+    [PSCustomObject]@{
+        Name        = 'ff'
+        Value       = 'Get-ChildItem'
+        Description = 'List files and directories'
         TargetType  = 'Command'
     }
 
@@ -181,7 +200,7 @@ foreach ($ProfileAlias in $ProfileAliases) {
         [string]::IsNullOrWhiteSpace($ProfileAlias.Name) -or
         [string]::IsNullOrWhiteSpace($ProfileAlias.Value)
     ) {
-        $FailedAliases.Add($ProfileAlias.Name)
+        $FailedAliases.Add([string]$ProfileAlias.Name)
 
         Write-ProfileAliasDiagnostic `
             -Status Warning `
@@ -226,6 +245,7 @@ foreach ($ProfileAlias in $ProfileAliases) {
     else {
         $TargetCommand = Get-Command `
             -Name $ProfileAlias.Value `
+            -CommandType Cmdlet, Function `
             -ErrorAction SilentlyContinue |
             Select-Object -First 1
     }
