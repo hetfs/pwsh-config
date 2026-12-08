@@ -2,37 +2,37 @@
 
 <#
 .SYNOPSIS
-    Installs essential Windows developer tools, Yazi, and Terminal-Icons.
+    Installs essential Windows developer tools and Terminal-Icons.
 
 .DESCRIPTION
-    Installs 16 developer tools through WinGet and the Terminal-Icons
+    Installs 15 developer tools through WinGet and the Terminal-Icons
     PowerShell module through PowerShell Gallery.
 
     Features:
       - Windows platform validation
       - PowerShell 7.0+ requirement
-      - Internet connectivity testing
       - WinGet prerequisite validation
       - Installed-package detection
       - Idempotent installation workflow
       - Executable and module verification
       - Process PATH refresh
-      - Yazi YAZI_FILE_ONE configuration
       - Structured installation results
       - Installation summary
       - Supports -WhatIf and -Confirm
 
+    This script does not install Yazi or configure Yazi-related
+    environment variables.
+
 .NOTES
-    Requires:
+    Requirements:
       - Windows
       - PowerShell 7.0+
       - WinGet
       - Internet connectivity when installation is required
 
     Terminal-Icons is installed for the current user.
-
-    Yazi uses Git for Windows' usr\bin\file.exe for MIME detection.
-    The script configures YAZI_FILE_ONE at the User environment level.
+    The module is not imported into the current PowerShell session.
+    Profile configuration is responsible for importing it.
 
     This script does not install Chocolatey or Nerd Fonts.
 
@@ -56,7 +56,6 @@
 param()
 
 Set-StrictMode -Version Latest
-
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
@@ -144,12 +143,6 @@ $script:Tools = @(
         Description = 'Modern directory listing'
     }
     [PSCustomObject]@{
-        Name        = 'Yazi'
-        Command     = 'yazi'
-        PackageId   = 'sxyazi.yazi'
-        Description = 'Terminal file manager'
-    }
-    [PSCustomObject]@{
         Name        = 'zoxide'
         Command     = 'zoxide'
         PackageId   = 'ajeetdsouza.zoxide'
@@ -163,20 +156,10 @@ $script:Tools = @(
     }
 )
 
-$script:InstallationResults =
-    [System.Collections.Generic.List[object]]::new()
-
 $script:ModuleName = 'Terminal-Icons'
 
-$script:YaziFileOneName = 'Yazi MIME helper'
-
-$script:WinGetAlreadyInstalledCodes = @(
-    -1978335135  # APPINSTALLER_CLI_ERROR_PACKAGE_ALREADY_INSTALLED
-    -1978334963  # APPINSTALLER_CLI_ERROR_INSTALL_ALREADY_INSTALLED
-    -1978334962  # APPINSTALLER_CLI_ERROR_INSTALL_DOWNGRADE
-)
-
-$script:WinGetUpdateNotApplicableCode = -1978335189
+$script:InstallationResults =
+    [System.Collections.Generic.List[object]]::new()
 
 # ============================================================
 # Result Management
@@ -249,7 +232,7 @@ function Test-SetupPlatform {
         throw 'This setup script supports Windows only.'
     }
 
-    if ($PSVersionTable.PSVersion.Major -lt 7) {
+    if ($PSVersionTable.PSVersion -lt [version]'7.0') {
         throw 'PowerShell 7.0 or later is required.'
     }
 
@@ -258,74 +241,6 @@ function Test-SetupPlatform {
     Write-Host (
         'PowerShell version: {0}' -f $PSVersionTable.PSVersion
     ) -ForegroundColor Green
-}
-
-# ============================================================
-# Internet Connectivity
-# ============================================================
-
-function Test-InternetEndpoint {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)]
-        [uri]$Uri,
-
-        [ValidateRange(1, 120)]
-        [int]$TimeoutSeconds = 15
-    )
-
-    try {
-        $null = Invoke-WebRequest `
-            -Uri $Uri `
-            -Method Get `
-            -TimeoutSec $TimeoutSeconds `
-            -MaximumRedirection 5 `
-            -ErrorAction Stop
-
-        return [PSCustomObject]@{
-            Success = $true
-            Uri     = $Uri.AbsoluteUri
-            Message = 'Connection successful.'
-        }
-    }
-    catch {
-        return [PSCustomObject]@{
-            Success = $false
-            Uri     = $Uri.AbsoluteUri
-            Message = $_.Exception.Message
-        }
-    }
-}
-
-function Test-InternetConnection {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)]
-        [string]$EndpointName,
-
-        [Parameter(Mandatory)]
-        [uri]$Uri
-    )
-
-    Write-Host (
-        'Testing internet connectivity: {0}...' -f $EndpointName
-    ) -ForegroundColor Cyan
-
-    $result = Test-InternetEndpoint -Uri $Uri
-
-    if (-not $result.Success) {
-        Write-Host (
-            'Connection unavailable: {0}' -f $result.Message
-        ) -ForegroundColor Red
-
-        return $false
-    }
-
-    Write-Host (
-        'Connection available: {0}' -f $EndpointName
-    ) -ForegroundColor Green
-
-    return $true
 }
 
 # ============================================================
@@ -345,7 +260,11 @@ function Get-WinGetExecutable {
         return $null
     }
 
-    return $command.Source
+    if (-not [string]::IsNullOrWhiteSpace($command.Source)) {
+        return $command.Source
+    }
+
+    return $command.Definition
 }
 
 function Invoke-WinGetCommand {
@@ -358,7 +277,7 @@ function Invoke-WinGetCommand {
         [string[]]$Arguments
     )
 
-    $preferenceVariable = Get-Variable `
+    $nativePreference = Get-Variable `
         -Name PSNativeCommandUseErrorActionPreference `
         -ErrorAction SilentlyContinue
 
@@ -368,19 +287,24 @@ function Invoke-WinGetCommand {
 
     $previousPreference = $null
 
-    if ($null -ne $preferenceVariable) {
-        $previousPreference = $preferenceVariable.Value
+    if ($null -ne $nativePreference) {
+        $previousPreference = $nativePreference.Value
     }
 
     try {
+        # Native stderr should be captured as diagnostic output rather
+        # than terminating the installer through PowerShell preferences.
         $PSNativeCommandUseErrorActionPreference = $false
 
+        $outputItems = @(& $Executable @Arguments 2>&1)
+
+        # Capture the native exit code immediately after execution.
+        $exitCode = $LASTEXITCODE
+
         $output = (
-            & $Executable @Arguments 2>&1 |
+            $outputItems |
                 ForEach-Object { $_.ToString() }
         ) -join [Environment]::NewLine
-
-        $exitCode = $LASTEXITCODE
 
         return [PSCustomObject]@{
             ExitCode = $exitCode
@@ -420,8 +344,6 @@ function Get-WinGetPackageState {
         '--id'
         $PackageId
         '--exact'
-        '--source'
-        'winget'
         '--disable-interactivity'
     )
 
@@ -429,14 +351,26 @@ function Get-WinGetPackageState {
         -Executable $Executable `
         -Arguments $arguments
 
+    if ($result.ExitCode -ne 0) {
+        throw (
+            'Could not determine the installed state of package ' +
+            '"{0}". WinGet returned exit code {1}. {2}' -f
+            $PackageId,
+            $result.ExitCode,
+            $result.Output
+        )
+    }
+
+    # WinGet list output is tabular text. Match the package ID as a
+    # complete token rather than matching a partial package identifier.
     $escapedId = [regex]::Escape($PackageId)
 
-    $isInstalled = $result.Output -match (
-        '(?i)(?<![\w.]){0}(?![\w.])' -f $escapedId
-    )
+    $pattern = '(?im)(?<![\w.-]){0}(?![\w.-])' -f $escapedId
+
+    $isInstalled = $result.Output -match $pattern
 
     return [PSCustomObject]@{
-        Known     = ($result.ExitCode -eq 0)
+        Known     = $true
         Installed = [bool]$isInstalled
         ExitCode  = $result.ExitCode
         Output    = $result.Output
@@ -506,9 +440,16 @@ function Find-DeveloperTool {
         return $null
     }
 
+    $path = if (-not [string]::IsNullOrWhiteSpace($application.Source)) {
+        $application.Source
+    }
+    else {
+        $application.Definition
+    }
+
     return [PSCustomObject]@{
         Name = $Command
-        Path = $application.Source
+        Path = $path
     }
 }
 
@@ -520,13 +461,16 @@ function Update-ProcessPath {
     [CmdletBinding()]
     param()
 
+    # Prefer the current persistent Machine and User PATH entries.
+    # Append the existing process PATH to retain process-only entries.
     $pathSources = @(
-        $env:Path
         [Environment]::GetEnvironmentVariable('Path', 'Machine')
         [Environment]::GetEnvironmentVariable('Path', 'User')
+        $env:Path
     )
 
     $uniquePaths = [System.Collections.Generic.List[string]]::new()
+
     $seenPaths = [System.Collections.Generic.HashSet[string]]::new(
         [StringComparer]::OrdinalIgnoreCase
     )
@@ -572,14 +516,24 @@ function Install-DeveloperTools {
 
     foreach ($tool in $script:Tools) {
         Write-Host ''
+
         Write-Host (
-            'Checking {0} ({1})...' -f $tool.Name, $tool.PackageId
+            'Checking {0} ({1})...' -f
+            $tool.Name,
+            $tool.PackageId
         ) -ForegroundColor Cyan
 
         try {
             $packageState = Get-WinGetPackageState `
                 -Executable $WinGetExecutable `
                 -PackageId $tool.PackageId
+
+            if (-not $packageState.Known) {
+                throw (
+                    'WinGet could not determine the package state for ' +
+                    $tool.PackageId
+                )
+            }
 
             if ($packageState.Installed) {
                 Add-InstallationResult `
@@ -655,32 +609,28 @@ function Install-DeveloperTools {
                 continue
             }
 
+            # A failed install is not automatically treated as an
+            # already-installed package. Re-query and require both
+            # a successful query and a positive installed result.
             $updatedState = Get-WinGetPackageState `
                 -Executable $WinGetExecutable `
                 -PackageId $tool.PackageId
 
-            if (
-                $updatedState.Installed -and
-                (
-                    $installResult.ExitCode -in
-                    $script:WinGetAlreadyInstalledCodes -or
-                    $installResult.ExitCode -eq
-                    $script:WinGetUpdateNotApplicableCode
-                )
-            ) {
+            if ($updatedState.Installed) {
                 Add-InstallationResult `
                     -Name $tool.Name `
                     -PackageId $tool.PackageId `
                     -Command $tool.Command `
                     -Status AlreadyInstalled `
                     -Message (
-                        'WinGet confirmed the package is installed. ' +
-                        'Return code: {0}.' -f $installResult.ExitCode
+                        'WinGet returned exit code {0}, but its package ' +
+                        'inventory confirms that the package is installed.' -f
+                        $installResult.ExitCode
                     ) |
                     Out-Null
 
                 Write-Host (
-                    '{0} is already installed.' -f $tool.Name
+                    '{0} is installed.' -f $tool.Name
                 ) -ForegroundColor Green
 
                 continue
@@ -725,186 +675,6 @@ function Install-DeveloperTools {
 }
 
 # ============================================================
-# Yazi Windows MIME Detection
-# ============================================================
-
-function Find-GitFileOne {
-    [CmdletBinding()]
-    param()
-
-    $candidatePaths = [System.Collections.Generic.List[string]]::new()
-
-    $gitApplications = Get-Command `
-        -Name 'git.exe' `
-        -CommandType Application `
-        -All `
-        -ErrorAction SilentlyContinue
-
-    foreach ($gitApplication in $gitApplications) {
-        $directory = Split-Path -Path $gitApplication.Source -Parent
-
-        # Git is commonly located in Git\cmd or Git\bin.
-        # Walk upward to locate Git\usr\bin\file.exe.
-        for ($level = 0; $level -lt 4; $level++) {
-            if ([string]::IsNullOrWhiteSpace($directory)) {
-                break
-            }
-
-            $candidate = Join-Path $directory 'usr\bin\file.exe'
-
-            if (-not $candidatePaths.Contains($candidate)) {
-                $candidatePaths.Add($candidate)
-            }
-
-            $directory = Split-Path -Path $directory -Parent
-        }
-    }
-
-    $knownPaths = @(
-        (Join-Path $env:ProgramFiles 'Git\usr\bin\file.exe')
-        (Join-Path ${env:ProgramFiles(x86)} 'Git\usr\bin\file.exe')
-        (Join-Path $env:LOCALAPPDATA 'Programs\Git\usr\bin\file.exe')
-    )
-
-    foreach ($path in $knownPaths) {
-        if (
-            -not [string]::IsNullOrWhiteSpace($path) -and
-            -not $candidatePaths.Contains($path)
-        ) {
-            $candidatePaths.Add($path)
-        }
-    }
-
-    foreach ($candidate in $candidatePaths) {
-        if (Test-Path -LiteralPath $candidate -PathType Leaf) {
-            return $candidate
-        }
-    }
-
-    return $null
-}
-
-function Configure-YaziFileOne {
-    [CmdletBinding(SupportsShouldProcess)]
-    param()
-
-    Write-Host ''
-    Write-Host 'Configuring Yazi MIME detection...' -ForegroundColor Cyan
-
-    $fileOnePath = Find-GitFileOne
-
-    if ([string]::IsNullOrWhiteSpace($fileOnePath)) {
-        Add-InstallationResult `
-            -Name $script:YaziFileOneName `
-            -PackageId 'Git for Windows' `
-            -Command 'file.exe' `
-            -Status Failed `
-            -Message (
-                'Could not locate Git usr\bin\file.exe. ' +
-                'Set YAZI_FILE_ONE manually to its full path.'
-            ) |
-            Out-Null
-
-        Write-Host (
-            'Could not locate Git usr\bin\file.exe.'
-        ) -ForegroundColor Red
-
-        return
-    }
-
-    $currentUserValue = [Environment]::GetEnvironmentVariable(
-        'YAZI_FILE_ONE',
-        'User'
-    )
-
-    if (
-        [string]::Equals(
-            $currentUserValue,
-            $fileOnePath,
-            [StringComparison]::OrdinalIgnoreCase
-        )
-    ) {
-        $env:YAZI_FILE_ONE = $fileOnePath
-
-        Add-InstallationResult `
-            -Name $script:YaziFileOneName `
-            -PackageId 'Git for Windows' `
-            -Command 'file.exe' `
-            -Status AlreadyInstalled `
-            -Path $fileOnePath `
-            -Message 'YAZI_FILE_ONE is already configured.' |
-            Out-Null
-
-        Write-Host (
-            'YAZI_FILE_ONE is already configured: {0}' -f $fileOnePath
-        ) -ForegroundColor Green
-
-        return
-    }
-
-    $action = 'Set the User environment variable YAZI_FILE_ONE'
-
-    if (-not $PSCmdlet.ShouldProcess($fileOnePath, $action)) {
-        $status = if ($WhatIfPreference) {
-            'WhatIf'
-        }
-        else {
-            'Skipped'
-        }
-
-        Add-InstallationResult `
-            -Name $script:YaziFileOneName `
-            -PackageId 'Git for Windows' `
-            -Command 'file.exe' `
-            -Status $status `
-            -Path $fileOnePath `
-            -Message 'YAZI_FILE_ONE was not changed.' |
-            Out-Null
-
-        return
-    }
-
-    try {
-        [Environment]::SetEnvironmentVariable(
-            'YAZI_FILE_ONE',
-            $fileOnePath,
-            'User'
-        )
-
-        # Make it available in the current PowerShell process too.
-        $env:YAZI_FILE_ONE = $fileOnePath
-
-        Add-InstallationResult `
-            -Name $script:YaziFileOneName `
-            -PackageId 'Git for Windows' `
-            -Command 'file.exe' `
-            -Status Installed `
-            -Path $fileOnePath `
-            -Message 'User environment variable configured.' |
-            Out-Null
-
-        Write-Host (
-            'Configured YAZI_FILE_ONE: {0}' -f $fileOnePath
-        ) -ForegroundColor Green
-    }
-    catch {
-        Add-InstallationResult `
-            -Name $script:YaziFileOneName `
-            -PackageId 'Git for Windows' `
-            -Command 'file.exe' `
-            -Status Failed `
-            -Path $fileOnePath `
-            -Message $_.Exception.Message |
-            Out-Null
-
-        Write-Host (
-            'Could not configure YAZI_FILE_ONE: {0}' -f
-            $_.Exception.Message
-        ) -ForegroundColor Red
-    }
-}
-
-# ============================================================
 # Terminal-Icons
 # ============================================================
 
@@ -936,7 +706,9 @@ function Install-TerminalIcons {
             -Message 'PowerShell module is already available.' |
             Out-Null
 
-        Write-Host 'Terminal-Icons is already installed.' -ForegroundColor Green
+        Write-Host (
+            'Terminal-Icons is already installed.'
+        ) -ForegroundColor Green
 
         return
     }
@@ -963,51 +735,40 @@ function Install-TerminalIcons {
     }
 
     try {
-        if (
-            -not (
-                Test-InternetConnection `
-                    -EndpointName 'PowerShell Gallery' `
-                    -Uri ([uri]'https://www.powershellgallery.com/api/v2/')
-            )
-        ) {
-            throw 'PowerShell Gallery is unreachable.'
-        }
-
         $repository = Get-PSRepository `
             -Name PSGallery `
             -ErrorAction SilentlyContinue
 
         if ($null -eq $repository) {
             if (
-                $PSCmdlet.ShouldProcess(
+                -not $PSCmdlet.ShouldProcess(
                     'PSGallery',
                     'Register the default PowerShell Gallery repository'
                 )
             ) {
-                Register-PSRepository -Default -ErrorAction Stop
-            }
-            else {
                 Add-InstallationResult `
                     -Name $script:ModuleName `
                     -PackageId 'PSGallery:Terminal-Icons' `
                     -Command 'Terminal-Icons' `
                     -Status Skipped `
-                    -Message 'PSGallery registration was not performed.' |
+                    -Message 'PowerShell Gallery registration was not performed.' |
                     Out-Null
 
                 return
             }
+
+            Register-PSRepository -Default -ErrorAction Stop
         }
 
-        Write-Host 'Installing Terminal-Icons...' -ForegroundColor Yellow
+        Write-Host (
+            'Installing Terminal-Icons...'
+        ) -ForegroundColor Yellow
 
         Install-Module `
             -Name $script:ModuleName `
             -Repository PSGallery `
             -Scope CurrentUser `
             -Force `
-            -AllowClobber `
-            -Confirm:$false `
             -ErrorAction Stop
 
         if (-not (Test-TerminalIconsInstalled)) {
@@ -1022,7 +783,9 @@ function Install-TerminalIcons {
             -Message 'PowerShell module installed and verified.' |
             Out-Null
 
-        Write-Host 'Terminal-Icons installed successfully.' -ForegroundColor Green
+        Write-Host (
+            'Terminal-Icons installed successfully.'
+        ) -ForegroundColor Green
     }
     catch {
         Add-InstallationResult `
@@ -1086,7 +849,9 @@ function Test-DeveloperTools {
         $result.Verified = $true
 
         Write-Host (
-            'Verified {0}: {1}' -f $tool.Name, $executable.Path
+            'Verified {0}: {1}' -f
+            $tool.Name,
+            $executable.Path
         ) -ForegroundColor Green
     }
 
@@ -1127,9 +892,9 @@ function Show-InstallationSummary {
     param()
 
     Write-Host ''
-    Write-Host ('=' * 70) -ForegroundColor Cyan
-    Write-Host ' Installation Summary' -ForegroundColor Cyan
-    Write-Host ('=' * 70) -ForegroundColor Cyan
+    Write-Host ('=' * 76) -ForegroundColor Cyan
+    Write-Host ' Developer Tools Installation Summary' -ForegroundColor Cyan
+    Write-Host ('=' * 76) -ForegroundColor Cyan
 
     if ($script:InstallationResults.Count -eq 0) {
         Write-Host 'No installation results were recorded.'
@@ -1172,26 +937,26 @@ function Show-InstallationSummary {
     Write-Host 'Results:' -ForegroundColor Cyan
 
     Write-Host (
-        '  Installed:         {0}' -f $counts.Installed
+        '  Installed:          {0}' -f $counts.Installed
     ) -ForegroundColor Green
 
     Write-Host (
-        '  Already installed: {0}' -f $counts.AlreadyInstalled
+        '  Already installed:  {0}' -f $counts.AlreadyInstalled
     ) -ForegroundColor Green
 
     Write-Host (
-        '  Failed:            {0}' -f $counts.Failed
+        '  Failed:             {0}' -f $counts.Failed
     ) -ForegroundColor Red
 
     Write-Host (
-        '  Skipped:           {0}' -f $counts.Skipped
+        '  Skipped:            {0}' -f $counts.Skipped
     ) -ForegroundColor Yellow
 
     Write-Host (
-        '  WhatIf:            {0}' -f $counts.WhatIf
+        '  WhatIf:             {0}' -f $counts.WhatIf
     ) -ForegroundColor Cyan
 
-    Write-Host ('=' * 70) -ForegroundColor Cyan
+    Write-Host ('=' * 76) -ForegroundColor Cyan
 }
 
 # ============================================================
@@ -1200,11 +965,10 @@ function Show-InstallationSummary {
 
 try {
     Write-Host ''
-    Write-Host ('=' * 70) -ForegroundColor Cyan
+    Write-Host ('=' * 76) -ForegroundColor Cyan
     Write-Host ' Windows Developer Tools Setup' -ForegroundColor Cyan
-    Write-Host ' https://github.com/hetfs/pwsh-config' `
-        -ForegroundColor DarkGray
-    Write-Host ('=' * 70) -ForegroundColor Cyan
+    Write-Host ' https://github.com/hetfs/pwsh-config' -ForegroundColor DarkGray
+    Write-Host ('=' * 76) -ForegroundColor Cyan
 
     # --------------------------------------------------------
     # Validate platform
@@ -1233,30 +997,13 @@ try {
     ) -ForegroundColor Green
 
     # --------------------------------------------------------
-    # Check Microsoft connectivity
-    # --------------------------------------------------------
-
-    Write-Host ''
-    Write-Host 'Testing internet connectivity...' -ForegroundColor Cyan
-
-    if (
-        -not (
-            Test-InternetConnection `
-                -EndpointName 'Microsoft' `
-                -Uri ([uri]'https://www.microsoft.com/')
-        )
-    ) {
-        throw 'Internet connectivity to Microsoft could not be verified.'
-    }
-
-    # --------------------------------------------------------
     # Install developer tools
     # --------------------------------------------------------
 
     Install-DeveloperTools -WinGetExecutable $wingetExecutable
 
     # --------------------------------------------------------
-    # Refresh PATH after installation actions
+    # Refresh PATH after successful installation actions
     # --------------------------------------------------------
 
     $hasInstallationActions = @(
@@ -1273,12 +1020,6 @@ try {
     # --------------------------------------------------------
 
     Test-DeveloperTools
-
-    # --------------------------------------------------------
-    # Configure Yazi MIME detection
-    # --------------------------------------------------------
-
-    Configure-YaziFileOne
 
     # --------------------------------------------------------
     # Install Terminal-Icons
