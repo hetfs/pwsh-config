@@ -11,20 +11,11 @@ available in the session.
 Get-ProfileStatus returns structured diagnostic data.
 Show-ProfileStatus presents that data in a human-readable format.
 
-Module diagnostics consume state reported by the profile loader and
-diagnostic messages recorded by 00-core.ps1.
-
 Loader lifecycle state, module diagnostic history, filesystem
 observations, and command availability are reported separately.
 
 Missing or invalid loader state is never interpreted as successful
 loading. Command availability is not proof of profile ownership.
-
-Commands:
-  Get-ProfileHelp       Command inventory and quick help        (ph)
-  Get-ProfileStatus     Structured diagnostics
-  Show-ProfileStatus    Formatted diagnostics                    (pss)
-  Find-ProfileCommand   Search commands by name                  (pf)
 
 This module is portable across Windows, Linux, and macOS.
 
@@ -33,40 +24,10 @@ Project:  https://github.com/hetfs/pwsh-config
 Module:   profile/17-help.ps1
 Requires: PowerShell 7.0+
 
-Standard shared module order:
-  00-core 01-environment 02-editor 03-aliases 04-functions
-  05-navigation 06-git 07-psreadline 08-completions 09-prompt
-  10-docker 11-zoxide 12-fzf 13-eza 14-bat 15-ripgrep 16-delta 17-help
-
-Keep the module inventory synchronized with the profile loader and the
-installer's managed inventory.
-
-Loader state:
-  PwshProfileDirectory
-  PwshProfileLoadedModules
-  PwshProfileSkippedModules
-  PwshProfileFailedModules
-  PwshProfilePlatform
-  PwshProfilePlatformStatus
-  PwshProfileCustomizationStatus
-  PwshProfileLoadErrors
-  PwshProfileLoadWarnings
-
-Core diagnostic state:
-  PwshConfigDiagnostics
-
-All state is expected in the script scope shared by dot-sourced modules.
 This file must be dot-sourced by the profile loader.
 
-Command availability checks consider aliases, functions, and cmdlets.
 Native executables do not satisfy profile command availability.
-
-Reserved names:
-  Public commands, aliases, and internal helpers defined here belong to
-  pwsh-config. They are redefined on every load.
-
-  Aliases ph, pf, and pss are created only when their names are free or
-  already point to the corresponding pwsh-config command.
+Public aliases are validated against their expected targets.
 
 #>
 
@@ -77,7 +38,6 @@ Inventory
 ---------------------------------------------------------------------------
 
 $script:PwshProfileHelpModules = @(
-# Base shell
 '00-core.ps1'
 '01-environment.ps1'
 '02-editor.ps1'
@@ -88,8 +48,6 @@ $script:PwshProfileHelpModules = @(
 '07-psreadline.ps1'
 '08-completions.ps1'
 '09-prompt.ps1'
-
-# External tool integrations
 '10-docker.ps1'
 '11-zoxide.ps1'
 '12-fzf.ps1'
@@ -97,51 +55,243 @@ $script:PwshProfileHelpModules = @(
 '14-bat.ps1'
 '15-ripgrep.ps1'
 '16-delta.ps1'
-
-# Help and diagnostics
 '17-help.ps1'
-
 )
 
 $script:PwshProfileHelpCommands = [System.Collections.Generic.List[object]]::new()
 
 $PwshHelpBaseCatalog = @(
 # Core utilities
-[pscustomobject]@{ Name = 'Edit-Profile';        Description = 'Edit the PowerShell profile'; Group = 'CORE & UTILITIES'; Availability = 'Core' }
-[pscustomobject]@{ Name = 'touch';               Description = 'Create a file'; Group = 'CORE & UTILITIES'; Availability = 'Core' }
-[pscustomobject]@{ Name = 'Find-File';           Description = 'Search for files'; Group = 'CORE & UTILITIES'; Availability = 'Core' }
-[pscustomobject]@{ Name = 'Remove-ToRecycleBin'; Description = 'Move files to the Windows Recycle Bin'; Group = 'CORE & UTILITIES'; Availability = 'Windows' }
-[pscustomobject]@{ Name = 'Remove-ToTrash';      Description = 'Move files to the desktop Trash'; Group = 'CORE & UTILITIES'; Availability = 'Linux/macOS' }
-[pscustomobject]@{ Name = 'Get-PublicIP';        Description = 'Retrieve the public IP address'; Group = 'CORE & UTILITIES'; Availability = 'Core' }
-[pscustomobject]@{ Name = 'Get-Uptime';          Description = 'Display system uptime'; Group = 'CORE & UTILITIES'; Availability = 'Platform' }
-[pscustomobject]@{ Name = 'Get-SystemInfo';      Description = 'Display system information'; Group = 'CORE & UTILITIES'; Availability = 'Core' }
-[pscustomobject]@{ Name = 'Clear-DnsCache';      Description = 'Clear the DNS cache'; Group = 'CORE & UTILITIES'; Availability = 'Platform' }
-[pscustomobject]@{ Name = 'Start-AdminShell';    Description = 'Start an elevated shell'; Group = 'CORE & UTILITIES'; Availability = 'Platform' }
+[pscustomobject]@{
+Name = 'Edit-Profile'
+Description = 'Edit the PowerShell profile.'
+Group = 'CORE & UTILITIES'
+Availability = 'Core'
+}
+[pscustomobject]@{
+Name = 'touch'
+Description = 'Create a file.'
+Group = 'CORE & UTILITIES'
+Availability = 'Core'
+}
+[pscustomobject]@{
+Name = 'Find-File'
+Description = 'Search for files.'
+Group = 'CORE & UTILITIES'
+Availability = 'Core'
+}
+[pscustomobject]@{
+Name = 'Remove-ToRecycleBin'
+Description = 'Move files to the Windows Recycle Bin.'
+Group = 'CORE & UTILITIES'
+Availability = 'Windows'
+}
+[pscustomobject]@{
+Name = 'Remove-ToTrash'
+Description = 'Move files to the desktop Trash.'
+Group = 'CORE & UTILITIES'
+Availability = 'Linux/macOS'
+}
+[pscustomobject]@{
+Name = 'Get-PublicIP'
+Description = 'Retrieve the public IP address.'
+Group = 'CORE & UTILITIES'
+Availability = 'Core'
+}
+[pscustomobject]@{
+Name = 'Get-Uptime'
+Description = 'Display system uptime.'
+Group = 'CORE & UTILITIES'
+Availability = 'Platform'
+}
+[pscustomobject]@{
+Name = 'Get-SystemInfo'
+Description = 'Display system information.'
+Group = 'CORE & UTILITIES'
+Availability = 'Core'
+}
+[pscustomobject]@{
+Name = 'Clear-DnsCache'
+Description = 'Clear the DNS cache.'
+Group = 'CORE & UTILITIES'
+Availability = 'Platform'
+}
+[pscustomobject]@{
+Name = 'Start-AdminShell'
+Description = 'Start an elevated shell.'
+Group = 'CORE & UTILITIES'
+Availability = 'Platform'
+}
 
-# Navigation
-[pscustomobject]@{ Name = 'home';                Description = 'Navigate to the home directory'; Group = 'NAVIGATION'; Availability = 'Core' }
-[pscustomobject]@{ Name = 'desktop';             Description = 'Navigate to the Desktop'; Group = 'NAVIGATION'; Availability = 'Core' }
-[pscustomobject]@{ Name = 'documents';           Description = 'Navigate to Documents'; Group = 'NAVIGATION'; Availability = 'Core' }
-[pscustomobject]@{ Name = 'downloads';           Description = 'Navigate to Downloads'; Group = 'NAVIGATION'; Availability = 'Core' }
-[pscustomobject]@{ Name = 'temp';                Description = 'Navigate to the temporary directory'; Group = 'NAVIGATION'; Availability = 'Core' }
-[pscustomobject]@{ Name = 'up';                  Description = 'Navigate to a parent directory'; Group = 'NAVIGATION'; Availability = 'Core' }
-[pscustomobject]@{ Name = 'mkcd';                Description = 'Create and enter a directory'; Group = 'NAVIGATION'; Availability = 'Core' }
-[pscustomobject]@{ Name = 'croot';               Description = 'Navigate to the pwsh-config runtime root'; Group = 'NAVIGATION'; Availability = 'Core' }
+# Navigation functions
+[pscustomobject]@{
+    Name = 'home'
+    Type = 'Function'
+    Description = "Navigate to the user's home directory."
+    Group = 'NAVIGATION'
+    Availability = 'Core'
+}
+[pscustomobject]@{
+    Name = 'desktop'
+    Type = 'Function'
+    Description = "Navigate to the user's Desktop directory."
+    Group = 'NAVIGATION'
+    Availability = 'Core'
+}
+[pscustomobject]@{
+    Name = 'documents'
+    Type = 'Function'
+    Description = "Navigate to the user's Documents directory."
+    Group = 'NAVIGATION'
+    Availability = 'Core'
+}
+[pscustomobject]@{
+    Name = 'downloads'
+    Type = 'Function'
+    Description = "Navigate to the user's Downloads directory."
+    Group = 'NAVIGATION'
+    Availability = 'Core'
+}
+[pscustomobject]@{
+    Name = 'temp'
+    Type = 'Function'
+    Description = 'Navigate to the temporary directory.'
+    Group = 'NAVIGATION'
+    Availability = 'Core'
+}
+[pscustomobject]@{
+    Name = 'up'
+    Type = 'Function'
+    Description = 'Move up one or more directory levels.'
+    Group = 'NAVIGATION'
+    Availability = 'Core'
+}
+[pscustomobject]@{
+    Name = 'mkcd'
+    Type = 'Function'
+    Description = 'Create a directory and navigate into it.'
+    Group = 'NAVIGATION'
+    Availability = 'Core'
+}
+[pscustomobject]@{
+    Name = 'proot'
+    Type = 'Function'
+    Description = 'Navigate to the pwsh-config profile runtime root.'
+    Group = 'NAVIGATION'
+    Availability = 'Core'
+}
+
+# Navigation aliases
+[pscustomobject]@{
+    Name = 'dtop'
+    Type = 'Alias'
+    Target = 'desktop'
+    Description = 'Alias for desktop.'
+    Group = 'NAVIGATION'
+    Availability = 'Core'
+}
+[pscustomobject]@{
+    Name = 'docs'
+    Type = 'Alias'
+    Target = 'documents'
+    Description = 'Alias for documents.'
+    Group = 'NAVIGATION'
+    Availability = 'Core'
+}
+[pscustomobject]@{
+    Name = 'dl'
+    Type = 'Alias'
+    Target = 'downloads'
+    Description = 'Alias for downloads.'
+    Group = 'NAVIGATION'
+    Availability = 'Core'
+}
+[pscustomobject]@{
+    Name = 'tmp'
+    Type = 'Alias'
+    Target = 'temp'
+    Description = 'Alias for temp.'
+    Group = 'NAVIGATION'
+    Availability = 'Core'
+}
+[pscustomobject]@{
+    Name = 'mcd'
+    Type = 'Alias'
+    Target = 'mkcd'
+    Description = 'Alias for mkcd.'
+    Group = 'NAVIGATION'
+    Availability = 'Core'
+}
 
 # Git
-[pscustomobject]@{ Name = 'gst';                 Description = 'Show Git status'; Group = 'GIT'; Availability = 'Optional' }
-[pscustomobject]@{ Name = 'gbr';                 Description = 'List Git branches'; Group = 'GIT'; Availability = 'Optional' }
-[pscustomobject]@{ Name = 'glog';                Description = 'Show Git log'; Group = 'GIT'; Availability = 'Optional' }
-[pscustomobject]@{ Name = 'gdiff';               Description = 'Show Git diff'; Group = 'GIT'; Availability = 'Optional' }
-[pscustomobject]@{ Name = 'gds';                 Description = 'Show staged Git changes'; Group = 'GIT'; Availability = 'Optional' }
-[pscustomobject]@{ Name = 'groot';               Description = 'Navigate to the Git root'; Group = 'GIT'; Availability = 'Optional' }
+[pscustomobject]@{
+    Name = 'gst'
+    Description = 'Show Git status.'
+    Group = 'GIT'
+    Availability = 'Optional'
+}
+[pscustomobject]@{
+    Name = 'gbr'
+    Description = 'List Git branches.'
+    Group = 'GIT'
+    Availability = 'Optional'
+}
+[pscustomobject]@{
+    Name = 'glog'
+    Description = 'Show Git log.'
+    Group = 'GIT'
+    Availability = 'Optional'
+}
+[pscustomobject]@{
+    Name = 'gdiff'
+    Description = 'Show Git diff.'
+    Group = 'GIT'
+    Availability = 'Optional'
+}
+[pscustomobject]@{
+    Name = 'gds'
+    Description = 'Show staged Git changes.'
+    Group = 'GIT'
+    Availability = 'Optional'
+}
+[pscustomobject]@{
+    Name = 'groot'
+    Description = 'Navigate to the Git root.'
+    Group = 'GIT'
+    Availability = 'Optional'
+}
 
 # Help and discovery
-[pscustomobject]@{ Name = 'Get-ProfileHelp';     Description = 'Display this help'; Group = 'HELP & DISCOVERY'; Availability = 'Core' }
-[pscustomobject]@{ Name = 'Find-ProfileCommand'; Description = 'Search available commands'; Group = 'HELP & DISCOVERY'; Availability = 'Core' }
-[pscustomobject]@{ Name = 'Get-ProfileStatus';   Description = 'Return structured profile diagnostics'; Group = 'HELP & DISCOVERY'; Availability = 'Core' }
-[pscustomobject]@{ Name = 'Show-ProfileStatus';  Description = 'Display profile diagnostics'; Group = 'HELP & DISCOVERY'; Availability = 'Core' }
-[pscustomobject]@{ Name = 'Get-ProfileEditor';   Description = 'Show the configured editor'; Group = 'HELP & DISCOVERY'; Availability = 'Core' }
+[pscustomobject]@{
+    Name = 'Get-ProfileHelp'
+    Description = 'Display this help.'
+    Group = 'HELP & DISCOVERY'
+    Availability = 'Core'
+}
+[pscustomobject]@{
+    Name = 'Find-ProfileCommand'
+    Description = 'Search available commands.'
+    Group = 'HELP & DISCOVERY'
+    Availability = 'Core'
+}
+[pscustomobject]@{
+    Name = 'Get-ProfileStatus'
+    Description = 'Return structured profile diagnostics.'
+    Group = 'HELP & DISCOVERY'
+    Availability = 'Core'
+}
+[pscustomobject]@{
+    Name = 'Show-ProfileStatus'
+    Description = 'Display profile diagnostics.'
+    Group = 'HELP & DISCOVERY'
+    Availability = 'Core'
+}
+[pscustomobject]@{
+    Name = 'Get-ProfileEditor'
+    Description = 'Show the configured editor.'
+    Group = 'HELP & DISCOVERY'
+    Availability = 'Core'
+}
 
 )
 
@@ -153,60 +303,60 @@ Optional tool integrations, kept in module order.
 
 $PwshHelpToolCatalog = [ordered]@{
 'DOCKER' = [ordered]@{
-'d'        = 'Run Docker commands'
-'dc'       = 'Run Docker Compose'
-'dps'      = 'List running containers'
-'dpsa'     = 'List all containers'
-'dlog'     = 'Show container logs'
-'dexec'    = 'Run a command in a container'
-'dstart'   = 'Start containers'
-'dstop'    = 'Stop containers'
-'drestart' = 'Restart containers'
-'di'       = 'List images'
-'dclean'   = 'Remove unused Docker data (asks first)'
+'d'        = 'Run Docker commands.'
+'dc'       = 'Run Docker Compose.'
+'dps'      = 'List running containers.'
+'dpsa'     = 'List all containers.'
+'dlog'     = 'Show container logs.'
+'dexec'    = 'Run a command in a container.'
+'dstart'   = 'Start containers.'
+'dstop'    = 'Stop containers.'
+'drestart' = 'Restart containers.'
+'di'       = 'List images.'
+'dclean'   = 'Remove unused Docker data (asks first).'
 }
 'ZOXIDE' = [ordered]@{
-'z'  = 'Jump to a directory'
-'zi' = 'Jump interactively'
-'za' = 'Add a directory to the database'
-'zr' = 'Remove a directory from the database'
-'zq' = 'Query the database'
-'zl' = 'List the database'
-'zc' = 'Clear the database (asks first)'
+'z'  = 'Jump to a directory.'
+'zi' = 'Jump interactively.'
+'za' = 'Add a directory to the database.'
+'zr' = 'Remove a directory from the database.'
+'zq' = 'Query the database.'
+'zl' = 'List the database.'
+'zc' = 'Clear the database (asks first).'
 }
 'FZF' = [ordered]@{
-'Select-Fuzzy'        = 'Pick from piped strings'
-'Find-FileFuzzy'      = 'Pick a file'
-'Find-DirectoryFuzzy' = 'Pick a directory'
-'Search-ContentFuzzy' = 'Pick from ripgrep matches'
-'Find-HistoryFuzzy'   = 'Pick from command history'
+'Select-Fuzzy'        = 'Pick from piped strings.'
+'Find-FileFuzzy'      = 'Pick a file.'
+'Find-DirectoryFuzzy' = 'Pick a directory.'
+'Search-ContentFuzzy' = 'Pick from ripgrep matches.'
+'Find-HistoryFuzzy'   = 'Pick from command history.'
 }
 'EZA' = [ordered]@{
-'ls'          = 'List files with eza'
-'ll'          = 'Long listing'
-'la'          = 'Long listing including hidden files'
-'lt'          = 'Tree, two levels'
-'treeg'       = 'Tree honoring .gitignore'
-'llt'         = 'Long tree'
-'lls'         = 'Long listing sorted by size'
-'lsd'         = 'Directories only'
-'Get-EzaInfo' = 'eza installation information'
-'Test-Eza'    = 'eza smoke test'
+'ls'          = 'List files with eza.'
+'ll'          = 'Long listing.'
+'la'          = 'Long listing including hidden files.'
+'lt'          = 'Tree, two levels.'
+'treeg'       = 'Tree honoring .gitignore.'
+'llt'         = 'Long tree.'
+'lls'         = 'Long listing sorted by size.'
+'lsd'         = 'Directories only.'
+'Get-EzaInfo' = 'eza installation information.'
+'Test-Eza'    = 'eza smoke test.'
 }
 'BAT' = [ordered]@{
-'bathelp'     = 'PowerShell help through bat'
-'batdiff'     = 'git diff through bat'
-'Get-BatInfo' = 'bat installation information'
-'Test-Bat'    = 'bat smoke test'
+'bathelp'     = 'PowerShell help through bat.'
+'batdiff'     = 'Git diff through bat.'
+'Get-BatInfo' = 'bat installation information.'
+'Test-Bat'    = 'bat smoke test.'
 }
 'RIPGREP' = [ordered]@{
-'Search-Text'      = 'Search file contents'
-'Search-TextFiles' = 'List files containing matches'
+'Search-Text'      = 'Search file contents.'
+'Search-TextFiles' = 'List files containing matches.'
 }
 'DELTA' = [ordered]@{
-'Enable-DeltaGitPager'  = 'Use delta as the Git pager'
-'Disable-DeltaGitPager' = 'Restore the previous Git pager'
-'Get-DeltaStatus'       = 'Delta integration status'
+'Enable-DeltaGitPager'  = 'Use delta as the Git pager.'
+'Disable-DeltaGitPager' = 'Restore the previous Git pager.'
+'Get-DeltaStatus'       = 'Delta integration status.'
 }
 }
 
@@ -214,19 +364,20 @@ foreach ($PwshHelpGroup in $PwshHelpToolCatalog.Keys) {
 foreach ($PwshHelpName in $PwshHelpToolCatalog[$PwshHelpGroup].Keys) {
 [void]$script:PwshProfileHelpCommands.Add(
 [pscustomobject]@{
-Name         = $PwshHelpName
-Description  = $PwshHelpToolCatalog[$PwshHelpGroup][$PwshHelpName]
-Group        = $PwshHelpGroup
+Name = $PwshHelpName
+Description = $PwshHelpToolCatalog[$PwshHelpGroup][$PwshHelpName]
+Group = $PwshHelpGroup
 Availability = 'Optional'
 }
 )
 }
 }
 
-Catalog aliases displayed only when currently available.
+Common aliases displayed only when currently available.
 
 $script:PwshProfileHelpAliases = @(
 'g', 'lg', 'n', 'which', 'ph', 'pf', 'pss',
+'dtop', 'docs', 'dl', 'tmp', 'mcd',
 'z', 'zi', 'za', 'zr', 'zq', 'zl', 'zc',
 'eza-info', 'eza-test', 'bat-info', 'bat-test'
 )
@@ -311,92 +462,73 @@ $Variable = Get-Variable -Name $Name -Scope Script -ErrorAction SilentlyContinue
 if ($null -eq $Variable) {
     return [pscustomobject]@{
         Available = $false
-        Value     = $null
+        Value = $null
     }
 }
 
 return [pscustomobject]@{
     Available = $true
-    Value     = $Variable.Value
+    Value = $Variable.Value
 }
 
 }
 
-function Test-PwshProfilePathEntry {
+function Get-PwshProfilePathState {
 <#
 .SYNOPSIS
-Determines whether a filesystem entry exists, including a dangling
-symbolic link where the provider can return its directory entry.
+Inspects a filesystem path without changing it.
+
+.DESCRIPTION
+    Returns Exists, Valid, and InspectionError separately. A path that
+    cannot be inspected is not silently reported as missing.
 #>
 [CmdletBinding()]
 param(
-[Parameter(Mandatory)]
-[ValidateNotNullOrEmpty()]
-[string]$Path
-)
+    [Parameter(Mandatory)]
+    [ValidateNotNullOrEmpty()]
+    [string]$Path,
 
-if (Test-Path -LiteralPath $Path -ErrorAction SilentlyContinue) {
-    return $true
-}
-
-try {
-    $null = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
-    return $true
-}
-catch {
-    return $false
-}
-
-}
-
-function Test-PwshProfileRegularFile {
-<#
-.SYNOPSIS
-Checks whether a path identifies a regular file.
-#>
-[CmdletBinding()]
-param(
-[Parameter(Mandatory)]
-[ValidateNotNullOrEmpty()]
-[string]$Path
+    [Parameter(Mandatory)]
+    [ValidateSet('File', 'Directory')]
+    [string]$ExpectedType
 )
 
 try {
     $Item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
 
-    return (
-        -not $Item.PSIsContainer -and
-        -not ($Item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)
+    $IsDirectory = [bool]$Item.PSIsContainer
+    $IsExpectedType = if ($ExpectedType -eq 'Directory') {
+        $IsDirectory
+    }
+    else {
+        -not $IsDirectory
+    }
+
+    $IsRegularEntry = -not (
+        $Item.Attributes -band [System.IO.FileAttributes]::ReparsePoint
     )
+
+    return [pscustomobject]@{
+        Path = $Path
+        Exists = $true
+        Valid = ($IsExpectedType -and $IsRegularEntry)
+        InspectionError = $null
+    }
 }
 catch {
-    return $false
-}
+    $ItemNotFound = $_.CategoryInfo.Category -eq 'ObjectNotFound'
 
-}
-
-function Test-PwshProfileDirectory {
-<#
-.SYNOPSIS
-Checks whether a path identifies a regular directory.
-#>
-[CmdletBinding()]
-param(
-[Parameter(Mandatory)]
-[ValidateNotNullOrEmpty()]
-[string]$Path
-)
-
-try {
-    $Item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
-
-    return (
-        $Item.PSIsContainer -and
-        -not ($Item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)
-    )
-}
-catch {
-    return $false
+    return [pscustomobject]@{
+        Path = $Path
+        Exists = $false
+        Valid = $false
+        InspectionError = if ($ItemNotFound) {
+            $null
+        }
+        else {
+            $_.Exception.Message
+        }
+    }
 }
 
 }
@@ -432,18 +564,39 @@ function Get-PwshProfileHelpCommand {
 Finds an effective profile-style command by name.
 
 .DESCRIPTION
-    Only aliases, functions, and cmdlets count. Native applications do
-    not satisfy profile command availability.
+    Only aliases, functions, and cmdlets count. Native applications
+    do not satisfy profile command availability.
+
+    When ExpectedTarget is supplied, an alias must point to that
+    exact target to be considered available.
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
     [ValidateNotNullOrEmpty()]
-    [string]$Name
+    [string]$Name,
+
+    [AllowNull()]
+    [string]$ExpectedTarget
 )
 
-Get-Command -Name $Name -CommandType Alias, Function, Cmdlet -ErrorAction SilentlyContinue |
+$Command = Get-Command -Name $Name -CommandType Alias, Function, Cmdlet -ErrorAction SilentlyContinue |
     Select-Object -First 1
+
+if ($null -eq $Command) {
+    return $null
+}
+
+if (-not [string]::IsNullOrWhiteSpace($ExpectedTarget)) {
+    if (
+        $Command.CommandType -ne 'Alias' -or
+        $Command.Definition -ne $ExpectedTarget
+    ) {
+        return $null
+    }
+}
+
+return $Command
 
 }
 
@@ -479,9 +632,9 @@ foreach ($Alternative in $Alternatives) {
 }
 
 [pscustomobject]@{
-    Name    = if ($Alternatives.Count -gt 0) { $Alternatives[0] } else { $Entry }
+    Name = if ($Alternatives.Count -gt 0) { $Alternatives[0] } else { $Entry }
     Command = $Command
-    Found   = $Found
+    Found = $Found
 }
 
 }
@@ -499,10 +652,10 @@ $DiagnosticState = Get-PwshProfileLoaderState -Name 'PwshConfigDiagnostics'
 if (-not $DiagnosticState.Available -or $null -eq $DiagnosticState.Value) {
     return [pscustomobject]@{
         Available = $false
-        Items     = @()
-        Errors    = @()
-        Warnings  = @()
-        Invalid   = $false
+        Items = @()
+        Errors = @()
+        Warnings = @()
+        Invalid = $false
     }
 }
 
@@ -512,32 +665,34 @@ try {
     $InvalidItems = @(
         $Items | Where-Object {
             $null -eq $_ -or
-            $null -eq $_.PSObject.Properties['Status']
+            $null -eq $_.PSObject.Properties['Status'] -or
+            [string]::IsNullOrWhiteSpace([string]$_.Status)
         }
     )
 
     $ValidItems = @(
         $Items | Where-Object {
             $null -ne $_ -and
-            $null -ne $_.PSObject.Properties['Status']
+            $null -ne $_.PSObject.Properties['Status'] -and
+            -not [string]::IsNullOrWhiteSpace([string]$_.Status)
         }
     )
 
     return [pscustomobject]@{
         Available = $true
-        Items     = $ValidItems
-        Errors    = @($ValidItems | Where-Object { $_.Status -eq 'Error' })
-        Warnings  = @($ValidItems | Where-Object { $_.Status -eq 'Warning' })
-        Invalid   = ($InvalidItems.Count -gt 0)
+        Items = $Items
+        Errors = @($ValidItems | Where-Object { $_.Status -eq 'Error' })
+        Warnings = @($ValidItems | Where-Object { $_.Status -eq 'Warning' })
+        Invalid = ($InvalidItems.Count -gt 0)
     }
 }
 catch {
     return [pscustomobject]@{
         Available = $false
-        Items     = @()
-        Errors    = @()
-        Warnings  = @()
-        Invalid   = $true
+        Items = @()
+        Errors = @()
+        Warnings = @()
+        Invalid = $true
     }
 }
 
@@ -546,7 +701,7 @@ catch {
 function ConvertTo-PwshProfileStringArray {
 <#
 .SYNOPSIS
-Normalizes a state value into a string array.
+Normalizes a state value into a flat string array.
 #>
 [CmdletBinding()]
 param(
@@ -560,7 +715,14 @@ if ($null -eq $Value) {
 
 $Result = [System.Collections.Generic.List[string]]::new()
 
-foreach ($Item in @($Value)) {
+$Items = if ($Value -is [string]) {
+    @($Value)
+}
+else {
+    @($Value)
+}
+
+foreach ($Item in $Items) {
     if ($null -eq $Item) {
         continue
     }
@@ -573,6 +735,29 @@ foreach ($Item in @($Value)) {
 }
 
 return ,@($Result.ToArray())
+
+}
+
+function Test-PwshProfileCollectionState {
+<#
+.SYNOPSIS
+Validates a loader state collection.
+#>
+[CmdletBinding()]
+param(
+[Parameter(Mandatory)]
+[psobject]$State
+)
+
+if (-not $State.Available) {
+    return $false
+}
+
+if ($null -eq $State.Value -or $State.Value -is [string]) {
+    return $true
+}
+
+return $State.Value -is [System.Collections.IEnumerable]
 
 }
 
@@ -615,10 +800,10 @@ $QuickCommands = @(
 
 foreach ($Item in $QuickCommands) {
     $AliasName = switch ($Item.Name) {
-        'Get-ProfileHelp'     { 'ph' }
+        'Get-ProfileHelp' { 'ph' }
         'Find-ProfileCommand' { 'pf' }
-        'Show-ProfileStatus'  { 'pss' }
-        default               { $null }
+        'Show-ProfileStatus' { 'pss' }
+        default { $null }
     }
 
     if ($AliasName) {
@@ -634,10 +819,27 @@ Write-Host "`nProfile modules (expected load order)" -ForegroundColor Yellow
 
 foreach ($Module in $script:PwshProfileHelpModules) {
     $ModulePath = Join-Path -Path $ProfileDirectory -ChildPath $Module
-    $Exists = Test-PwshProfileRegularFile -Path $ModulePath
+    $PathState = Get-PwshProfilePathState -Path $ModulePath -ExpectedType File
 
-    $ModuleStatus = if ($Exists) { 'Present' } else { 'Missing or invalid' }
-    $Color = if ($Exists) { 'Green' } else { 'Red' }
+    $ModuleStatus = if ($PathState.Valid) {
+        'Present'
+    }
+    elseif ($PathState.InspectionError) {
+        'Inspection failed'
+    }
+    else {
+        'Missing or invalid'
+    }
+
+    $Color = if ($PathState.Valid) {
+        'Green'
+    }
+    elseif ($PathState.InspectionError) {
+        'Yellow'
+    }
+    else {
+        'Red'
+    }
 
     Write-Host ('  {0,-24} {1}' -f $Module, $ModuleStatus) -ForegroundColor $Color
 }
@@ -658,12 +860,27 @@ foreach ($GroupName in $Groups) {
     )
 
     foreach ($Item in $GroupItems) {
+        $ExpectedTarget = if ($Item.Type -eq 'Alias') {
+            $Item.Target
+        }
+        else {
+            $null
+        }
+
         $CommandAvailable = $null -ne (
-            Get-PwshProfileHelpCommand -Name $Item.Name
+            Get-PwshProfileHelpCommand -Name $Item.Name -ExpectedTarget $ExpectedTarget
         )
 
         $DisplayStatus = if ($CommandAvailable) {
-            'Available'
+            if ($Item.Type -eq 'Alias') {
+                'Available -> {0}' -f $Item.Target
+            }
+            else {
+                'Available'
+            }
+        }
+        elseif ($Item.Type -eq 'Alias') {
+            'Missing or incorrect target'
         }
         else {
             'Not currently available'
@@ -680,7 +897,7 @@ foreach ($GroupName in $Groups) {
         }
 
         Write-Host (
-            '    {0,-24} {1,-24} {2}' -f
+            '    {0,-24} {1,-34} {2}' -f
             $Item.Name,
             $DisplayStatus,
             $Item.Description
@@ -731,16 +948,10 @@ Returns structured profile status and diagnostic information.
     Loader-reported state, module diagnostic history, filesystem
     observations, and command availability are reported separately.
 
-    Missing or malformed loader state is represented explicitly and is
-    never interpreted as successful loading.
-
     Summary status:
-      REVIEW   A required problem was found: missing module files,
-               failed or skipped modules, inconsistent loader state,
-               a platform extension that did not load, recorded errors,
-               or missing core commands.
+      REVIEW   A required problem was found.
       UNKNOWN  No confirmed problem was found, but loader state is
-               unavailable, so successful loading cannot be verified.
+               unavailable or incomplete.
       OK       All required checks passed.
 
     Optional tools and platform-specific commands are informational.
@@ -759,17 +970,17 @@ Returns structured profile status and diagnostic information.
 param()
 
 $ProfileDirectory = Get-PwshProfileHelpDirectory
-$DirectoryExists = Test-PwshProfileDirectory -Path $ProfileDirectory
+$DirectoryState = Get-PwshProfilePathState -Path $ProfileDirectory -ExpectedType Directory
 
 # Loader lifecycle state.
-$LoadedState         = Get-PwshProfileLoaderState -Name 'PwshProfileLoadedModules'
-$SkippedState        = Get-PwshProfileLoaderState -Name 'PwshProfileSkippedModules'
-$FailedState         = Get-PwshProfileLoaderState -Name 'PwshProfileFailedModules'
-$PlatformState       = Get-PwshProfileLoaderState -Name 'PwshProfilePlatform'
+$LoadedState = Get-PwshProfileLoaderState -Name 'PwshProfileLoadedModules'
+$SkippedState = Get-PwshProfileLoaderState -Name 'PwshProfileSkippedModules'
+$FailedState = Get-PwshProfileLoaderState -Name 'PwshProfileFailedModules'
+$PlatformState = Get-PwshProfileLoaderState -Name 'PwshProfilePlatform'
 $PlatformStatusState = Get-PwshProfileLoaderState -Name 'PwshProfilePlatformStatus'
-$CustomizationState  = Get-PwshProfileLoaderState -Name 'PwshProfileCustomizationStatus'
-$LoadErrorsState     = Get-PwshProfileLoaderState -Name 'PwshProfileLoadErrors'
-$LoadWarningsState   = Get-PwshProfileLoaderState -Name 'PwshProfileLoadWarnings'
+$CustomizationState = Get-PwshProfileLoaderState -Name 'PwshProfileCustomizationStatus'
+$LoadErrorsState = Get-PwshProfileLoaderState -Name 'PwshProfileLoadErrors'
+$LoadWarningsState = Get-PwshProfileLoaderState -Name 'PwshProfileLoadWarnings'
 
 $LoaderStates = @(
     $LoadedState
@@ -786,46 +997,11 @@ $LoaderPropertiesPresent = @(
     $LoaderStates | Where-Object { -not $_.Available }
 ).Count -eq 0
 
-# Validate loader collection types before treating them as authoritative.
-$LoadedCollectionValid = (
-    $LoadedState.Available -and
-    (
-        $null -eq $LoadedState.Value -or
-        $LoadedState.Value -is [System.Collections.IEnumerable]
-    )
-)
-
-$SkippedCollectionValid = (
-    $SkippedState.Available -and
-    (
-        $null -eq $SkippedState.Value -or
-        $SkippedState.Value -is [System.Collections.IEnumerable]
-    )
-)
-
-$FailedCollectionValid = (
-    $FailedState.Available -and
-    (
-        $null -eq $FailedState.Value -or
-        $FailedState.Value -is [System.Collections.IEnumerable]
-    )
-)
-
-$LoadErrorsCollectionValid = (
-    $LoadErrorsState.Available -and
-    (
-        $null -eq $LoadErrorsState.Value -or
-        $LoadErrorsState.Value -is [System.Collections.IEnumerable]
-    )
-)
-
-$LoadWarningsCollectionValid = (
-    $LoadWarningsState.Available -and
-    (
-        $null -eq $LoadWarningsState.Value -or
-        $LoadWarningsState.Value -is [System.Collections.IEnumerable]
-    )
-)
+$LoadedCollectionValid = Test-PwshProfileCollectionState -State $LoadedState
+$SkippedCollectionValid = Test-PwshProfileCollectionState -State $SkippedState
+$FailedCollectionValid = Test-PwshProfileCollectionState -State $FailedState
+$LoadErrorsCollectionValid = Test-PwshProfileCollectionState -State $LoadErrorsState
+$LoadWarningsCollectionValid = Test-PwshProfileCollectionState -State $LoadWarningsState
 
 $LoaderCollectionsValid = (
     $LoadedCollectionValid -and
@@ -840,8 +1016,7 @@ $LoaderStateAvailable = (
     $LoaderCollectionsValid
 )
 
-# Normalize collections. Invalid or missing collections become empty
-# display values, but LoaderStateAvailable remains false.
+# Normalize loader collections for display and comparison.
 $LoadedModules = if ($LoadedCollectionValid) {
     ConvertTo-PwshProfileStringArray -Value $LoadedState.Value
 }
@@ -878,15 +1053,15 @@ else {
 }
 
 $LoaderStateProperties = [pscustomobject]@{
-    LoadedModules       = $LoadedState.Available
-    SkippedModules      = $SkippedState.Available
-    FailedModules       = $FailedState.Available
-    Platform            = $PlatformState.Available
-    PlatformStatus      = $PlatformStatusState.Available
+    LoadedModules = $LoadedState.Available
+    SkippedModules = $SkippedState.Available
+    FailedModules = $FailedState.Available
+    Platform = $PlatformState.Available
+    PlatformStatus = $PlatformStatusState.Available
     CustomizationStatus = $CustomizationState.Available
-    LoadErrors          = $LoadErrorsState.Available
-    LoadWarnings        = $LoadWarningsState.Available
-    CollectionsValid    = $LoaderCollectionsValid
+    LoadErrors = $LoadErrorsState.Available
+    LoadWarnings = $LoadWarningsState.Available
+    CollectionsValid = $LoaderCollectionsValid
 }
 
 # Core module diagnostics are independent of loader lifecycle state.
@@ -896,7 +1071,7 @@ $DiagnosticState = Get-PwshProfileDiagnosticState
 $ModuleResults = @(
     foreach ($Module in $script:PwshProfileHelpModules) {
         $ModulePath = Join-Path -Path $ProfileDirectory -ChildPath $Module
-        $Exists = Test-PwshProfileRegularFile -Path $ModulePath
+        $PathState = Get-PwshProfilePathState -Path $ModulePath -ExpectedType File
 
         $Loaded = $Module -in $LoadedModules
         $Skipped = $Module -in $SkippedModules
@@ -914,14 +1089,19 @@ $ModuleResults = @(
         elseif ($Failed) {
             'Failed'
         }
-        elseif ($Loaded) {
-            'Loaded'
-        }
         elseif ($Skipped) {
             'Skipped'
         }
-        elseif (-not $Exists) {
-            'Missing or invalid'
+        elseif ($Loaded) {
+            'Loaded'
+        }
+        elseif (-not $PathState.Valid) {
+            if ($PathState.InspectionError) {
+                'Inspection failed'
+            }
+            else {
+                'Missing or invalid'
+            }
         }
         elseif (-not $LoaderStateAvailable) {
             'Present; loader state unavailable'
@@ -931,25 +1111,31 @@ $ModuleResults = @(
         }
 
         [pscustomobject]@{
-            Name        = $Module
-            Path        = $ModulePath
-            Exists      = $Exists
-            Loaded      = $Loaded
-            Skipped     = $Skipped
-            Failed      = $Failed
+            Name = $Module
+            Path = $ModulePath
+            Exists = $PathState.Exists
+            Valid = $PathState.Valid
+            InspectionError = $PathState.InspectionError
+            Loaded = $Loaded
+            Skipped = $Skipped
+            Failed = $Failed
             Inconsistent = $ConflictingState
-            Status      = $ModuleStatus
+            Status = $ModuleStatus
         }
     }
 )
 
 $MissingModules = @(
-    $ModuleResults | Where-Object { -not $_.Exists }
+    $ModuleResults | Where-Object { -not $_.Valid -and -not $_.InspectionError }
+)
+
+$ModuleInspectionErrors = @(
+    $ModuleResults | Where-Object { $_.InspectionError }
 )
 
 $UnreportedModules = @(
     $ModuleResults | Where-Object {
-        $_.Exists -and
+        $_.Valid -and
         -not $_.Loaded -and
         -not $_.Skipped -and
         -not $_.Failed
@@ -961,18 +1147,34 @@ $InconsistentModules = @(
 )
 
 # Command availability is a session observation, not proof of ownership.
+# Alias catalog entries must also match their declared targets.
 $CommandResults = @(
     foreach ($Item in $script:PwshProfileHelpCommands) {
-        $Command = Get-PwshProfileHelpCommand -Name $Item.Name
+        $ExpectedTarget = if ($Item.Type -eq 'Alias') {
+            $Item.Target
+        }
+        else {
+            $null
+        }
+
+        $Command = Get-PwshProfileHelpCommand -Name $Item.Name -ExpectedTarget $ExpectedTarget
 
         [pscustomobject]@{
-            Name         = $Item.Name
-            Description  = $Item.Description
-            Group        = $Item.Group
+            Name = $Item.Name
+            Description = $Item.Description
+            Group = $Item.Group
+            Type = $Item.Type
+            Target = $Item.Target
             Availability = $Item.Availability
-            Available    = ($null -ne $Command)
-            CommandType  = if ($Command) { [string]$Command.CommandType } else { $null }
-            Source       = if ($Command) { $Command.Source } else { $null }
+            Available = ($null -ne $Command)
+            CommandType = if ($Command) { [string]$Command.CommandType } else { $null }
+            Source = if ($Command) { $Command.Source } else { $null }
+            ActualDefinition = if ($Command -and $Command.CommandType -eq 'Alias') {
+                $Command.Definition
+            }
+            else {
+                $null
+            }
         }
     }
 )
@@ -994,10 +1196,10 @@ $CommandGroupResults = @(
         )
 
         [pscustomobject]@{
-            Name        = $GroupName
-            Total       = $GroupItems.Count
-            Available   = @($GroupItems | Where-Object Available).Count
-            Missing     = @($GroupItems | Where-Object { -not $_.Available }).Count
+            Name = $GroupName
+            Total = $GroupItems.Count
+            Available = @($GroupItems | Where-Object Available).Count
+            Missing = @($GroupItems | Where-Object { -not $_.Available }).Count
             MissingCore = @(
                 $GroupItems |
                     Where-Object {
@@ -1014,10 +1216,10 @@ $ToolResults = @(
         $Tool = Get-PwshProfileHelpTool -Entry $ToolEntry
 
         [pscustomobject]@{
-            Name      = $Tool.Name
+            Name = $Tool.Name
             Available = ($null -ne $Tool.Command)
-            Path      = if ($Tool.Command) { $Tool.Command.Source } else { $null }
-            FoundAs   = $Tool.Found
+            Path = if ($Tool.Command) { $Tool.Command.Source } else { $null }
+            FoundAs = $Tool.Found
         }
     }
 )
@@ -1029,9 +1231,10 @@ $AvailableToolCount = @(
 # Platform fallback is an OS observation, not loader confirmation.
 $DetectedPlatform = if (
     $PlatformState.Available -and
-    -not [string]::IsNullOrWhiteSpace([string]$PlatformState.Value)
+    $PlatformState.Value -is [string] -and
+    -not [string]::IsNullOrWhiteSpace($PlatformState.Value)
 ) {
-    [string]$PlatformState.Value
+    $PlatformState.Value
 }
 else {
     Get-PwshProfilePlatformName
@@ -1039,9 +1242,10 @@ else {
 
 $ReportedPlatformStatus = if (
     $PlatformStatusState.Available -and
-    -not [string]::IsNullOrWhiteSpace([string]$PlatformStatusState.Value)
+    $PlatformStatusState.Value -is [string] -and
+    -not [string]::IsNullOrWhiteSpace($PlatformStatusState.Value)
 ) {
-    [string]$PlatformStatusState.Value
+    $PlatformStatusState.Value
 }
 else {
     'Not reported by loader'
@@ -1049,9 +1253,10 @@ else {
 
 $ReportedCustomizationStatus = if (
     $CustomizationState.Available -and
-    -not [string]::IsNullOrWhiteSpace([string]$CustomizationState.Value)
+    $CustomizationState.Value -is [string] -and
+    -not [string]::IsNullOrWhiteSpace($CustomizationState.Value)
 ) {
-    [string]$CustomizationState.Value
+    $CustomizationState.Value
 }
 else {
     'Not reported by loader'
@@ -1073,7 +1278,9 @@ $PlatformNeedsReview = (
     $PlatformStatusState.Available -and
     (
         -not $PlatformStatusValid -or
-        $ReportedPlatformStatus -in @('Failed', 'NotFound', 'Skipped', 'Unsupported', 'NotLoaded')
+        $ReportedPlatformStatus -in @(
+            'Failed', 'NotFound', 'Skipped', 'Unsupported', 'NotLoaded'
+        )
     )
 )
 
@@ -1096,8 +1303,9 @@ $HasModuleDiagnosticErrors = (
 )
 
 $HasRequiredFailures = (
-    -not $DirectoryExists -or
+    -not $DirectoryState.Valid -or
     $MissingModules.Count -gt 0 -or
+    $ModuleInspectionErrors.Count -gt 0 -or
     $HasLoaderFailures -or
     $SkippedModules.Count -gt 0 -or
     $InconsistentModules.Count -gt 0 -or
@@ -1124,74 +1332,76 @@ else {
     Timestamp = [DateTimeOffset]::Now
 
     Profile = [pscustomobject]@{
-        Directory       = $ProfileDirectory
-        DirectoryExists = $DirectoryExists
+        Directory = $ProfileDirectory
+        DirectoryExists = $DirectoryState.Valid
+        InspectionError = $DirectoryState.InspectionError
     }
 
     Loader = [pscustomobject]@{
-        StateAvailable  = $LoaderStateAvailable
+        StateAvailable = $LoaderStateAvailable
         StateProperties = $LoaderStateProperties
-        LoadedModules   = $LoadedModules
-        SkippedModules  = $SkippedModules
-        FailedModules   = $FailedModules
-        LoadErrors      = $LoadErrors
-        LoadWarnings    = $LoadWarnings
+        LoadedModules = $LoadedModules
+        SkippedModules = $SkippedModules
+        FailedModules = $FailedModules
+        LoadErrors = $LoadErrors
+        LoadWarnings = $LoadWarnings
     }
 
     Diagnostics = [pscustomobject]@{
         Available = $DiagnosticState.Available
-        Invalid   = $DiagnosticState.Invalid
-        Items     = $DiagnosticState.Items
-        Errors    = $DiagnosticState.Errors
-        Warnings  = $DiagnosticState.Warnings
-        Total     = $DiagnosticState.Items.Count
+        Invalid = $DiagnosticState.Invalid
+        Items = $DiagnosticState.Items
+        Errors = $DiagnosticState.Errors
+        Warnings = $DiagnosticState.Warnings
+        Total = $DiagnosticState.Items.Count
     }
 
     Platform = [pscustomobject]@{
-        Name            = $DetectedPlatform
-        NameReported    = $PlatformState.Available
-        Status          = $ReportedPlatformStatus
+        Name = $DetectedPlatform
+        NameReported = $PlatformState.Available
+        Status = $ReportedPlatformStatus
         ExtensionStatus = $ReportedPlatformStatus
-        StatusReported  = $PlatformStatusState.Available
-        StatusValid     = $PlatformStatusValid
+        StatusReported = $PlatformStatusState.Available
+        StatusValid = $PlatformStatusValid
     }
 
     Customization = [pscustomobject]@{
-        FileName       = 'HETFSCustom.ps1'
-        Status         = $ReportedCustomizationStatus
+        FileName = 'HETFSCustom.ps1'
+        Status = $ReportedCustomizationStatus
         StatusReported = $CustomizationState.Available
-        StatusValid    = $CustomizationStatusValid
+        StatusValid = $CustomizationStatusValid
     }
 
     Modules = $ModuleResults
 
     Commands = [pscustomobject]@{
-        Items               = $CommandResults
-        Groups              = $CommandGroupResults
+        Items = $CommandResults
+        Groups = $CommandGroupResults
         MissingCoreCommands = $MissingCoreCommands
     }
 
     Tools = [pscustomobject]@{
-        Items     = $ToolResults
+        Items = $ToolResults
         Available = $AvailableToolCount
-        Total     = $ToolResults.Count
-        Missing   = @($ToolResults | Where-Object { -not $_.Available })
+        Total = $ToolResults.Count
+        Missing = @($ToolResults | Where-Object { -not $_.Available })
     }
 
     Summary = [pscustomobject]@{
-        Status                   = $SummaryStatus
-        MissingModuleFiles       = $MissingModules.Count
-        UnreportedModules        = $UnreportedModules.Count
-        InconsistentModules      = $InconsistentModules.Count
-        SkippedModules           = $SkippedModules.Count
-        FailedModules            = $FailedModules.Count
-        RecordedLoadErrors       = $LoadErrors.Count
-        RecordedLoadWarnings     = $LoadWarnings.Count
-        ModuleDiagnosticErrors   = $DiagnosticState.Errors.Count
+        Status = $SummaryStatus
+        MissingModuleFiles = $MissingModules.Count
+        ModuleInspectionErrors = $ModuleInspectionErrors.Count
+        UnreportedModules = $UnreportedModules.Count
+        InconsistentModules = $InconsistentModules.Count
+        SkippedModules = $SkippedModules.Count
+        FailedModules = $FailedModules.Count
+        RecordedLoadErrors = $LoadErrors.Count
+        RecordedLoadWarnings = $LoadWarnings.Count
+        ModuleDiagnosticErrors = $DiagnosticState.Errors.Count
         ModuleDiagnosticWarnings = $DiagnosticState.Warnings.Count
-        MissingCoreCommands      = $MissingCoreCommands.Count
-        AvailableTools           = $AvailableToolCount
-        TotalTools               = $ToolResults.Count
+        MissingCoreCommands = $MissingCoreCommands.Count
+        AvailableTools = $AvailableToolCount
+        TotalTools = $ToolResults.Count
     }
 }
 
@@ -1231,9 +1441,13 @@ Write-Host "`nPROFILE" -ForegroundColor Yellow
 Write-Host ('  Profile module directory: {0}' -f $Status.Profile.Directory)
 
 $DirectoryColor = if ($Status.Profile.DirectoryExists) { 'Green' } else { 'Red' }
-$DirectoryLabel = if ($Status.Profile.DirectoryExists) { 'Available' } else { 'Missing' }
+$DirectoryLabel = if ($Status.Profile.DirectoryExists) { 'Available' } else { 'Missing or invalid' }
 
 Write-Host ('  Directory: {0}' -f $DirectoryLabel) -ForegroundColor $DirectoryColor
+
+if ($Status.Profile.InspectionError) {
+    Write-Host ('  Inspection error: {0}' -f $Status.Profile.InspectionError) -ForegroundColor Red
+}
 
 # Loader
 Write-Host "`nLOADER" -ForegroundColor Yellow
@@ -1251,12 +1465,13 @@ Write-Host "`nMODULES" -ForegroundColor Yellow
 
 foreach ($Module in $Status.Modules) {
     $Color = switch ($Module.Status) {
-        'Loaded'                    { 'Green' }
-        'Skipped'                   { 'Yellow' }
-        'Failed'                    { 'Red' }
-        'Missing or invalid'        { 'Red' }
+        'Loaded' { 'Green' }
+        'Skipped' { 'Yellow' }
+        'Failed' { 'Red' }
+        'Missing or invalid' { 'Red' }
         'Inconsistent loader state' { 'Red' }
-        default                     { 'DarkYellow' }
+        'Inspection failed' { 'Red' }
+        default { 'DarkYellow' }
     }
 
     Write-Host (
@@ -1284,7 +1499,7 @@ Write-Host (
 $CustomizationColor = switch ($Status.Customization.Status) {
     'Loaded' { 'Green' }
     'Failed' { 'Red' }
-    default  { 'DarkYellow' }
+    default { 'DarkYellow' }
 }
 
 Write-Host (
@@ -1332,10 +1547,17 @@ elseif ($Status.Diagnostics.Total -eq 0) {
 }
 else {
     foreach ($Diagnostic in $Status.Diagnostics.Items) {
-        $DiagnosticColor = switch ($Diagnostic.Status) {
-            'Error'   { 'Red' }
+        if ($null -eq $Diagnostic) {
+            Write-Host '  [INVALID] Null diagnostic record.' -ForegroundColor Red
+            continue
+        }
+
+        $DiagnosticStatus = [string]$Diagnostic.Status
+
+        $DiagnosticColor = switch ($DiagnosticStatus) {
+            'Error' { 'Red' }
             'Warning' { 'Yellow' }
-            default   { 'DarkGray' }
+            default { 'DarkGray' }
         }
 
         $DiagnosticMessage = if (
@@ -1358,7 +1580,7 @@ else {
 
         Write-Host (
             '  [{0}] {1}{2}' -f
-            ([string]$Diagnostic.Status).ToUpperInvariant(),
+            $DiagnosticStatus.ToUpperInvariant(),
             $DiagnosticModule,
             $DiagnosticMessage
         ) -ForegroundColor $DiagnosticColor
@@ -1393,7 +1615,12 @@ foreach ($Group in $Status.Commands.Groups) {
                     $_.Group -eq $Group.Name -and -not $_.Available
                 } |
                 ForEach-Object {
-                    '{0} [{1}]' -f $_.Name, $_.Availability
+                    if ($_.Type -eq 'Alias') {
+                        '{0} [{1} -> {2}]' -f $_.Name, $_.Availability, $_.Target
+                    }
+                    else {
+                        '{0} [{1}]' -f $_.Name, $_.Availability
+                    }
                 }
         )
 
@@ -1433,10 +1660,10 @@ foreach ($Tool in $Status.Tools.Items) {
 Write-Host "`nSUMMARY" -ForegroundColor Yellow
 
 $SummaryColor = switch ($Status.Summary.Status) {
-    'OK'      { 'Green' }
-    'REVIEW'  { 'Yellow' }
+    'OK' { 'Green' }
+    'REVIEW' { 'Yellow' }
     'UNKNOWN' { 'DarkYellow' }
-    default   { 'Red' }
+    default { 'Red' }
 }
 
 Write-Host (
@@ -1444,6 +1671,7 @@ Write-Host (
 ) -ForegroundColor $SummaryColor
 
 Write-Host ('  Missing module files: {0}' -f $Status.Summary.MissingModuleFiles)
+Write-Host ('  Module inspection errors: {0}' -f $Status.Summary.ModuleInspectionErrors)
 Write-Host ('  Modules not reported by loader: {0}' -f $Status.Summary.UnreportedModules)
 Write-Host ('  Inconsistent module states: {0}' -f $Status.Summary.InconsistentModules)
 Write-Host ('  Skipped modules: {0}' -f $Status.Summary.SkippedModules)
@@ -1525,7 +1753,7 @@ param(
 )
 
 $SearchParameters = @{
-    Name        = $Name
+    Name = $Name
     ErrorAction = 'SilentlyContinue'
 }
 
@@ -1540,7 +1768,7 @@ if ($All) {
 Get-Command @SearchParameters |
     Sort-Object -Property Name, { [string]$_.CommandType } |
     Select-Object -Property Name, CommandType, Source, @{
-        Name       = 'Definition'
+        Name = 'Definition'
         Expression = {
             if ($_.CommandType -eq 'Function') {
                 $null
@@ -1557,23 +1785,23 @@ Get-Command @SearchParameters |
 
 Alias registration
 
-Create an alias only when the name is free or already points to this
+---------------------------------------------------------------------------
+
+Create an alias only when its name is free or already points to this
 
 module's command. Never overwrite a user function, cmdlet, or alias.
 
----------------------------------------------------------------------------
-
 $PwshHelpAliasDefinitions = @(
 [pscustomobject]@{
-Name   = 'ph'
+Name = 'ph'
 Target = 'Get-ProfileHelp'
 }
 [pscustomobject]@{
-Name   = 'pf'
+Name = 'pf'
 Target = 'Find-ProfileCommand'
 }
 [pscustomobject]@{
-Name   = 'pss'
+Name = 'pss'
 Target = 'Show-ProfileStatus'
 }
 )
