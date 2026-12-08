@@ -2,364 +2,671 @@
 
 <#
 .SYNOPSIS
-    Defines macOS-specific PowerShell profile functions.
+Defines Linux-specific PowerShell profile functions.
 
 .DESCRIPTION
-    Provides macOS system information, Trash operations,
-    DNS cache management, and elevated PowerShell access.
+Provides Linux system information, desktop trash operations,
+DNS cache management, and elevated PowerShell access.
 
-    This extension is loaded only on macOS, after the shared
-    profile modules.
+This extension is loaded only on Linux, after the shared
+profile modules.
+
+Design principles:
+  - Register no functions on non-Linux hosts.
+  - Keep diagnostic functions pipeline-friendly.
+  - Support -WhatIf and -Confirm for destructive operations.
+  - Prefer gio for desktop trash integration, with trash-put fallback.
+  - Prefer resolvectl for systemd-resolved cache management.
+  - Capture native process exit codes immediately.
+  - Avoid modifying persistent user or machine configuration.
+  - Preserve existing commands when registering compatibility aliases.
 
 .NOTES
-    Project: https://github.com/hetfs/pwsh-config
-    Module:  profile.d/macos.ps1
-    Requires: PowerShell 7.0+
+Project: https://github.com/hetfs/pwsh-config
+Module:  profile.d/linux.ps1
+Requires: PowerShell 7.0+
 #>
 
-# Do not enable strict mode in a dot-sourced interactive profile module.
+Do not enable strict mode in a dot-sourced interactive profile module.
 
-# ============================================================
-# File Utilities
-# ============================================================
+if (-not $IsLinux) {
+Write-Verbose 'Skipping Linux-specific profile functions on non-Linux host.'
+return
+}
+
+============================================================
+
+Internal Helpers
+
+============================================================
+
+function __PwshConfigLinux_GetApplication {
+[CmdletBinding()]
+param(
+[Parameter(Mandatory)]
+[ValidateNotNullOrEmpty()]
+[string]$Name
+)
+
+Get-Command `
+    -Name $Name `
+    -CommandType Application `
+    -ErrorAction SilentlyContinue |
+    Select-Object -First 1
+
+}
+
+function __PwshConfigLinux_InvokeNative {
+<#
+.SYNOPSIS
+Executes a native command and validates its exit code.
+
+.DESCRIPTION
+    Preserves native stdout output and checks the process exit code.
+    The exit code is captured immediately after invocation.
+#>
+
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)]
+    [ValidateNotNullOrEmpty()]
+    [string]$FilePath,
+
+    [Parameter()]
+    [string[]]$ArgumentList = @()
+)
+
+if (-not (Test-Path -LiteralPath $FilePath -PathType Leaf)) {
+    throw "Executable not found: $FilePath"
+}
+
+# Handle native failures explicitly rather than relying on the
+# PowerShell native-command error preference.
+$PSNativeCommandUseErrorActionPreference = $false
+
+& $FilePath @ArgumentList
+
+$exitCode = $LASTEXITCODE
+
+if ($null -eq $exitCode -or $exitCode -ne 0) {
+    throw "Command '$FilePath' failed with exit code '$exitCode'."
+}
+
+}
+
+============================================================
+
+File Utilities
+
+============================================================
 
 function Remove-ToTrash {
-    <#
-    .SYNOPSIS
-        Moves files and directories to the macOS Trash.
+<#
+.SYNOPSIS
+Moves files and directories to the user's trash.
 
-    .DESCRIPTION
-        Uses Finder's AppleScript interface to move filesystem
-        items to the current user's Trash, rather than permanently
-        deleting them.
+.DESCRIPTION
+    Uses gio trash when available, falling back to trash-put.
 
-        Supports -WhatIf and -Confirm.
+    Items are moved to the desktop trash rather than permanently
+    deleted. Supports pipeline input, -WhatIf, and -Confirm.
 
-    .EXAMPLE
-        Remove-ToTrash ./old-file.txt
+    Individual failures are reported without stopping the
+    remaining pipeline items.
 
-    .EXAMPLE
-        Remove-ToTrash ./old-folder -Confirm
+.PARAMETER Path
+    One or more filesystem paths to move to the trash.
+    Accepts pipeline input by value and through the FullName property.
 
-    .EXAMPLE
-        Remove-ToTrash ./old-file.txt -WhatIf
-    #>
+.EXAMPLE
+    Remove-ToTrash ./old-file.txt
 
-    [CmdletBinding(
-        SupportsShouldProcess,
-        ConfirmImpact = 'Medium'
+.EXAMPLE
+    Remove-ToTrash ./old-folder -Confirm
+
+.EXAMPLE
+    Get-ChildItem ./old-logs | Remove-ToTrash -WhatIf
+#>
+
+[CmdletBinding(
+    SupportsShouldProcess = $true,
+    ConfirmImpact = 'Medium'
+)]
+param(
+    [Parameter(
+        Mandatory = $true,
+        ValueFromPipeline = $true,
+        ValueFromPipelineByPropertyName = $true
     )]
-    param(
-        [Parameter(
-            Mandatory,
-            ValueFromPipeline,
-            ValueFromPipelineByPropertyName
-        )]
-        [Alias('FullName')]
-        [string[]]$Path
-    )
+    [Alias('FullName')]
+    [ValidateNotNullOrEmpty()]
+    [string[]]$Path
+)
 
-    begin {
-        if (-not $IsMacOS) {
-            throw 'Remove-ToTrash is supported only on macOS.'
-        }
+begin {
+    # Prefer gio because it integrates with the desktop environment.
+    $trashCommand = __PwshConfigLinux_GetApplication -Name 'gio'
 
-        $AppleScriptCommand = Get-Command `
-            -Name osascript `
-            -CommandType Application `
-            -ErrorAction SilentlyContinue
-
-        if ($null -eq $AppleScriptCommand) {
-            throw 'osascript was not found. It is normally provided by macOS.'
-        }
+    if ($null -eq $trashCommand) {
+        $trashCommand = __PwshConfigLinux_GetApplication -Name 'trash-put'
     }
 
-    process {
-        foreach ($ItemPath in $Path) {
-            try {
-                $ResolvedPaths = Resolve-Path `
-                    -LiteralPath $ItemPath `
+    if ($null -eq $trashCommand) {
+        throw (
+            'No supported trash utility was found. ' +
+            'Install gio or trash-cli.'
+        )
+    }
+
+    $processedPaths = [System.Collections.Generic.HashSet[string]]::new(
+        [StringComparer]::Ordinal
+    )
+}
+
+process {
+    foreach ($itemPath in $Path) {
+        if ([string]::IsNullOrWhiteSpace($itemPath)) {
+            continue
+        }
+
+        try {
+            $resolvedPaths = @(
+                Resolve-Path `
+                    -LiteralPath $itemPath `
                     -ErrorAction Stop
+            )
+        }
+        catch {
+            Write-Error -Message (
+                "Could not resolve path '$itemPath': $($_.Exception.Message)"
+            ) -ErrorAction Continue
 
-                foreach ($ResolvedPath in $ResolvedPaths) {
-                    if ($ResolvedPath.Provider.Name -ne 'FileSystem') {
-                        Write-Warning "Only filesystem paths are supported: $ItemPath"
-                        continue
-                    }
+            continue
+        }
 
-                    $Item = Get-Item `
-                        -LiteralPath $ResolvedPath.ProviderPath `
-                        -Force `
-                        -ErrorAction Stop
+        foreach ($resolvedPath in $resolvedPaths) {
+            if ($resolvedPath.Provider.Name -ne 'FileSystem') {
+                Write-Warning "Only filesystem paths are supported: $itemPath"
+                continue
+            }
 
-                    if (-not $PSCmdlet.ShouldProcess(
-                        $Item.FullName,
-                        'Move item to macOS Trash'
-                    )) {
-                        continue
-                    }
+            $fullPath = $resolvedPath.ProviderPath
 
-                    # Use AppleScript's POSIX file conversion so paths
-                    # containing spaces and Unicode are handled safely.
-                    $PosixPath = $Item.FullName.Replace('\', '\\').Replace('"', '\"')
-                    $AppleScript = @"
-set targetItem to POSIX file "$PosixPath" as alias
-tell application "Finder"
-    delete targetItem
-end tell
-"@
+            if (-not $processedPaths.Add($fullPath)) {
+                Write-Verbose "Skipping duplicate path: $fullPath"
+                continue
+            }
 
-                    & $AppleScriptCommand.Source -e $AppleScript
-
-                    if ($LASTEXITCODE -ne 0) {
-                        throw "osascript exited with code $LASTEXITCODE."
-                    }
-
-                    Write-Verbose "Moved to Trash: $($Item.FullName)"
-                }
+            try {
+                $item = Get-Item `
+                    -LiteralPath $fullPath `
+                    -Force `
+                    -ErrorAction Stop
             }
             catch {
-                Write-Error "Could not move '$ItemPath' to Trash: $($_.Exception.Message)"
+                Write-Error -Message (
+                    "Could not inspect '$fullPath': $($_.Exception.Message)"
+                ) -ErrorAction Continue
+
+                continue
+            }
+
+            $operation = if ($item.PSIsContainer) {
+                'Move directory to Trash'
+            }
+            else {
+                'Move file to Trash'
+            }
+
+            if (-not $PSCmdlet.ShouldProcess($item.FullName, $operation)) {
+                continue
+            }
+
+            try {
+                if ($trashCommand.Name -eq 'gio') {
+                    __PwshConfigLinux_InvokeNative `
+                        -FilePath $trashCommand.Source `
+                        -ArgumentList @('trash', '--', $item.FullName)
+                }
+                else {
+                    __PwshConfigLinux_InvokeNative `
+                        -FilePath $trashCommand.Source `
+                        -ArgumentList @('--', $item.FullName)
+                }
+
+                Write-Verbose "Moved to Trash: $($item.FullName)"
+            }
+            catch {
+                Write-Error -Message (
+                    "Could not move '$($item.FullName)' to Trash: $($_.Exception.Message)"
+                ) -ErrorAction Continue
             }
         }
     }
 }
 
-# ============================================================
-# macOS System Utilities
-# ============================================================
+}
+
+============================================================
+
+Linux System Utilities
+
+============================================================
 
 function Get-Uptime {
-    <#
-    .SYNOPSIS
-        Displays macOS system uptime.
+<#
+.SYNOPSIS
+Returns Linux system uptime.
 
-    .DESCRIPTION
-        Uses sysctl kern.boottime to determine the system boot
-        time and calculates the elapsed uptime.
+.DESCRIPTION
+    Reads /proc/uptime and calculates the elapsed time since boot.
 
-    .EXAMPLE
-        Get-Uptime
-    #>
+    Returns $null with a warning when the uptime file cannot
+    be read or contains invalid data.
 
-    [CmdletBinding()]
-    param()
+.OUTPUTS
+    PSCustomObject containing ComputerName, Uptime, Days,
+    Hours, Minutes, and TotalHours.
 
-    if (-not $IsMacOS) {
-        throw 'Get-Uptime in this platform extension is supported only on macOS.'
+.EXAMPLE
+    Get-Uptime
+
+.EXAMPLE
+    Get-Uptime | Format-List
+#>
+
+[CmdletBinding()]
+[OutputType([PSCustomObject])]
+param()
+
+try {
+    $uptimeFile = '/proc/uptime'
+
+    if (-not (Test-Path -LiteralPath $uptimeFile -PathType Leaf)) {
+        throw 'The /proc/uptime file is unavailable.'
     }
 
-    try {
-        $BootTimeText = (& sysctl -n kern.boottime 2>$null)
+    $uptimeText = Get-Content `
+        -LiteralPath $uptimeFile `
+        -Raw `
+        -ErrorAction Stop
 
-        if ($LASTEXITCODE -ne 0 -or $BootTimeText -notmatch 'sec\s*=\s*(\d+)') {
-            throw 'Could not read the system boot time from sysctl kern.boottime.'
-        }
+    $uptimeFields = $uptimeText.Trim() -split '\s+'
 
-        $BootTimestamp = [long]$Matches[1]
-        $LastBoot = [DateTimeOffset]::FromUnixTimeSeconds($BootTimestamp).LocalDateTime
-        $Uptime = (Get-Date) - $LastBoot
-
-        [PSCustomObject]@{
-            ComputerName = [System.Environment]::MachineName
-            LastBoot    = $LastBoot
-            Days        = $Uptime.Days
-            Hours       = $Uptime.Hours
-            Minutes     = $Uptime.Minutes
-            TotalHours  = [math]::Round($Uptime.TotalHours, 2)
-        }
+    if ($uptimeFields.Count -lt 1) {
+        throw 'The /proc/uptime file contains no uptime value.'
     }
-    catch {
-        Write-Error "Could not retrieve macOS system uptime: $($_.Exception.Message)"
+
+    $uptimeSeconds = [double]::Parse(
+        $uptimeFields[0],
+        [Globalization.NumberStyles]::Float,
+        [Globalization.CultureInfo]::InvariantCulture
+    )
+
+    if (
+        [double]::IsNaN($uptimeSeconds) -or
+        [double]::IsInfinity($uptimeSeconds) -or
+        $uptimeSeconds -lt 0
+    ) {
+        throw 'The uptime value is invalid.'
     }
+
+    $uptime = [TimeSpan]::FromSeconds($uptimeSeconds)
+
+    [PSCustomObject]@{
+        ComputerName = [Environment]::MachineName
+        Uptime       = $uptime
+        Days         = [int][math]::Floor($uptime.TotalDays)
+        Hours        = $uptime.Hours
+        Minutes      = $uptime.Minutes
+        TotalHours   = [math]::Round($uptime.TotalHours, 2)
+    }
+}
+catch {
+    Write-Warning "Could not retrieve Linux system uptime: $($_.Exception.Message)"
+    return $null
+}
+
 }
 
 function Get-SystemInfo {
-    <#
-    .SYNOPSIS
-        Displays macOS system information.
+<#
+.SYNOPSIS
+Returns Linux system information.
 
-    .DESCRIPTION
-        Uses sw_vers and uname to retrieve the macOS product
-        version, build, kernel, and machine architecture.
+.DESCRIPTION
+    Reads distribution information from /etc/os-release and
+    retrieves kernel information using uname.
 
-    .EXAMPLE
-        Get-SystemInfo
-    #>
+    Returns $null with a warning when required system information
+    cannot be retrieved.
 
-    [CmdletBinding()]
-    param()
+.OUTPUTS
+    PSCustomObject containing ComputerName, Distribution,
+    DistributionId, Version, PrettyName, Kernel, Architecture,
+    PowerShell, and UserName.
 
-    if (-not $IsMacOS) {
-        throw 'Get-SystemInfo in this platform extension is supported only on macOS.'
+.EXAMPLE
+    Get-SystemInfo
+
+.EXAMPLE
+    Get-SystemInfo | Format-List
+#>
+
+[CmdletBinding()]
+[OutputType([PSCustomObject])]
+param()
+
+try {
+    $osReleasePath = '/etc/os-release'
+    $osRelease = @{}
+
+    if (Test-Path -LiteralPath $osReleasePath -PathType Leaf) {
+        foreach (
+            $line in Get-Content `
+                -LiteralPath $osReleasePath `
+                -ErrorAction Stop
+        ) {
+            if ($line -match '^\s*([A-Z][A-Z0-9_]*)=(.*)$') {
+                $key = $Matches[1]
+                $value = $Matches[2].Trim()
+
+                # os-release values may be unquoted, single-quoted,
+                # or double-quoted. Decode the supported escape
+                # sequences without evaluating shell expressions.
+                if (
+                    $value.Length -ge 2 -and
+                    $value.StartsWith('"') -and
+                    $value.EndsWith('"')
+                ) {
+                    $value = $value.Substring(1, $value.Length - 2)
+                    $value = $value -replace '\\(["\\$`])', '$1'
+                }
+                elseif (
+                    $value.Length -ge 2 -and
+                    $value.StartsWith("'") -and
+                    $value.EndsWith("'")
+                ) {
+                    $value = $value.Substring(1, $value.Length - 2)
+                }
+
+                $osRelease[$key] = $value
+            }
+        }
+    }
+    else {
+        Write-Warning '/etc/os-release is unavailable; distribution information may be incomplete.'
     }
 
-    try {
-        $ProductName = (& sw_vers -productName 2>$null)
-        if ($LASTEXITCODE -ne 0) {
-            throw 'sw_vers could not retrieve the product name.'
-        }
+    $uname = __PwshConfigLinux_GetApplication -Name 'uname'
 
-        $ProductVersion = (& sw_vers -productVersion 2>$null)
-        if ($LASTEXITCODE -ne 0) {
-            throw 'sw_vers could not retrieve the product version.'
-        }
-
-        $BuildVersion = (& sw_vers -buildVersion 2>$null)
-        if ($LASTEXITCODE -ne 0) {
-            throw 'sw_vers could not retrieve the build version.'
-        }
-
-        $KernelName = (& uname -s 2>$null)
-        if ($LASTEXITCODE -ne 0) {
-            throw 'uname could not retrieve the kernel name.'
-        }
-
-        $KernelRelease = (& uname -r 2>$null)
-        if ($LASTEXITCODE -ne 0) {
-            throw 'uname could not retrieve the kernel release.'
-        }
-
-        $Machine = (& uname -m 2>$null)
-        if ($LASTEXITCODE -ne 0) {
-            throw 'uname could not retrieve the machine architecture.'
-        }
-
-        [PSCustomObject]@{
-            ComputerName    = [System.Environment]::MachineName
-            OperatingSystem = $ProductName
-            Version         = $ProductVersion
-            Build           = $BuildVersion
-            Kernel         = "$KernelName $KernelRelease"
-            Architecture   = $Machine
-            PowerShell     = $PSVersionTable.PSVersion.ToString()
-            UserName       = [System.Environment]::UserName
-        }
+    if ($null -eq $uname) {
+        throw 'The uname executable was not found.'
     }
-    catch {
-        Write-Error "Could not retrieve macOS system information: $($_.Exception.Message)"
+
+    $kernelName = @(
+        & $uname.Source -s 2>$null
+    ) -join ''
+
+    $exitCode = $LASTEXITCODE
+
+    if ($null -eq $exitCode -or $exitCode -ne 0) {
+        throw 'uname could not retrieve the kernel name.'
+    }
+
+    $kernelRelease = @(
+        & $uname.Source -r 2>$null
+    ) -join ''
+
+    $exitCode = $LASTEXITCODE
+
+    if ($null -eq $exitCode -or $exitCode -ne 0) {
+        throw 'uname could not retrieve the kernel release.'
+    }
+
+    $machine = @(
+        & $uname.Source -m 2>$null
+    ) -join ''
+
+    $exitCode = $LASTEXITCODE
+
+    if ($null -eq $exitCode -or $exitCode -ne 0) {
+        throw 'uname could not retrieve the machine architecture.'
+    }
+
+    [PSCustomObject]@{
+        ComputerName   = [Environment]::MachineName
+        Distribution   = $osRelease['NAME']
+        DistributionId = $osRelease['ID']
+        Version        = $osRelease['VERSION_ID']
+        PrettyName     = $osRelease['PRETTY_NAME']
+        Kernel         = "$kernelName $kernelRelease"
+        Architecture   = $machine
+        PowerShell     = $PSVersionTable.PSVersion.ToString()
+        UserName       = [Environment]::UserName
     }
 }
+catch {
+    Write-Warning "Could not retrieve Linux system information: $($_.Exception.Message)"
+    return $null
+}
 
-# ============================================================
-# Network Utilities
-# ============================================================
+}
+
+============================================================
+
+Network Utilities
+
+============================================================
 
 function Clear-DnsCache {
-    <#
-    .SYNOPSIS
-        Flushes the macOS DNS resolver cache.
+<#
+.SYNOPSIS
+Clears a supported Linux DNS resolver cache.
 
-    .DESCRIPTION
-        Uses dscacheutil and mDNSResponder's cache-flush signal.
-        Administrative privileges may be required.
+.DESCRIPTION
+    Supports the following resolver cache utilities:
 
-        Supports -WhatIf and -Confirm.
+      - resolvectl: systemd-resolved
+      - systemd-resolve: older systemd-resolved installations
+      - nscd: Name Service Cache Daemon
 
-    .EXAMPLE
-        Clear-DnsCache
+    The first available supported utility is selected in that order.
 
-    .EXAMPLE
-        Clear-DnsCache -WhatIf
-    #>
+    Linux does not have one universal DNS cache. The command only
+    affects the cache managed by the selected service.
 
-    [CmdletBinding(
-        SupportsShouldProcess,
-        ConfirmImpact = 'Medium'
-    )]
-    param()
+    Supports -WhatIf and -Confirm.
 
-    if (-not $IsMacOS) {
-        throw 'Clear-DnsCache in this platform extension is supported only on macOS.'
-    }
+.EXAMPLE
+    Clear-DnsCache
 
-    if (-not $PSCmdlet.ShouldProcess(
-        [System.Environment]::MachineName,
-        'Flush macOS DNS resolver cache'
+.EXAMPLE
+    Clear-DnsCache -WhatIf
+#>
+
+[CmdletBinding(
+    SupportsShouldProcess = $true,
+    ConfirmImpact = 'Medium'
+)]
+param()
+
+if (-not $PSCmdlet.ShouldProcess(
+        [Environment]::MachineName,
+        'Clear Linux DNS resolver cache'
     )) {
-        return
-    }
-
-    try {
-        $Dscacheutil = Get-Command `
-            -Name dscacheutil `
-            -CommandType Application `
-            -ErrorAction Stop
-
-        $Killall = Get-Command `
-            -Name killall `
-            -CommandType Application `
-            -ErrorAction Stop
-
-        & $Dscacheutil.Source -flushcache
-
-        if ($LASTEXITCODE -ne 0) {
-            throw "dscacheutil exited with code $LASTEXITCODE."
-        }
-
-        & $Killall.Source -HUP mDNSResponder
-
-        if ($LASTEXITCODE -ne 0) {
-            throw "killall exited with code $LASTEXITCODE. Try running this function from an administrator shell."
-        }
-
-        Write-Verbose 'DNS resolver cache flush requested.'
-    }
-    catch {
-        Write-Error "Could not flush the DNS cache: $($_.Exception.Message)"
-    }
+    return
 }
 
-# ============================================================
-# Administrative Utilities
-# ============================================================
+try {
+    $resolverCommand = $null
+    $arguments = @()
 
-function Start-AdminShell {
-    <#
-    .SYNOPSIS
-        Opens an elevated PowerShell 7 session.
+    foreach ($candidate in @(
+            @{ Name = 'resolvectl'; Arguments = @('flush-caches') }
+            @{ Name = 'systemd-resolve'; Arguments = @('--flush-caches') }
+            @{ Name = 'nscd'; Arguments = @('-i', 'hosts') }
+        )) {
 
-    .DESCRIPTION
-        Starts PowerShell through sudo in the current filesystem
-        working directory. sudo may prompt for authentication.
+        $resolverCommand = __PwshConfigLinux_GetApplication `
+            -Name $candidate.Name
 
-    .EXAMPLE
-        Start-AdminShell
-    #>
-
-    [CmdletBinding()]
-    param()
-
-    if (-not $IsMacOS) {
-        throw 'Start-AdminShell in this platform extension is supported only on macOS.'
+        if ($null -ne $resolverCommand) {
+            $arguments = $candidate.Arguments
+            break
+        }
     }
 
-    $PowerShell = Get-Command `
-        -Name pwsh `
-        -CommandType Application `
-        -ErrorAction SilentlyContinue
-
-    if ($null -eq $PowerShell) {
-        throw 'PowerShell 7 (pwsh) was not found.'
+    if ($null -eq $resolverCommand) {
+        throw (
+            'No supported DNS cache utility was found. ' +
+            'Supported utilities: resolvectl, systemd-resolve, nscd.'
+        )
     }
 
-    $Sudo = Get-Command `
-        -Name sudo `
-        -CommandType Application `
-        -ErrorAction SilentlyContinue
+    __PwshConfigLinux_InvokeNative `
+        -FilePath $resolverCommand.Source `
+        -ArgumentList $arguments
 
-    if ($null -eq $Sudo) {
-        throw 'sudo was not found.'
+    if ($resolverCommand.Name -eq 'nscd') {
+        Write-Verbose 'Invalidated the nscd hosts cache.'
     }
-
-    $CurrentLocation = Get-Location
-
-    if ($CurrentLocation.Provider.Name -ne 'FileSystem') {
-        throw 'Start-AdminShell requires a filesystem working directory.'
+    else {
+        Write-Verbose 'Flushed the systemd-resolved DNS cache.'
     }
-
-    $WorkingDirectory = $CurrentLocation.ProviderPath.Replace("'", "''")
-    $Command = "Set-Location -LiteralPath '$WorkingDirectory';"
-
-    & $Sudo.Source $PowerShell.Source -NoExit -Command $Command
 }
+catch {
+    Write-Error -Message (
+        "Could not clear the DNS cache: $($_.Exception.Message)"
+    ) -ErrorAction Continue
+}
+
+}
+
+============================================================
+
+Administrative Utilities
+
+============================================================
+
+function Start-AdminPowerShell {
+<#
+.SYNOPSIS
+Opens an elevated PowerShell 7 session.
+
+.DESCRIPTION
+    Starts a new PowerShell 7 process through sudo in the current
+    filesystem working directory.
+
+    sudo handles authentication through its normal terminal
+    interaction. The function does not read, store, or forward
+    passwords.
+
+    When -Command is supplied, the command runs in the elevated
+    PowerShell session. The command is encoded to preserve quoting
+    and argument boundaries.
+
+    When -Command is omitted, an interactive elevated session opens.
+
+.PARAMETER Command
+    Optional PowerShell command to execute in the elevated session.
+
+.EXAMPLE
+    Start-AdminPowerShell
+
+.EXAMPLE
+    Start-AdminPowerShell -Command 'Get-Process'
+
+.EXAMPLE
+    Start-AdminPowerShell -Command 'systemctl status --no-pager'
+#>
+
+[CmdletBinding()]
+param(
+    [Parameter()]
+    [AllowEmptyString()]
+    [string]$Command
+)
+
+$powerShell = __PwshConfigLinux_GetApplication -Name 'pwsh'
+
+if ($null -eq $powerShell) {
+    throw 'PowerShell 7 (pwsh) was not found.'
+}
+
+$sudo = __PwshConfigLinux_GetApplication -Name 'sudo'
+
+if ($null -eq $sudo) {
+    throw 'sudo was not found. Install sudo or use your distribution administrative shell.'
+}
+
+$currentLocation = Get-Location
+
+if ($currentLocation.Provider.Name -ne 'FileSystem') {
+    throw 'Start-AdminPowerShell requires a filesystem working directory.'
+}
+
+$workingDirectory = $currentLocation.ProviderPath.Replace("'", "''")
+
+$innerCommand = "Set-Location -LiteralPath '$workingDirectory'"
+
+if (-not [string]::IsNullOrWhiteSpace($Command)) {
+    $innerCommand += "; $Command"
+}
+
+$encodedCommand = [Convert]::ToBase64String(
+    [Text.Encoding]::Unicode.GetBytes($innerCommand)
+)
+
+$arguments = @(
+    '--'
+    $powerShell.Source
+    '-NoExit'
+    '-EncodedCommand'
+    $encodedCommand
+)
+
+# Invoke sudo directly so it can interact with the user's terminal.
+# Do not use -S automatically: it reads the password from stdin.
+& $sudo.Source @arguments
+
+$exitCode = $LASTEXITCODE
+
+if ($null -ne $exitCode -and $exitCode -ne 0) {
+    Write-Warning "The elevated PowerShell process exited with code $exitCode."
+}
+
+}
+
+============================================================
+
+Backward Compatibility
+
+============================================================
+
+Register the old command name only when it is not already owned
+
+by the user or another module.
+
+$existingAdminShellCommand = Get-Command "-Name 'Start-AdminShell'"
+-ErrorAction SilentlyContinue
+
+if ($null -eq $existingAdminShellCommand) {
+Set-Alias "-Name 'Start-AdminShell'"
+-Value 'Start-AdminPowerShell' "-Scope Global"
+-ErrorAction Stop
+
+Write-Verbose 'Registered backward-compatible alias: Start-AdminShell.'
+
+}
+elseif (
+$existingAdminShellCommand.CommandType -eq [Management.Automation.CommandTypes]::Alias -and
+$existingAdminShellCommand.Definition -eq 'Start-AdminPowerShell'
+) {
+Write-Verbose 'Backward-compatible alias Start-AdminShell is already registered.'
+}
+else {
+Write-Verbose 'Preserved the existing Start-AdminShell command.'
+}
+
+Write-Verbose 'Linux-specific profile functions loaded.'
