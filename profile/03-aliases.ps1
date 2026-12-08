@@ -1,124 +1,328 @@
+
 #Requires -Version 7.0
 
 <#
 .SYNOPSIS
-    Defines convenient aliases for the PowerShell profile.
+    Registers convenient aliases for frequently used commands.
 
 .DESCRIPTION
-    Creates a small collection of aliases for frequently used commands.
+    Provides a small collection of portable and platform-aware aliases.
 
-    Design principles:
-      - Preserve existing PowerShell commands and aliases.
-      - Register aliases only when their target commands are available.
-      - Verify application targets as applications.
-      - Avoid replacing built-in aliases and command names.
-      - Use global scope for interactive-session availability.
-      - Keep Git aliases in 06-git.ps1.
-      - Keep argument-based shortcuts in 04-functions.ps1.
-      - Keep shared profile code portable across Windows, Linux, and macOS.
+    Existing commands and user-defined aliases are preserved. An alias is
+    registered only when its name is available and its target can be
+    resolved to the expected command type.
+
+    Application targets must resolve to installed applications.
+    Command targets must resolve to available PowerShell commands.
+
+    Aliases are registered in the global scope for interactive use.
+
+    This module does not install applications, modify persistent settings,
+    or overwrite existing commands.
 
 .NOTES
-    Project: https://github.com/hetfs/pwsh-config
-    Module:  03-aliases.ps1
-    Requires: PowerShell 7.0+
+    Load this module after 00-core.ps1 when core diagnostics are available.
+
+    Aliases are created only when their names are not already in use.
+    Re-sourcing this module does not replace aliases registered earlier.
+
+    The which alias resolves commands through Get-Command. It returns
+    PowerShell command metadata and does not reproduce the exact behavior
+    of the Unix which utility.
+
+    Platform-specific aliases are registered only when their targets
+    are available.
+
+    Public aliases:
+        n       -> nvim
+        which   -> Get-Command
+        grep    -> Select-String
+        df      -> Get-Volume (when available)
+        np      -> notepad.exe (Windows, when available)
 #>
 
 # ============================================================
-# Alias Definitions and Registration
+# Diagnostics
 # ============================================================
 
-# Use a child scope for temporary variables. Aliases are
-# explicitly registered in the global session scope.
-& {
-    $ProfileAliases = @(
-        # ----------------------------------------------------
-        # Editor
-        # ----------------------------------------------------
+function Write-ProfileAliasDiagnostic {
+    <#
+    .SYNOPSIS
+        Writes alias registration diagnostics.
 
-        @{
-            Name        = 'n'
-            Value       = 'nvim'
-            Description = 'Neovim editor'
-            TargetType  = 'Application'
-        }
+    .DESCRIPTION
+        Uses the shared core diagnostic function when available.
+        Falls back to standard PowerShell diagnostic streams when
+        the core function is unavailable.
+    #>
 
-        # ----------------------------------------------------
-        # PowerShell
-        # ----------------------------------------------------
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [ValidateSet('Loaded', 'Skipped', 'Warning', 'Error', 'Info')]
+        [string]$Status,
 
-        @{
-            Name        = 'which'
-            Value       = 'Get-Command'
-            Description = 'Find a command using Get-Command'
-            TargetType  = 'Command'
-        }
+        [Parameter(Mandatory)]
+        [ValidateNotNullOrEmpty()]
+        [string]$Message
     )
 
-    foreach ($ProfileAlias in $ProfileAliases) {
-        # Preserve existing commands, aliases, and functions.
-        if (Get-Command -Name $ProfileAlias.Name -ErrorAction SilentlyContinue) {
-            Write-Verbose (
-                "Skipping '{0}': command already exists." -f
-                $ProfileAlias.Name
-            )
+    if (Get-Command -Name Write-PwshConfigDiagnostic `
+        -CommandType Function `
+        -ErrorAction SilentlyContinue) {
 
-            continue
-        }
-
-        # Verify that the target is available.
-        $TargetCommand = if ($ProfileAlias.TargetType -eq 'Application') {
-            Get-Command `
-                -Name $ProfileAlias.Value `
-                -CommandType Application `
-                -ErrorAction SilentlyContinue
-        }
-        else {
-            Get-Command `
-                -Name $ProfileAlias.Value `
-                -ErrorAction SilentlyContinue
-        }
-
-        if (-not $TargetCommand) {
-            Write-Verbose (
-                "Skipping '{0}': target '{1}' is unavailable." -f
-                $ProfileAlias.Name,
-                $ProfileAlias.Value
-            )
-
-            continue
-        }
-
-        # Register the alias globally for the current session.
         try {
-            Set-Alias `
-                -Name $ProfileAlias.Name `
-                -Value $ProfileAlias.Value `
-                -Description $ProfileAlias.Description `
-                -Scope Global `
-                -ErrorAction Stop
+            $null = Write-PwshConfigDiagnostic `
+                -Module '03-aliases' `
+                -Status $Status `
+                -Message $Message
 
-            Write-Verbose (
-                "Registered alias '{0}' -> '{1}'." -f
-                $ProfileAlias.Name,
-                $ProfileAlias.Value
-            )
+            return
         }
         catch {
             Write-Verbose (
-                "Unable to register alias '{0}': {1}" -f
-                $ProfileAlias.Name,
-                $_.Exception.Message
+                'The core diagnostic function could not record an ' +
+                "alias diagnostic: $($_.Exception.Message)"
             )
+        }
+    }
+
+    switch ($Status) {
+        { $_ -in 'Warning', 'Error' } {
+            Write-Warning -Message $Message -WarningAction Continue
+        }
+
+        default {
+            Write-Verbose -Message $Message
         }
     }
 }
 
 # ============================================================
-# Cleanup
+# Alias Definitions
 # ============================================================
 
-Remove-Variable `
-    -Name ProfileAliases,
-          ProfileAlias,
-          TargetCommand `
-    -ErrorAction SilentlyContinue
+$ProfileAliases = @(
+    [PSCustomObject]@{
+        Name        = 'n'
+        Value       = 'nvim'
+        Description = 'Open Neovim'
+        TargetType  = 'Application'
+    }
+
+    [PSCustomObject]@{
+        Name        = 'which'
+        Value       = 'Get-Command'
+        Description = 'Resolve a PowerShell command'
+        TargetType  = 'Command'
+    }
+
+    [PSCustomObject]@{
+        Name        = 'grep'
+        Value       = 'Select-String'
+        Description = 'Search text using Select-String'
+        TargetType  = 'Command'
+    }
+
+    [PSCustomObject]@{
+        Name        = 'df'
+        Value       = 'Get-Volume'
+        Description = 'Display available volume information'
+        TargetType  = 'Command'
+    }
+)
+
+# Add Windows-specific aliases only on Windows.
+if ($IsWindows) {
+    $ProfileAliases += [PSCustomObject]@{
+        Name        = 'np'
+        Value       = 'notepad.exe'
+        Description = 'Open Notepad'
+        TargetType  = 'Application'
+    }
+}
+
+# ============================================================
+# Alias Registration
+# ============================================================
+
+$RegisteredAliases = [System.Collections.Generic.List[string]]::new()
+$SkippedAliases = [System.Collections.Generic.List[string]]::new()
+$FailedAliases = [System.Collections.Generic.List[string]]::new()
+
+foreach ($ProfileAlias in $ProfileAliases) {
+    # --------------------------------------------------------
+    # Validate the alias definition
+    # --------------------------------------------------------
+
+    if (
+        $ProfileAlias.TargetType -notin @(
+            'Application'
+            'Command'
+        )
+    ) {
+        $Message = (
+            "Invalid TargetType '{0}' for alias '{1}'. " +
+            "Expected 'Application' or 'Command'." -f
+            $ProfileAlias.TargetType,
+            $ProfileAlias.Name
+        )
+
+        $FailedAliases.Add($ProfileAlias.Name)
+
+        Write-ProfileAliasDiagnostic `
+            -Status Warning `
+            -Message $Message
+
+        continue
+    }
+
+    if (
+        [string]::IsNullOrWhiteSpace($ProfileAlias.Name) -or
+        [string]::IsNullOrWhiteSpace($ProfileAlias.Value)
+    ) {
+        $FailedAliases.Add($ProfileAlias.Name)
+
+        Write-ProfileAliasDiagnostic `
+            -Status Warning `
+            -Message 'An alias definition contains an empty name or target.'
+
+        continue
+    }
+
+    # --------------------------------------------------------
+    # Preserve existing commands
+    # --------------------------------------------------------
+
+    $ExistingCommand = Get-Command `
+        -Name $ProfileAlias.Name `
+        -ErrorAction SilentlyContinue
+
+    if ($null -ne $ExistingCommand) {
+        $SkippedAliases.Add($ProfileAlias.Name)
+
+        Write-Verbose (
+            "Skipping '{0}': the name is already in use by {1}." -f
+            $ProfileAlias.Name,
+            $ExistingCommand.CommandType
+        )
+
+        continue
+    }
+
+    # --------------------------------------------------------
+    # Resolve and verify the target
+    # --------------------------------------------------------
+
+    $TargetCommand = $null
+
+    if ($ProfileAlias.TargetType -eq 'Application') {
+        $TargetCommand = Get-Command `
+            -Name $ProfileAlias.Value `
+            -CommandType Application `
+            -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+    }
+    else {
+        $TargetCommand = Get-Command `
+            -Name $ProfileAlias.Value `
+            -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+    }
+
+    if ($null -eq $TargetCommand) {
+        $SkippedAliases.Add($ProfileAlias.Name)
+
+        Write-Verbose (
+            "Skipping '{0}': target '{1}' is unavailable." -f
+            $ProfileAlias.Name,
+            $ProfileAlias.Value
+        )
+
+        continue
+    }
+
+    # --------------------------------------------------------
+    # Register the alias
+    # --------------------------------------------------------
+
+    try {
+        Set-Alias `
+            -Name $ProfileAlias.Name `
+            -Value $TargetCommand.Name `
+            -Description $ProfileAlias.Description `
+            -Scope Global `
+            -ErrorAction Stop
+
+        $RegisteredAliases.Add($ProfileAlias.Name)
+
+        Write-Verbose (
+            "Registered alias '{0}' -> '{1}'." -f
+            $ProfileAlias.Name,
+            $ProfileAlias.Value
+        )
+    }
+    catch {
+        $FailedAliases.Add($ProfileAlias.Name)
+
+        Write-ProfileAliasDiagnostic `
+            -Status Warning `
+            -Message (
+                "Unable to register alias '{0}': {1}" -f
+                $ProfileAlias.Name,
+                $_.Exception.Message
+            )
+    }
+}
+
+# ============================================================
+# Registration Summary
+# ============================================================
+
+$RegisteredCount = $RegisteredAliases.Count
+$SkippedCount = $SkippedAliases.Count
+$FailedCount = $FailedAliases.Count
+
+if ($FailedCount -gt 0) {
+    $SummaryStatus = 'Warning'
+}
+elseif ($RegisteredCount -gt 0) {
+    $SummaryStatus = 'Loaded'
+}
+else {
+    $SummaryStatus = 'Skipped'
+}
+
+$SummaryMessage = (
+    'Alias registration completed: {0} registered, ' +
+    '{1} skipped, {2} failed.' -f
+    $RegisteredCount,
+    $SkippedCount,
+    $FailedCount
+)
+
+Write-ProfileAliasDiagnostic `
+    -Status $SummaryStatus `
+    -Message $SummaryMessage
+
+# Keep individual details available when verbose output is requested.
+if ($RegisteredCount -gt 0) {
+    Write-Verbose (
+        'Registered aliases: {0}' -f
+        ($RegisteredAliases -join ', ')
+    )
+}
+
+if ($SkippedCount -gt 0) {
+    Write-Verbose (
+        'Skipped aliases: {0}' -f
+        ($SkippedAliases -join ', ')
+    )
+}
+
+if ($FailedCount -gt 0) {
+    Write-Verbose (
+        'Failed aliases: {0}' -f
+        ($FailedAliases -join ', ')
+    )
+}
