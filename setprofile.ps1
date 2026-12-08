@@ -1,3 +1,4 @@
+
 #Requires -Version 7.0
 
 <#
@@ -18,6 +19,16 @@
 .NOTES
     Project: https://github.com/hetfs/pwsh-config
     Requires: PowerShell 7.0 or later
+
+    Path security:
+      - Rejects reparse points within the managed profile boundary.
+      - Does not resolve or reject reparse points in ancestors of that boundary.
+      - Concurrent filesystem changes cannot be eliminated completely.
+
+    Migration:
+      - An existing manifest must contain only paths recognized by this version.
+      - If the managed file inventory changes, review and migrate the existing
+        installation before running this version.
 #>
 
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'Medium')]
@@ -30,17 +41,35 @@ $ErrorActionPreference = 'Stop'
 # Configuration
 # ---------------------------------------------------------------------------
 
-$ProjectRoot = [System.IO.Path]::GetFullPath($PSScriptRoot)
+try {
+    $ProjectRoot = [System.IO.Path]::GetFullPath($PSScriptRoot)
+}
+catch {
+    throw "Unable to resolve the project root '$PSScriptRoot': $($_.Exception.Message)"
+}
 
 if ([string]::IsNullOrWhiteSpace([string]$PROFILE)) {
     throw 'The current-host PowerShell profile path is unavailable.'
 }
 
-$ProfilePath = [System.IO.Path]::GetFullPath([string]$PROFILE)
+try {
+    $ProfilePath = [System.IO.Path]::GetFullPath([string]$PROFILE)
+}
+catch {
+    throw "Unable to resolve the current-host profile path: $($_.Exception.Message)"
+}
+
 $ProfileDirectory = Split-Path -Path $ProfilePath -Parent
 
 if ([string]::IsNullOrWhiteSpace($ProfileDirectory)) {
     throw 'Unable to determine the current-host profile directory.'
+}
+
+try {
+    $ProfileDirectory = [System.IO.Path]::GetFullPath($ProfileDirectory)
+}
+catch {
+    throw "Unable to resolve the profile directory '$ProfileDirectory': $($_.Exception.Message)"
 }
 
 $RuntimeDirectory = Join-Path $ProfileDirectory 'pwsh-config'
@@ -49,30 +78,32 @@ $ManifestPath = Join-Path $RuntimeDirectory '.pwsh-config-manifest.json'
 $ManifestProject = 'hetfs/pwsh-config'
 $ManifestVersion = 1
 
-# Preserve the established repository filenames and module order.
+# Forward slashes keep the manifest inventory portable across platforms.
+# Docker is deliberately the first optional integration after core modules.
+
 $ManagedRelativePaths = @(
     'Microsoft.PowerShell_profile.ps1'
-    'profile\00-core.ps1'
-    'profile\01-environment.ps1'
-    'profile\02-editor.ps1'
-    'profile\03-aliases.ps1'
-    'profile\04-functions.ps1'
-    'profile\05-navigation.ps1'
-    'profile\06-git.ps1'
-    'profile\07-psreadline.ps1'
-    'profile\08-completions.ps1'
-    'profile\09-prompt.ps1'
-    'profile\10-docker.ps1'
-    'profile\11-eza.ps1'
-    'profile\12-bat.ps1'
-    'profile\13-ripgrep.ps1'
-    'profile\14-delta.ps1'
-    'profile\15-fzf.ps1'
-    'profile\16-zoxide.ps1'
-    'profile\17-help.ps1'
-    'profile.d\windows.ps1'
-    'profile.d\linux.ps1'
-    'profile.d\macOS.ps1'
+    'profile/00-core.ps1'
+    'profile/01-environment.ps1'
+    'profile/02-editor.ps1'
+    'profile/03-aliases.ps1'
+    'profile/04-functions.ps1'
+    'profile/05-navigation.ps1'
+    'profile/06-git.ps1'
+    'profile/07-psreadline.ps1'
+    'profile/08-completions.ps1'
+    'profile/09-prompt.ps1'
+    'profile/10-docker.ps1'
+    'profile/11-zoxide.ps1'
+    'profile/12-fzf.ps1'
+    'profile/13-eza.ps1'
+    'profile/14-bat.ps1'
+    'profile/15-ripgrep.ps1'
+    'profile/16-delta.ps1'
+    'profile/17-help.ps1'
+    'profile.d/windows.ps1'
+    'profile.d/linux.ps1'
+    'profile.d/macos.ps1'
 )
 
 $PathComparison = if ($IsWindows) {
@@ -96,7 +127,15 @@ function Get-FileSha256 {
     (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToUpperInvariant()
 }
 
-function ConvertTo-NormalizedText {
+function ConvertTo-LoaderComparableText {
+    <#
+    .SYNOPSIS
+        Normalizes line endings and trailing line-feed characters.
+
+    .DESCRIPTION
+        This is used only when comparing the stable loader prefix.
+        It does not modify files on disk.
+    #>
     [CmdletBinding()]
     param(
         [AllowNull()]
@@ -120,8 +159,13 @@ function Test-PathWithinBoundary {
         [string]$Boundary
     )
 
-    $FullPath = [System.IO.Path]::GetFullPath($Path)
-    $FullBoundary = [System.IO.Path]::GetFullPath($Boundary)
+    try {
+        $FullPath = [System.IO.Path]::GetFullPath($Path)
+        $FullBoundary = [System.IO.Path]::GetFullPath($Boundary)
+    }
+    catch {
+        throw "Unable to resolve path boundary. Path: '$Path'. Boundary: '$Boundary'. Error: $($_.Exception.Message)"
+    }
 
     if ([string]::Equals(
         $FullPath,
@@ -136,7 +180,7 @@ function Test-PathWithinBoundary {
         [System.IO.Path]::AltDirectorySeparatorChar
     ) + [System.IO.Path]::DirectorySeparatorChar
 
-    $FullPath.StartsWith($BoundaryPrefix, $PathComparison)
+    return $FullPath.StartsWith($BoundaryPrefix, $PathComparison)
 }
 
 function Test-NoReparsePointInPath {
@@ -149,8 +193,13 @@ function Test-NoReparsePointInPath {
         [string]$Boundary
     )
 
-    $FullPath = [System.IO.Path]::GetFullPath($Path)
-    $FullBoundary = [System.IO.Path]::GetFullPath($Boundary)
+    try {
+        $FullPath = [System.IO.Path]::GetFullPath($Path)
+        $FullBoundary = [System.IO.Path]::GetFullPath($Boundary)
+    }
+    catch {
+        throw "Unable to resolve path for reparse-point validation. Path: '$Path'. Error: $($_.Exception.Message)"
+    }
 
     if (-not (Test-PathWithinBoundary -Path $FullPath -Boundary $FullBoundary)) {
         throw "Path is outside the expected boundary: $FullPath"
@@ -207,9 +256,13 @@ function Test-ManagedRelativePath {
         return $false
     }
 
+    # Accept either separator in existing manifests. New manifests always
+    # use the forward-slash inventory declared above.
+    $NormalizedPath = $RelativePath -replace '\\', '/'
+
     foreach ($ManagedPath in $ManagedRelativePaths) {
         if ([string]::Equals(
-            $RelativePath,
+            $NormalizedPath,
             $ManagedPath,
             $PathComparison
         )) {
@@ -265,8 +318,8 @@ function Test-ProfileHasStableLoaderPrefix {
         [string]$StableLoader
     )
 
-    $NormalizedContent = ConvertTo-NormalizedText $Content
-    $NormalizedLoader = ConvertTo-NormalizedText $StableLoader
+    $NormalizedContent = ConvertTo-LoaderComparableText $Content
+    $NormalizedLoader = ConvertTo-LoaderComparableText $StableLoader
 
     if ([string]::Equals(
         $NormalizedContent,
@@ -276,7 +329,7 @@ function Test-ProfileHasStableLoaderPrefix {
         return $true
     }
 
-    $NormalizedContent.StartsWith(
+    return $NormalizedContent.StartsWith(
         $NormalizedLoader + "`n",
         [System.StringComparison]::Ordinal
     )
@@ -300,7 +353,7 @@ function Get-UniqueBackupDirectory {
         )
     }
 
-    $Candidate
+    return $Candidate
 }
 
 function Get-FileSnapshot {
@@ -357,7 +410,7 @@ function Test-SnapshotUnchanged {
         return $true
     }
 
-    [string]::Equals(
+    return [string]::Equals(
         [string]$Current.Hash,
         [string]$Snapshot.Hash,
         [System.StringComparison]::OrdinalIgnoreCase
@@ -480,21 +533,29 @@ function Copy-AndVerifyBackup {
         [string]$SourcePath,
 
         [Parameter(Mandatory)]
-        [string]$BackupPath
+        [string]$BackupPath,
+
+        [Parameter(Mandatory)]
+        [string]$ExpectedHash
     )
 
     $BackupParent = Split-Path -Path $BackupPath -Parent
 
-    New-Item -Path $BackupParent -ItemType Directory -Force |
-        Out-Null
+    if (-not (Test-Path -LiteralPath $BackupParent -PathType Container)) {
+        New-Item -Path $BackupParent -ItemType Directory -Force |
+            Out-Null
+    }
 
     [System.IO.File]::Copy($SourcePath, $BackupPath, $false)
 
-    $SourceHash = Get-FileSha256 $SourcePath
     $BackupHash = Get-FileSha256 $BackupPath
 
-    if ($SourceHash -ne $BackupHash) {
-        throw "Backup verification failed: $SourcePath"
+    if (-not [string]::Equals(
+        $BackupHash,
+        $ExpectedHash,
+        [System.StringComparison]::OrdinalIgnoreCase
+    )) {
+        throw "Backup verification failed. The backup does not match the destination snapshot: $SourcePath"
     }
 }
 
@@ -590,10 +651,14 @@ Test-NoReparsePointInPath `
     -Path $RuntimeDirectory `
     -Boundary $ProfileDirectory
 
+$RuntimePathExists = Test-Path -LiteralPath $RuntimeDirectory
 $RuntimeExists = Test-Path -LiteralPath $RuntimeDirectory -PathType Container
-$ManifestExists = Test-Path -LiteralPath $ManifestPath -PathType Leaf
 
-$OldManifestFiles = @{}
+if ($RuntimePathExists -and -not $RuntimeExists) {
+    throw "The runtime path exists but is not a directory: $RuntimeDirectory"
+}
+
+$ManifestExists = Test-Path -LiteralPath $ManifestPath -PathType Leaf
 
 if ($RuntimeExists -and -not $ManifestExists) {
     throw (
@@ -601,6 +666,8 @@ if ($RuntimeExists -and -not $ManifestExists) {
         "Refusing to overwrite unknown files: $RuntimeDirectory"
     )
 }
+
+$OldManifestFiles = @{}
 
 if ($ManifestExists) {
     Test-NoReparsePointInPath `
@@ -628,21 +695,25 @@ if ($ManifestExists) {
 
     foreach ($Key in $OldManifest.Files.Keys) {
         $RelativePath = [string]$Key
+        $NormalizedPath = $RelativePath -replace '\\', '/'
         $RecordedHash = [string]$OldManifest.Files[$Key]
 
         if (-not (Test-ManagedRelativePath $RelativePath)) {
-            throw "The manifest contains an unexpected path: $RelativePath"
+            throw (
+                "The manifest contains a path not managed by this version: " +
+                "$RelativePath. Review the existing installation before migrating it."
+            )
         }
 
         if (-not (Test-ManifestHash $RecordedHash)) {
             throw "The manifest contains an invalid SHA-256 value: $RelativePath"
         }
 
-        if ($OldManifestFiles.ContainsKey($RelativePath)) {
+        if ($OldManifestFiles.ContainsKey($NormalizedPath)) {
             throw "The manifest contains a duplicate managed path: $RelativePath"
         }
 
-        $OldManifestFiles[$RelativePath] = $RecordedHash.ToUpperInvariant()
+        $OldManifestFiles[$NormalizedPath] = $RecordedHash.ToUpperInvariant()
     }
 
     foreach ($RelativePath in $OldManifestFiles.Keys) {
@@ -684,8 +755,8 @@ if (Test-Path -LiteralPath $ProfilePath) {
     $ExistingProfileContent = Get-Content -LiteralPath $ProfilePath -Raw
 
     if ([string]::Equals(
-        (ConvertTo-NormalizedText $ExistingProfileContent),
-        (ConvertTo-NormalizedText $LoaderContent),
+        (ConvertTo-LoaderComparableText $ExistingProfileContent),
+        (ConvertTo-LoaderComparableText $LoaderContent),
         [System.StringComparison]::Ordinal
     )) {
         $LoaderIsExact = $true
@@ -728,6 +799,13 @@ if ($RuntimeMatchesSource) {
             $RuntimeMatchesSource = $false
             break
         }
+    }
+
+    # An old manifest can contain managed files no longer present in the
+    # current inventory. Do not silently treat that installation as current.
+    if ($RuntimeMatchesSource -and
+        $OldManifestFiles.Count -ne $ManagedRelativePaths.Count) {
+        $RuntimeMatchesSource = $false
     }
 }
 
@@ -847,7 +925,8 @@ if ($ExistingDestinationCount -gt 0) {
 
             Copy-AndVerifyBackup `
                 -SourcePath $DestinationPath `
-                -BackupPath $BackupPath
+                -BackupPath $BackupPath `
+                -ExpectedHash $Snapshot.Hash
 
             $BackupMap[$DestinationPath] = $BackupPath
         }
@@ -906,14 +985,19 @@ try {
     New-Item -Path $StagingDirectory -ItemType Directory |
         Out-Null
 
+    Test-NoReparsePointInPath `
+        -Path $StagingDirectory `
+        -Boundary $ProfileDirectory
+
     $NewManifestFiles = @{}
 
     foreach ($RelativePath in $ManagedRelativePaths) {
         $SourceFile = Join-Path $ProjectRoot $RelativePath
         $StagedFile = Join-Path $StagingDirectory $RelativePath
+        $StagedParent = Split-Path -Path $StagedFile -Parent
 
-        New-Item -Path (Split-Path $StagedFile -Parent) `
-            -ItemType Directory -Force | Out-Null
+        New-Item -Path $StagedParent -ItemType Directory -Force |
+            Out-Null
 
         [System.IO.File]::Copy($SourceFile, $StagedFile, $false)
 
@@ -958,7 +1042,7 @@ try {
             if (-not (Test-SnapshotUnchanged `
                 -Path $DestinationPath `
                 -Snapshot $DestinationSnapshots[$DestinationPath] `
-                -Boundary $ProfileDirectory)){
+                -Boundary $ProfileDirectory)) {
                 throw "Destination changed during installation: $DestinationPath"
             }
         }
@@ -1015,8 +1099,8 @@ try {
         }
         else {
             $LoaderVerified = [string]::Equals(
-                (ConvertTo-NormalizedText $InstalledLoader),
-                (ConvertTo-NormalizedText $LoaderContent),
+                (ConvertTo-LoaderComparableText $InstalledLoader),
+                (ConvertTo-LoaderComparableText $LoaderContent),
                 [System.StringComparison]::Ordinal
             )
         }
@@ -1055,6 +1139,10 @@ try {
             }
         }
 
+        if ($InstalledManifest.Files.Count -ne $ManagedRelativePaths.Count) {
+            throw "Installed manifest contains an unexpected number of managed files: $ManifestPath"
+        }
+
         $TransactionSucceeded = $true
     }
     catch {
@@ -1091,8 +1179,9 @@ try {
         if ($RollbackErrors.Count -gt 0) {
             throw (
                 "Deployment failed and rollback had errors.`n" +
+                "The installed runtime may be in a mixed state.`n" +
                 "Original error: $($CommitError.Exception.Message)`n" +
-                "Rollback errors:`n" +
+                "Files not restored:`n" +
                 "$($RollbackErrors -join [Environment]::NewLine)`n" +
                 "Backup: $BackupDirectory"
             )
