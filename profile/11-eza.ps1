@@ -2,76 +2,156 @@
 
 <#
 .SYNOPSIS
-Configures optional eza integration, environment, wrappers, and diagnostics.
+Configures optional eza integration for the PowerShell profile.
 
 .DESCRIPTION
-Provides optional eza directory-listing wrappers, diagnostic commands,
-and environment preparation for the shared pwsh-config profile runtime.
+Configures the eza environment, registers optional directory-listing
+wrappers, and provides commands for inspecting and testing eza.
 
-The module preserves existing user-defined commands, aliases, and
-environment settings wherever possible.
+The module is cross-platform and does not install, update, or download
+eza. It does not create configuration directories or modify existing
+user configuration files.
 
-It does not install eza, download themes, or modify persistent settings.
+When eza is available, the module can register these listing functions:
 
-The module is shared across Windows, Linux, and macOS.
+    ls
+    ll
+    la
+    lt
+    treeg
+    llt
+    lls
+    lsd
 
-Missing eza behavior:
-  - Directory-listing wrappers throw when eza cannot be resolved.
-  - Get-EzaInfo returns structured availability information.
-  - Test-Eza returns a Boolean result and writes failure details
-    to the warning stream.
+Existing user-owned commands are preserved. The standard PowerShell
+ls alias is temporarily replaced only when it is the standard
+Microsoft.PowerShell.Management alias. If wrapper registration fails,
+the original alias is restored.
 
-Test-Eza checks basic executable and directory-listing functionality.
-It does not validate every option used by the configured wrappers.
+Get-EzaInfo reports eza availability, configuration paths, wrappers
+owned by this module, and commands preserved because their names are
+already in use.
+
+Test-Eza performs a version check and a basic listing of the current
+directory.
 
 .NOTES
-Installation and configuration ownership:
-
-    scripts/install-tools/eza.ps1
-    scripts/config-tools/eza-config.ps1
-
-This module only configures the current PowerShell session.
-
-EZA_CONFIG_DIR is standardized to:
-
-    <XDG_CONFIG_HOME>/eza
-
-or, when XDG_CONFIG_HOME is unavailable or invalid:
-
-    <HOME>/.config/eza
-
-This provides consistent configuration semantics across supported
-operating systems.
-
 Load order:
-  Module 10 of the shared profile runtime.
-  Requires 00-core.ps1 to be loaded first.
+This module expects the core diagnostic function
+Write-PwshConfigDiagnostic to be available when the core module
+has loaded. A temporary severity-aware fallback is provided for
+isolated execution.
 
-The file must be dot-sourced from the top-level profile:
+Scope:
+    Dot-source this file from the top-level profile:
 
-    . ./10-eza.ps1
+        . ./10-eza.ps1
 
-Functions and aliases are registered in the caller's scope. For the
-normal profile loading sequence, this is the interactive profile scope.
+    Functions are defined in the caller's scope. Convenience aliases
+    are registered in global scope.
 
-Wrapper functions are registered only when eza is available during
-profile initialization. The executable itself is resolved again when
-a wrapper is invoked.
+    Sourcing this file from inside a function or temporary child scope
+    can leave global aliases pointing to functions that are no longer
+    available.
 
-Existing commands are preserved unless they are identified as
-pwsh-config-owned wrappers from this module.
+Ownership:
+    The marker 'pwsh-config:10-eza' identifies functions owned by this
+    module. Existing commands without this marker are preserved.
 
-The standard PowerShell ls alias is replaced only when it can be
-identified as the built-in Microsoft.PowerShell.Management alias.
+    Test-PwshConfigEzaAvailable and Invoke-PwshConfigEza are reserved
+    internal helper names. They are redefined on each load.
 
-Internal initialization variables are removed after registration.
-Wrapper closures retain the state they need.
+    Keep the marker variable, marker comments in owned functions and
+    scriptblocks, and the literal marker in Get-EzaInfo synchronized.
 
-LS_COLORS and EZA_COLORS are intentionally preserved.
+Environment:
+    An explicitly configured EZA_CONFIG_DIR is preserved.
 
-Theme installation and color configuration belong to setup scripts.
+    Otherwise, the module uses an absolute XDG_CONFIG_HOME when
+    available, or falls back to $HOME/.config/eza.
+
+    The configuration directory is not created during profile startup.
+    The configuration setup script
+    scripts/config-tools/eza-config.ps1 owns directory creation.
+    If the directory does not exist, eza can use its built-in defaults.
+
+    Existing LS_COLORS and EZA_COLORS values are not modified.
+
+Native commands:
+    Listing wrappers preserve the caller's
+    PSNativeCommandUseErrorActionPreference setting. Diagnostic
+    functions temporarily disable native-command error preference
+    handling in their own local scope when they need to inspect
+    native exit codes.
+
+Requirements:
+    PowerShell 7.0 or later.
+    eza is optional and must be installed separately.
+
+Platform support:
+    Windows, Linux, and macOS.
 
 #>
+
+---------------------------------------------------------------------------
+
+Diagnostic support
+
+---------------------------------------------------------------------------
+
+$EzaCreatedDiagnosticShim = $false
+
+if (-not (Get-Command "-Name 'Write-PwshConfigDiagnostic'"
+-CommandType Function `
+-ErrorAction SilentlyContinue)) {
+
+function Write-PwshConfigDiagnostic {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [ValidateSet('Loaded', 'Skipped', 'Warning', 'Error', 'Info')]
+        [string]$Status,
+
+        [Parameter(Mandatory)]
+        [string]$Module,
+
+        [AllowEmptyString()]
+        [string]$Message
+    )
+
+    $Prefix = "pwsh-config [$Module] $Status"
+
+    $DiagnosticMessage = if (
+        [string]::IsNullOrWhiteSpace($Message)
+    ) {
+        $Prefix
+    }
+    else {
+        "${Prefix}: $Message"
+    }
+
+    switch ($Status) {
+        'Warning' {
+            Write-Warning `
+                -Message $DiagnosticMessage `
+                -WarningAction Continue
+        }
+
+        'Error' {
+            Write-Error `
+                -Message $DiagnosticMessage `
+                -ErrorAction Continue
+        }
+
+        default {
+            Write-Verbose -Message $DiagnosticMessage
+        }
+    }
+}
+
+$EzaCreatedDiagnosticShim = $true
+
+}
 
 ---------------------------------------------------------------------------
 
@@ -79,77 +159,14 @@ Internal state
 
 ---------------------------------------------------------------------------
 
-$PwshConfigEzaMarker = 'pwsh-config:10-eza'
+$EzaMarker = 'pwsh-config:10-eza'
 
-$PwshConfigEzaRegisteredWrappers = [System.Collections.Generic.List[string]]::new()
+$EzaSkipped = [System.Collections.Generic.List[string]]::new()
+$EzaFailed = [System.Collections.Generic.List[string]]::new()
 
-$PwshConfigEzaSkippedWrappers = [System.Collections.Generic.List[string]]::new()
-
-$PwshConfigEzaRegistrationErrors = [System.Collections.Generic.List[string]]::new()
-
----------------------------------------------------------------------------
-
-Diagnostics integration
-
----------------------------------------------------------------------------
-
-Prefer the shared diagnostics implementation from 00-core.ps1.
-
-Use a private scriptblock as the fallback instead of temporarily
-
-defining a public diagnostic function. This avoids replacing or
-
-removing a function owned by the shared runtime or the user.
-
-$PwshConfigEzaDiagnostic = {
-[CmdletBinding()]
-param(
-[Parameter(Mandatory)]
-[ValidateSet('Loaded', 'Skipped', 'Warning', 'Error', 'Info')]
-[string]$Status,
-
-    [Parameter(Mandatory)]
-    [AllowEmptyString()]
-    [string]$Message
-)
-
-$DiagnosticCommand = Get-Command `
-    -Name 'Write-PwshConfigDiagnostic' `
-    -CommandType Function `
-    -ErrorAction SilentlyContinue
-
-if ($DiagnosticCommand) {
-    & $DiagnosticCommand `
-        -Module '10-eza' `
-        -Status $Status `
-        -Message $Message
-
-    return
-}
-
-$FullMessage = 'pwsh-config [10-eza] {0}: {1}' -f
-    $Status,
-    $Message
-
-switch ($Status) {
-    'Warning' {
-        Write-Warning `
-            -Message $FullMessage `
-            -WarningAction Continue
-    }
-
-    'Error' {
-        Write-Error `
-            -Message $FullMessage `
-            -ErrorAction Continue
-    }
-
-    default {
-        Write-Verbose -Message $FullMessage
-    }
-}
-
-}.GetNewClosure()
+$EzaRegistered = 0
+$EzaLsRegistered = $false
+$EzaSavedLsAlias = $null
 
 ---------------------------------------------------------------------------
 
@@ -157,301 +174,276 @@ Environment configuration
 
 ---------------------------------------------------------------------------
 
-Preserve an explicitly configured EZA_CONFIG_DIR.
-
-Otherwise, establish the shared .config/eza convention.
-
-This module does not create the directory or modify persistent settings.
-
-if ([string]::IsNullOrWhiteSpace($env:EZA_CONFIG_DIR)) {
-$PwshConfigEzaConfigRoot = $null
-$PwshConfigEzaConfigDirectory = $null
-
 try {
-    $PwshConfigEzaXdgRoot = $env:XDG_CONFIG_HOME
+if ([string]::IsNullOrWhiteSpace($env:EZA_CONFIG_DIR)) {
+$EzaConfigRoot = $null
 
-    if (-not [string]::IsNullOrWhiteSpace($PwshConfigEzaXdgRoot)) {
-        # XDG_CONFIG_HOME must be an absolute path.
-        if ([System.IO.Path]::IsPathFullyQualified($PwshConfigEzaXdgRoot)) {
-            $PwshConfigEzaConfigRoot = $PwshConfigEzaXdgRoot
+    if (-not [string]::IsNullOrWhiteSpace($env:XDG_CONFIG_HOME)) {
+        if ([System.IO.Path]::IsPathFullyQualified(
+            $env:XDG_CONFIG_HOME
+        )) {
+            $EzaConfigRoot = $env:XDG_CONFIG_HOME
         }
         else {
-            & $PwshConfigEzaDiagnostic `
+            Write-PwshConfigDiagnostic `
+                -Module '10-eza' `
                 -Status 'Warning' `
-                -Message 'XDG_CONFIG_HOME is not an absolute path. Using the default configuration location.'
+                -Message 'XDG_CONFIG_HOME is not an absolute path. Falling back to the user configuration directory.'
         }
     }
 
-    if ([string]::IsNullOrWhiteSpace($PwshConfigEzaConfigRoot)) {
-        if ([string]::IsNullOrWhiteSpace($HOME)) {
-            throw 'The HOME environment variable is unavailable.'
+    if ([string]::IsNullOrWhiteSpace($EzaConfigRoot)) {
+        if (-not [string]::IsNullOrWhiteSpace($HOME)) {
+            $EzaConfigRoot = Join-Path `
+                -Path $HOME `
+                -ChildPath '.config'
         }
-
-        $PwshConfigEzaConfigRoot = Join-Path `
-            -Path $HOME `
-            -ChildPath '.config'
     }
 
-    $PwshConfigEzaConfigDirectory = Join-Path `
-        -Path $PwshConfigEzaConfigRoot `
-        -ChildPath 'eza'
+    if ([string]::IsNullOrWhiteSpace($EzaConfigRoot)) {
+        Write-PwshConfigDiagnostic `
+            -Module '10-eza' `
+            -Status 'Warning' `
+            -Message 'Unable to determine a configuration root. EZA_CONFIG_DIR was not configured.'
+    }
+    else {
+        $env:EZA_CONFIG_DIR = Join-Path `
+            -Path $EzaConfigRoot `
+            -ChildPath 'eza'
+    }
+}
 
-    $env:EZA_CONFIG_DIR = $PwshConfigEzaConfigDirectory
-
-    & $PwshConfigEzaDiagnostic `
-        -Status 'Info' `
-        -Message "Set EZA_CONFIG_DIR to '$PwshConfigEzaConfigDirectory'."
 }
 catch {
-    & $PwshConfigEzaDiagnostic `
-        -Status 'Warning' `
-        -Message "Unable to configure EZA_CONFIG_DIR: $($_.Exception.Message)"
-}
-
-}
-else {
-& $PwshConfigEzaDiagnostic "-Status 'Info'"
--Message "Preserved existing EZA_CONFIG_DIR '$env:EZA_CONFIG_DIR'."
+Write-PwshConfigDiagnostic "-Module '10-eza'"
+-Status 'Warning' `
+-Message "Unable to configure EZA_CONFIG_DIR: $($_.Exception.Message)"
 }
 
 ---------------------------------------------------------------------------
 
-Internal executable helpers
+Internal command helpers
 
 ---------------------------------------------------------------------------
 
-Resolve eza dynamically rather than caching an ApplicationInfo object.
+function Test-PwshConfigEzaAvailable {
+<#
+.SYNOPSIS
+Checks whether the eza application is available.
+#>
 
-This allows changes to PATH to take effect without reloading the profile.
+# pwsh-config:10-eza
 
-$PwshConfigEzaAvailabilityCheck = {
-$null -ne (
-Get-Command "-Name 'eza'"
--CommandType Application `
--ErrorAction SilentlyContinue |
-Select-Object -First 1
+[CmdletBinding()]
+param()
+
+return [bool](
+    Get-Command `
+        -Name 'eza' `
+        -CommandType Application `
+        -ErrorAction SilentlyContinue
 )
-}.GetNewClosure()
 
-$PwshConfigEzaInvoker = {
+}
+
+function Invoke-PwshConfigEza {
+<#
+.SYNOPSIS
+Invokes the eza application with the supplied arguments.
+#>
+
+# pwsh-config:10-eza
+
+[CmdletBinding()]
 param(
-[Parameter()]
-[AllowEmptyCollection()]
-[string[]]$EzaArguments = @()
+    [Parameter(
+        Position = 0,
+        ValueFromRemainingArguments
+    )]
+    [AllowEmptyCollection()]
+    [object[]]$EzaArguments = @()
 )
 
-$PwshConfigEzaCommand = Get-Command `
+$EzaCommand = Get-Command `
     -Name 'eza' `
     -CommandType Application `
+    -ErrorAction SilentlyContinue
+
+if (-not $EzaCommand) {
+    throw 'The eza executable is not available on PATH.'
+}
+
+& $EzaCommand.Source @EzaArguments
+
+}
+
+---------------------------------------------------------------------------
+
+Command ownership
+
+---------------------------------------------------------------------------
+
+$EzaNameFree = {
+param(
+[Parameter(Mandatory)]
+[string]$CommandName,
+
+    [AllowEmptyString()]
+    [string]$OwnAliasTarget
+)
+
+$ExistingCommand = Get-Command `
+    -Name $CommandName `
+    -CommandType Alias, Function, Cmdlet `
     -ErrorAction SilentlyContinue |
     Select-Object -First 1
 
-if (-not $PwshConfigEzaCommand) {
-    throw 'eza is not installed or is not available on PATH.'
+if (-not $ExistingCommand) {
+    return $true
 }
 
-# Native non-zero exit codes must remain available through
-# LASTEXITCODE without becoming terminating PowerShell errors.
-
-$PSNativeCommandUseErrorActionPreference = $false
-
-& $PwshConfigEzaCommand.Path @EzaArguments
-
-}.GetNewClosure()
-
----------------------------------------------------------------------------
-
-Directory-listing wrappers
-
----------------------------------------------------------------------------
-
-$PwshConfigEzaAvailable = & $PwshConfigEzaAvailabilityCheck
-
-if ($PwshConfigEzaAvailable) {
-# A name is available when no Alias, Function, or Cmdlet owns it.
-# Native applications are intentionally ignored.
-#
-# Existing functions are replaceable only when they carry this
-# module's ownership marker.
-
-$PwshConfigEzaNameFree = {
-    param(
-        [Parameter(Mandatory)]
-        [string]$CommandName
-    )
-
-    $ExistingCommand = Get-Command `
-        -Name $CommandName `
-        -CommandType Alias, Function, Cmdlet `
-        -ErrorAction SilentlyContinue |
-        Select-Object -First 1
-
-    if (-not $ExistingCommand) {
-        return $true
-    }
-
-    if ($ExistingCommand.CommandType -eq 'Function') {
-        $ExistingDefinition = $ExistingCommand.ScriptBlock.ToString()
-
-        if ($ExistingDefinition.Contains($PwshConfigEzaMarker)) {
-            return $true
-        }
-    }
-
-    return $false
-}.GetNewClosure()
-
-# Replace only the standard PowerShell ls alias.
-#
-# A user-defined alias pointing to Get-ChildItem is preserved unless
-# it can be identified as the built-in Microsoft.PowerShell.Management
-# alias.
-
-$PwshConfigEzaLsAlias = Get-Alias `
-    -Name 'ls' `
-    -ErrorAction SilentlyContinue
-
-$PwshConfigEzaLsAliasRemoved = $false
+if (
+    $ExistingCommand.CommandType -eq 'Function' -and
+    ([string]$ExistingCommand.Definition).Contains($EzaMarker)
+) {
+    return $true
+}
 
 if (
-    $PwshConfigEzaLsAlias -and
-    $PwshConfigEzaLsAlias.Definition -eq 'Get-ChildItem' -and
-    $PwshConfigEzaLsAlias.ModuleName -eq 'Microsoft.PowerShell.Management'
+    -not [string]::IsNullOrWhiteSpace($OwnAliasTarget) -and
+    $ExistingCommand.CommandType -eq 'Alias' -and
+    $ExistingCommand.Definition -eq $OwnAliasTarget
 ) {
+    return $true
+}
+
+return $false
+
+}.GetNewClosure()
+
+---------------------------------------------------------------------------
+
+Listing wrappers
+
+---------------------------------------------------------------------------
+
+$EzaWrappers = [ordered]@{
+ls    = @()
+ll    = @('-l', '--icons=auto')
+la    = @('-la', '--icons=auto')
+lt    = @('--tree', '--level=2')
+treeg = @('--tree', '--git-ignore', '--level=3')
+llt   = @('-l', '--tree', '--level=2')
+lls   = @('-l', '--sort=size')
+lsd   = @('--only-dirs')
+}
+
+if (Test-PwshConfigEzaAvailable) {
+# Preserve only the standard PowerShell ls alias. A user-defined
+# alias or function must not be removed.
+$EzaLsAlias = Get-Alias "-Name 'ls'"
+-ErrorAction SilentlyContinue
+
+if (
+    $EzaLsAlias -and
+    $EzaLsAlias.Definition -eq 'Get-ChildItem' -and
+    $EzaLsAlias.ModuleName -eq 'Microsoft.PowerShell.Management'
+) {
+    $EzaSavedLsAlias = [PSCustomObject]@{
+        Definition = $EzaLsAlias.Definition
+        Options    = $EzaLsAlias.Options
+    }
+
     try {
         Remove-Item `
             -Path 'Alias:\ls' `
             -Force `
             -ErrorAction Stop
-
-        $PwshConfigEzaLsAliasRemoved = $true
     }
     catch {
-        & $PwshConfigEzaDiagnostic `
+        $EzaSavedLsAlias = $null
+
+        Write-PwshConfigDiagnostic `
+            -Module '10-eza' `
             -Status 'Warning' `
-            -Message "Unable to replace the built-in 'ls' alias: $($_.Exception.Message)"
+            -Message "Unable to remove the standard 'ls' alias. The eza ls wrapper will not replace it: $($_.Exception.Message)"
     }
 }
-elseif ($PwshConfigEzaLsAlias) {
-    & $PwshConfigEzaDiagnostic `
-        -Status 'Info' `
-        -Message (
-            "Preserved the existing 'ls' alias because it is not the built-in PowerShell alias. Definition: '{0}'." -f
-            $PwshConfigEzaLsAlias.Definition
-        )
-}
 
-# Wrapper definitions.
-#
-# Name = arguments prepended to caller-supplied arguments.
-
-$PwshConfigEzaWrappers = [ordered]@{
-    ls    = @()
-    ll    = @('-l', '--icons=auto')
-    la    = @('-la', '--icons=auto')
-    lt    = @('--tree', '--level=2')
-    treeg = @('--tree', '--git-ignore', '--level=3')
-    llt   = @('-l', '--tree', '--level=2')
-    lls   = @('-l', '--sort=size')
-    lsd   = @('--only-dirs')
-}
-
-foreach ($PwshConfigEzaWrapperName in $PwshConfigEzaWrappers.Keys) {
-    if (-not (& $PwshConfigEzaNameFree $PwshConfigEzaWrapperName)) {
-        $PwshConfigEzaSkippedWrappers.Add($PwshConfigEzaWrapperName)
+foreach ($EzaWrapperName in $EzaWrappers.Keys) {
+    if (-not (& $EzaNameFree $EzaWrapperName '')) {
+        $EzaSkipped.Add($EzaWrapperName)
         continue
     }
 
-    $PwshConfigEzaWrapperPrefix = [string[]]$PwshConfigEzaWrappers[$PwshConfigEzaWrapperName]
-
     try {
-        # Capture the fixed arguments and executable resolver.
-        # No PowerShell source-code interpolation is required.
+        $EzaPrefix = @($EzaWrappers[$EzaWrapperName])
 
-        $PwshConfigEzaWrapper = {
+        $EzaWrapperBlock = {
             # pwsh-config:10-eza
 
-            $PwshConfigEzaArguments = @($PwshConfigEzaWrapperPrefix) + @($args)
+            $EzaArguments = @($EzaPrefix) + @($args)
 
-            & $PwshConfigEzaInvoker -EzaArguments $PwshConfigEzaArguments
+            Invoke-PwshConfigEza @EzaArguments
         }.GetNewClosure()
 
-        if ($null -eq $PwshConfigEzaWrapper) {
-            throw 'Unable to create the eza wrapper closure.'
-        }
-
         Set-Item `
-            -Path "Function:\$PwshConfigEzaWrapperName" `
-            -Value $PwshConfigEzaWrapper `
+            -Path "Function:\$EzaWrapperName" `
+            -Value $EzaWrapperBlock `
+            -ErrorAction Stop
+
+        $EzaRegistered++
+
+        if ($EzaWrapperName -eq 'ls') {
+            $EzaLsRegistered = $true
+        }
+    }
+    catch {
+        $EzaFailed.Add($EzaWrapperName)
+
+        Write-PwshConfigDiagnostic `
+            -Module '10-eza' `
+            -Status 'Warning' `
+            -Message "Unable to register wrapper '$EzaWrapperName': $($_.Exception.Message)"
+    }
+}
+
+# Restore the standard alias if its replacement was unsuccessful.
+if ($EzaSavedLsAlias -and -not $EzaLsRegistered) {
+    try {
+        Set-Alias `
+            -Name 'ls' `
+            -Value $EzaSavedLsAlias.Definition `
+            -Option $EzaSavedLsAlias.Options `
+            -Scope Global `
             -Force `
             -ErrorAction Stop
 
-        $PwshConfigEzaRegisteredWrappers.Add($PwshConfigEzaWrapperName)
+        Write-PwshConfigDiagnostic `
+            -Module '10-eza' `
+            -Status 'Info' `
+            -Message "Restored the standard 'ls' alias because its eza wrapper was not registered."
     }
     catch {
-        $PwshConfigEzaRegistrationErrors.Add($PwshConfigEzaWrapperName)
+        $EzaFailed.Add('ls-alias-restoration')
 
-        & $PwshConfigEzaDiagnostic `
-            -Status 'Warning' `
-            -Message (
-                "Unable to register eza wrapper '{0}': {1}" -f
-                $PwshConfigEzaWrapperName,
-                $_.Exception.Message
-            )
-
-        # Restore the built-in alias if it was removed but its
-        # replacement wrapper could not be registered.
-
-        if (
-            $PwshConfigEzaWrapperName -eq 'ls' -and
-            $PwshConfigEzaLsAliasRemoved
-        ) {
-            Set-Alias `
-                -Name 'ls' `
-                -Value 'Get-ChildItem' `
-                -Scope Local `
-                -ErrorAction SilentlyContinue
-        }
+        Write-PwshConfigDiagnostic `
+            -Module '10-eza' `
+            -Status 'Error' `
+            -Message "Unable to restore the standard 'ls' alias: $($_.Exception.Message)"
     }
 }
 
-if ($PwshConfigEzaRegisteredWrappers.Count -gt 0) {
-    & $PwshConfigEzaDiagnostic `
-        -Status 'Loaded' `
-        -Message (
-            'eza detected; registered {0} directory-listing wrappers: {1}.' -f
-            $PwshConfigEzaRegisteredWrappers.Count,
-            ($PwshConfigEzaRegisteredWrappers -join ', ')
-        )
-}
-else {
-    & $PwshConfigEzaDiagnostic `
-        -Status 'Skipped' `
-        -Message 'eza was detected, but no directory-listing wrappers could be registered.'
-}
-
-if ($PwshConfigEzaSkippedWrappers.Count -gt 0) {
-    & $PwshConfigEzaDiagnostic `
-        -Status 'Info' `
-        -Message (
-            'Preserved existing commands instead of registering wrappers: {0}.' -f
-            ($PwshConfigEzaSkippedWrappers -join ', ')
-        )
-}
-
-if ($PwshConfigEzaRegistrationErrors.Count -gt 0) {
-    & $PwshConfigEzaDiagnostic `
-        -Status 'Warning' `
-        -Message (
-            'Wrapper registration failed for: {0}.' -f
-            ($PwshConfigEzaRegistrationErrors -join ', ')
-        )
-}
+Write-PwshConfigDiagnostic `
+    -Module '10-eza' `
+    -Status 'Loaded' `
+    -Message "eza detected; $EzaRegistered of $($EzaWrappers.Count) listing wrappers registered ($($EzaSkipped.Count) skipped, $($EzaFailed.Count) failed)."
 
 }
 else {
-& $PwshConfigEzaDiagnostic "-Status 'Skipped'"
--Message 'eza not found on PATH; directory-listing wrappers were not registered.'
+Write-PwshConfigDiagnostic "-Module '10-eza'"
+-Status 'Skipped' `
+-Message 'eza was not found on PATH. Listing wrappers were not registered.'
 }
 
 ---------------------------------------------------------------------------
@@ -460,117 +452,125 @@ Get-EzaInfo
 
 ---------------------------------------------------------------------------
 
-if (-not (Get-Command -Name 'Get-EzaInfo' -ErrorAction SilentlyContinue)) {
+if (& $EzaNameFree 'Get-EzaInfo' '') {
 function Get-EzaInfo {
 <#
 .SYNOPSIS
-Displays eza installation and configuration information.
+Displays eza availability and configuration information.
 
     .DESCRIPTION
-        Returns a structured object describing eza availability,
-        executable location, version, configuration directory,
-        theme configuration state, and registered pwsh-config wrappers.
+        Reports the eza executable, version, configuration directory,
+        theme-file status, wrappers owned by pwsh-config, and existing
+        commands preserved because their names are already in use.
 
-        The version is queried from the executable when available.
-        A failed version check is reported separately from availability.
+    .EXAMPLE
+        Get-EzaInfo
+
+    .EXAMPLE
+        Get-EzaInfo | Format-List *
+
+    .EXAMPLE
+        Get-EzaInfo | ConvertTo-Json -Depth 4
 
     .OUTPUTS
         PSCustomObject
     #>
 
+    # pwsh-config:10-eza
+
     [CmdletBinding()]
-    [OutputType([PSCustomObject])]
     param()
 
-    $PwshConfigEzaCommand = Get-Command `
+    $EzaCommand = Get-Command `
         -Name 'eza' `
         -CommandType Application `
-        -ErrorAction SilentlyContinue |
-        Select-Object -First 1
+        -ErrorAction SilentlyContinue
 
-    $PwshConfigEzaConfigDirectory = $env:EZA_CONFIG_DIR
-    $PwshConfigEzaThemeFile = $null
-    $PwshConfigEzaThemeExists = $false
-    $PwshConfigEzaConfigExists = $false
+    $ConfigDirectory = $env:EZA_CONFIG_DIR
 
-    if (-not [string]::IsNullOrWhiteSpace($PwshConfigEzaConfigDirectory)) {
-        $PwshConfigEzaConfigExists = Test-Path `
-            -LiteralPath $PwshConfigEzaConfigDirectory `
-            -PathType Container
+    $ConfigDirectoryExists = (
+        -not [string]::IsNullOrWhiteSpace($ConfigDirectory) -and
+        (Test-Path -LiteralPath $ConfigDirectory -PathType Container)
+    )
 
-        $PwshConfigEzaThemeFile = Join-Path `
-            -Path $PwshConfigEzaConfigDirectory `
-            -ChildPath 'theme.yml'
-
-        $PwshConfigEzaThemeExists = Test-Path `
-            -LiteralPath $PwshConfigEzaThemeFile `
-            -PathType Leaf
+    # eza reads its optional theme configuration from theme.yml
+    # in its configuration directory.
+    $ThemeFile = if (
+        -not [string]::IsNullOrWhiteSpace($ConfigDirectory)
+    ) {
+        Join-Path -Path $ConfigDirectory -ChildPath 'theme.yml'
+    }
+    else {
+        $null
     }
 
-    $PwshConfigEzaVersion = $null
-    $PwshConfigEzaExitCode = $null
-    $PwshConfigEzaVersionCheckError = $null
+    $ThemeFileExists = (
+        -not [string]::IsNullOrWhiteSpace($ThemeFile) -and
+        (Test-Path -LiteralPath $ThemeFile -PathType Leaf)
+    )
 
-    if ($PwshConfigEzaCommand) {
+    $Version = $null
+    $VersionError = $null
+
+    if ($EzaCommand) {
         try {
-            # Prevent native non-zero exit codes from becoming
-            # terminating PowerShell errors in this diagnostic command.
-
+            # Inspect the native exit code without changing the
+            # caller's preference outside this function.
             $PSNativeCommandUseErrorActionPreference = $false
 
-            $PwshConfigEzaVersionOutput = @(
-                & $PwshConfigEzaCommand.Path --version 2>&1 |
+            $VersionOutput = @(
+                & $EzaCommand.Source --version 2>&1 |
                     ForEach-Object { "$_" }
             )
 
-            $PwshConfigEzaExitCode = $LASTEXITCODE
+            $VersionExitCode = $LASTEXITCODE
 
-            if ($PwshConfigEzaExitCode -eq 0) {
-                $PwshConfigEzaVersion = $PwshConfigEzaVersionOutput |
+            if ($VersionExitCode -eq 0) {
+                $VersionLine = $VersionOutput |
                     Where-Object {
-                        $_ -match '(?i)\bv?\d+\.\d+(?:\.\d+)?\b'
+                        $_ -match '(?i)\beza\b'
                     } |
                     Select-Object -First 1
+
+                if ($VersionLine) {
+                    $Version = $VersionLine.Trim()
+                }
+                else {
+                    $Version = $VersionOutput -join ' '
+                }
+            }
+            else {
+                $VersionError = "eza --version exited with code $VersionExitCode."
             }
         }
         catch {
-            $PwshConfigEzaVersionCheckError = $_.Exception.Message
+            $VersionError = $_.Exception.Message
         }
     }
 
-    # Identify module-owned wrappers. The legacy check supports
-    # wrappers created by the previous version of this module, which
-    # did not include an ownership marker.
-
-    $PwshConfigEzaWrapperNames = @(
-        'ls',
-        'll',
-        'la',
-        'lt',
-        'treeg',
-        'llt',
-        'lls',
+    $WrapperNames = @(
+        'ls'
+        'll'
+        'la'
+        'lt'
+        'treeg'
+        'llt'
+        'lls'
         'lsd'
     )
 
-    $PwshConfigEzaActiveWrappers = @(
-        foreach ($WrapperName in $PwshConfigEzaWrapperNames) {
+    $OwnedWrappers = @(
+        foreach ($WrapperName in $WrapperNames) {
             $WrapperCommand = Get-Command `
                 -Name $WrapperName `
                 -CommandType Function `
-                -ErrorAction SilentlyContinue
-
-            if (-not $WrapperCommand) {
-                continue
-            }
-
-            $WrapperDefinition = $WrapperCommand.ScriptBlock.ToString()
+                -ErrorAction SilentlyContinue |
+                Select-Object -First 1
 
             if (
-                $WrapperDefinition.Contains('pwsh-config:10-eza') -or
-                (
-                    $WrapperDefinition.Contains('Invoke-PwshConfigEza') -and
-                    $WrapperDefinition.Contains('PwshConfigEzaWrapperPrefix')
+                $WrapperCommand -and
+                ([string]$WrapperCommand.Definition).Contains(
+                    'pwsh-config:10-eza'
                 )
             ) {
                 $WrapperName
@@ -578,37 +578,63 @@ Displays eza installation and configuration information.
         }
     )
 
+    $PreservedCommands = @(
+        foreach ($WrapperName in $WrapperNames) {
+            $ExistingCommand = Get-Command `
+                -Name $WrapperName `
+                -CommandType Alias, Function, Cmdlet `
+                -ErrorAction SilentlyContinue |
+                Select-Object -First 1
+
+            if (-not $ExistingCommand) {
+                continue
+            }
+
+            $IsOwnedFunction = (
+                $ExistingCommand.CommandType -eq 'Function' -and
+                ([string]$ExistingCommand.Definition).Contains(
+                    'pwsh-config:10-eza'
+                )
+            )
+
+            if (-not $IsOwnedFunction) {
+                [PSCustomObject]@{
+                    Name        = $WrapperName
+                    CommandType = [string]$ExistingCommand.CommandType
+                    Definition  = [string]$ExistingCommand.Definition
+                }
+            }
+        }
+    )
+
     [PSCustomObject]@{
-        Available             = [bool]$PwshConfigEzaCommand
-        Executable            = if ($PwshConfigEzaCommand) { $PwshConfigEzaCommand.Path } else { $null }
-        Version               = $PwshConfigEzaVersion
-        ExitCode              = $PwshConfigEzaExitCode
-        VersionCheckError     = $PwshConfigEzaVersionCheckError
-        ConfigDirectory       = $PwshConfigEzaConfigDirectory
-        ConfigDirectoryExists = $PwshConfigEzaConfigExists
-        ThemeFile             = $PwshConfigEzaThemeFile
-        ThemeFileExists       = $PwshConfigEzaThemeExists
-        Wrappers              = $PwshConfigEzaActiveWrappers
+        Available            = [bool]$EzaCommand
+        Executable           = if ($EzaCommand) {
+            $EzaCommand.Source
+        }
+        else {
+            $null
+        }
+        Version              = $Version
+        VersionError         = $VersionError
+        ConfigDirectory      = $ConfigDirectory
+        ConfigDirectoryExists = $ConfigDirectoryExists
+        ThemeFile            = $ThemeFile
+        ThemeFileExists      = $ThemeFileExists
+        Wrappers             = $OwnedWrappers
+        PreservedCommands    = $PreservedCommands
     }
 }
 
 }
+else {
+$EzaSkipped.Add('Get-EzaInfo')
 
-Register the convenience alias only when the canonical command exists
+Write-PwshConfigDiagnostic `
+    -Module '10-eza' `
+    -Status 'Skipped' `
+    -Message "Get-EzaInfo was not registered because its name is already in use."
 
-and the alias name is not already occupied.
-
-Local scope is intentional: the module is dot-sourced into the
-
-interactive profile scope.
-
-if (
-(Get-Command -Name 'Get-EzaInfo' -CommandType Function -ErrorAction SilentlyContinue) -and
--not (Get-Command -Name 'eza-info' -ErrorAction SilentlyContinue)
-) {
-Set-Alias "-Name 'eza-info'"
--Value 'Get-EzaInfo' `
--Scope Local
 }
 
 ---------------------------------------------------------------------------
@@ -617,100 +643,166 @@ Test-Eza
 
 ---------------------------------------------------------------------------
 
-if (-not (Get-Command -Name 'Test-Eza' -ErrorAction SilentlyContinue)) {
+if (& $EzaNameFree 'Test-Eza' '') {
 function Test-Eza {
 <#
 .SYNOPSIS
-Tests eza availability and basic directory listing.
+Runs a basic eza availability and execution test.
 
     .DESCRIPTION
-        Runs an executable version check followed by a minimal
-        directory-listing test.
+        Checks whether eza is available, runs its version command,
+        and performs a minimal directory listing of the current
+        directory (.). The function returns true only when both
+        commands complete successfully.
 
-        Returns $true when both checks succeed and $false otherwise.
+        This smoke test does not validate every wrapper option,
+        theme setting, configuration file, or terminal rendering
+        feature.
 
-        Diagnostic messages are written to the warning stream.
+    .EXAMPLE
+        Test-Eza
 
-        This test verifies basic executable functionality. It does
-        not test every option used by the configured directory-listing
-        wrappers.
+    .EXAMPLE
+        if (Test-Eza) {
+            'eza is available and working.'
+        }
 
     .OUTPUTS
         System.Boolean
     #>
 
+    # pwsh-config:10-eza
+
     [CmdletBinding()]
-    [OutputType([bool])]
     param()
 
-    $PwshConfigEzaCommand = Get-Command `
+    $EzaCommand = Get-Command `
         -Name 'eza' `
         -CommandType Application `
-        -ErrorAction SilentlyContinue |
-        Select-Object -First 1
+        -ErrorAction SilentlyContinue
 
-    if (-not $PwshConfigEzaCommand) {
-        Write-Warning 'eza test skipped: eza is not available on PATH.'
+    if (-not $EzaCommand) {
+        Write-Warning 'eza is not available on PATH.'
         return $false
     }
 
     try {
+        # Native exit codes are checked explicitly below.
+        # This assignment is local to this function.
         $PSNativeCommandUseErrorActionPreference = $false
 
         Write-Verbose 'Checking eza version...'
 
-        $null = & $PwshConfigEzaCommand.Path --version 2>&1
+        $null = & $EzaCommand.Source --version 2>&1
 
         if ($LASTEXITCODE -ne 0) {
-            Write-Warning 'eza version check failed.'
+            Write-Warning "eza --version failed with exit code $LASTEXITCODE."
             return $false
         }
 
-        Write-Verbose 'Testing directory listing...'
+        Write-Verbose 'Checking eza directory listing...'
 
-        $null = & $PwshConfigEzaCommand.Path `
+        $null = & $EzaCommand.Source `
             --color=never `
             --icons=never `
             . 2>&1
 
         if ($LASTEXITCODE -ne 0) {
-            Write-Warning 'eza directory listing test failed.'
+            Write-Warning "eza directory listing failed with exit code $LASTEXITCODE."
             return $false
         }
 
-        Write-Verbose 'eza test: PASS'
-
+        Write-Verbose 'eza smoke test passed.'
         return $true
     }
     catch {
-        Write-Warning "eza test failed: $($_.Exception.Message)"
+        Write-Warning "eza smoke test failed: $($_.Exception.Message)"
         return $false
     }
 }
 
 }
+else {
+$EzaSkipped.Add('Test-Eza')
 
-Register the convenience alias without replacing user commands.
+Write-PwshConfigDiagnostic `
+    -Module '10-eza' `
+    -Status 'Skipped' `
+    -Message "Test-Eza was not registered because its name is already in use."
 
-Local scope is intentional and matches Get-EzaInfo alias registration.
-
-if (
-(Get-Command -Name 'Test-Eza' -CommandType Function -ErrorAction SilentlyContinue) -and
--not (Get-Command -Name 'eza-test' -ErrorAction SilentlyContinue)
-) {
-Set-Alias "-Name 'eza-test'"
--Value 'Test-Eza' `
--Scope Local
 }
 
 ---------------------------------------------------------------------------
 
-Initialization summary
+Convenience aliases
 
 ---------------------------------------------------------------------------
 
-& $PwshConfigEzaDiagnostic "-Status 'Info'"
--Message 'eza integration initialization completed.'
+if (& $EzaNameFree 'eza-info' 'Get-EzaInfo') {
+try {
+Set-Alias "-Name 'eza-info'"
+-Value 'Get-EzaInfo' "-Scope Global"
+-Force `
+-ErrorAction Stop
+}
+catch {
+$EzaFailed.Add('eza-info')
+
+    Write-PwshConfigDiagnostic `
+        -Module '10-eza' `
+        -Status 'Warning' `
+        -Message "Unable to register alias 'eza-info': $($_.Exception.Message)"
+}
+
+}
+else {
+$EzaSkipped.Add('eza-info')
+
+Write-PwshConfigDiagnostic `
+    -Module '10-eza' `
+    -Status 'Skipped' `
+    -Message "Alias 'eza-info' was not registered because its name is already in use."
+
+}
+
+if (& $EzaNameFree 'eza-test' 'Test-Eza') {
+try {
+Set-Alias "-Name 'eza-test'"
+-Value 'Test-Eza' "-Scope Global"
+-Force `
+-ErrorAction Stop
+}
+catch {
+$EzaFailed.Add('eza-test')
+
+    Write-PwshConfigDiagnostic `
+        -Module '10-eza' `
+        -Status 'Warning' `
+        -Message "Unable to register alias 'eza-test': $($_.Exception.Message)"
+}
+
+}
+else {
+$EzaSkipped.Add('eza-test')
+
+Write-PwshConfigDiagnostic `
+    -Module '10-eza' `
+    -Status 'Skipped' `
+    -Message "Alias 'eza-test' was not registered because its name is already in use."
+
+}
+
+---------------------------------------------------------------------------
+
+Final diagnostics
+
+---------------------------------------------------------------------------
+
+if ($EzaSkipped.Count -gt 0 -or $EzaFailed.Count -gt 0) {
+Write-PwshConfigDiagnostic "-Module '10-eza'"
+-Status 'Info' `
+-Message "Skipped: $($EzaSkipped -join ', '). Failed: $($EzaFailed -join ', ')."
+}
 
 ---------------------------------------------------------------------------
 
@@ -718,29 +810,10 @@ Cleanup
 
 ---------------------------------------------------------------------------
 
-Registered wrapper functions retain their own closure state.
+Remove-Variable "-Name @( 'EzaMarker' 'EzaSkipped' 'EzaFailed' 'EzaRegistered' 'EzaLsRegistered' 'EzaSavedLsAlias' 'EzaConfigRoot' 'EzaLsAlias' 'EzaWrappers' 'EzaWrapperName' 'EzaPrefix' 'EzaWrapperBlock' 'EzaArguments' 'EzaNameFree' 'EzaCreatedDiagnosticShim' )"
+-ErrorAction SilentlyContinue
 
-Remove temporary initialization variables without touching the
-
-registered functions, aliases, or the user's environment.
-
-Remove-Variable -Name @(
-'PwshConfigEzaMarker',
-'PwshConfigEzaRegisteredWrappers',
-'PwshConfigEzaSkippedWrappers',
-'PwshConfigEzaRegistrationErrors',
-'PwshConfigEzaDiagnostic',
-'PwshConfigEzaConfigRoot',
-'PwshConfigEzaConfigDirectory',
-'PwshConfigEzaXdgRoot',
-'PwshConfigEzaAvailabilityCheck',
-'PwshConfigEzaInvoker',
-'PwshConfigEzaAvailable',
-'PwshConfigEzaNameFree',
-'PwshConfigEzaLsAlias',
-'PwshConfigEzaLsAliasRemoved',
-'PwshConfigEzaWrappers',
-'PwshConfigEzaWrapperName',
-'PwshConfigEzaWrapperPrefix',
-'PwshConfigEzaWrapper'
-) -ErrorAction SilentlyContinue
+if ($EzaCreatedDiagnosticShim) {
+Remove-Item "-Path 'Function:\Write-PwshConfigDiagnostic'"
+-ErrorAction SilentlyContinue
+}
