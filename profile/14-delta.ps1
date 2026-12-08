@@ -2,104 +2,85 @@
 
 <#
 .SYNOPSIS
-    Provides optional ripgrep integration and search helpers.
+    Provides optional Git pager integration with Delta.
 
 .DESCRIPTION
-    Adds PowerShell-friendly functions for searching text with ripgrep (rg).
+    Integrates Delta with Git through process-scoped environment
+    configuration.
 
-    Commands:
-      Search-Text       Searches file contents.
-      Search-TextFiles  Lists files containing matching text.
-
-    Ripgrep availability is checked at invocation time. The commands remain
-    available when rg is not installed, allowing installation during the
-    current session without reloading the profile.
-
-    This module:
-      - Resolves rg as an external application.
+    Delta and Git are optional external dependencies. This module:
+      - Registers its commands even when Delta or Git is unavailable.
+      - Checks dependencies when commands are invoked.
       - Preserves existing user commands, aliases, and cmdlets.
       - Supports Windows, Linux, and macOS.
-      - Does not install, update, or configure external tools.
+      - Does not install or update external tools.
+      - Does not modify persistent Git configuration.
       - Does not modify persistent environment variables.
-      - Replaces its own definitions when the profile is re-sourced.
+      - Never overrides an existing non-Delta GIT_PAGER without -Force.
+      - Provides explicit commands to enable and disable Delta.
+      - Preserves its session state when the profile is re-sourced.
 
-.EXAMPLE
-    Search-Text 'TODO'
-
-.EXAMPLE
-    Search-Text 'function' -Path ./profile -Glob '*.ps1'
-
-.EXAMPLE
-    Search-Text 'error' -Path ./logs -IgnoreCase -Context 2
-
-.EXAMPLE
-    Search-TextFiles 'deprecated' -Path ./profile -Glob '*.ps1'
-
-.EXAMPLE
-    Search-Text 'Get-Command' -FixedStrings -Word
-
-.EXAMPLE
-    Search-Text 'TODO' -Path ./src -Type ps -NoConfig
-
-.EXAMPLE
-    Search-Text 'TODO' -Path ./src -Hidden -NoIgnore
+    Commands:
+      Enable-DeltaGitPager    Enables Delta as the Git pager.
+      Disable-DeltaGitPager   Restores the previous GIT_PAGER value.
+      Get-DeltaStatus         Reports dependency and integration status.
 
 .NOTES
-    Load order: module 13 of the shared profile runtime.
+    Load order: module 14 of the shared profile runtime.
 
     This file must be dot-sourced from the top-level profile. Sourcing it
-    inside a function or child scope will discard its functions when that
-    scope ends.
+    inside a function or child scope can discard its functions and state
+    when that scope ends.
 
-    Exit codes:
-      0 = one or more matches
-      1 = no matches
-      2 = an error occurred
+    Scope:
+      Only the process-scoped GIT_PAGER environment variable is modified.
+      User-scoped and machine-scoped environment values are never changed.
 
-    The native exit code remains available through $LASTEXITCODE. Inspect it
-    immediately after calling either search function.
+    State:
+      Enable records the process-scoped GIT_PAGER value before changing it.
+      Disable restores that value only when GIT_PAGER still contains the
+      value configured by this module.
 
-    Configuration:
-      RIPGREP_CONFIG_PATH is honored by ripgrep.
-      Use -NoConfig to disable ripgrep configuration for an invocation.
+      If another tool changes GIT_PAGER after Enable, Disable preserves the
+      newer value and clears the saved restore state.
 
-    File types:
-      -Type accepts ripgrep type names. Run 'rg --type-list' to inspect them.
-      Use -Glob for additional filename filtering.
+    Git pager precedence:
+      A pager.<command> setting can override the general pager setting.
+      GIT_PAGER takes precedence over core.pager.
+      Git configuration is never modified by this module.
 
-    Paths:
-      A leading '~' is expanded to the current user's home directory.
-      Other paths are passed to rg as supplied.
+    Delta appearance and behavior are controlled by Delta's own
+    configuration. This module does not modify that configuration.
 
-    -RipgrepArgument is an advanced escape hatch for additional native
-    options. It can change or override the behavior of generated options.
-    Prefer the named PowerShell parameters for normal usage.
+    Runtime messages use Write-Verbose and Write-Warning. The shared
+    diagnostics helper is used only during module loading.
 
     Native executables are ignored when checking whether a PowerShell
-    command name is available. User customizations loaded after this module
-    can override these functions.
+    command name is free. User customizations loaded after this module
+    can override these functions by redefining them.
 #>
 
 # ---------------------------------------------------------------------------
 # Module identity
 # ---------------------------------------------------------------------------
 
-$PwshConfigRipgrepModule = '13-ripgrep'
-$PwshConfigRipgrepMarker = 'pwsh-config:13-ripgrep'
-$PwshConfigRipgrepDiagnosticShimCreated = $false
+$PwshConfigDeltaMarker = 'pwsh-config:14-delta'
+$PwshConfigDeltaModule = '14-delta'
+$PwshConfigDeltaDiagnosticShimCreated = $false
 
 # ---------------------------------------------------------------------------
 # Diagnostics integration
 #
-# 00-core.ps1 normally provides Write-PwshConfigDiagnostic.
+# Use the shared diagnostics function when available.
 # Create a temporary fallback only when the command name is completely free.
+# Remove the fallback only when this module created it.
 # ---------------------------------------------------------------------------
 
-$PwshConfigRipgrepDiagnosticCommand = Get-Command `
+$PwshConfigDeltaDiagnosticCommand = Get-Command `
     -Name 'Write-PwshConfigDiagnostic' `
     -ErrorAction SilentlyContinue
 
-if ($null -eq $PwshConfigRipgrepDiagnosticCommand) {
+if ($null -eq $PwshConfigDeltaDiagnosticCommand) {
     function Write-PwshConfigDiagnostic {
         [CmdletBinding()]
         param(
@@ -124,48 +105,90 @@ if ($null -eq $PwshConfigRipgrepDiagnosticCommand) {
         }
     }
 
-    $PwshConfigRipgrepDiagnosticShimCreated = $true
+    $PwshConfigDeltaDiagnosticShimCreated = $true
 }
 
 # ---------------------------------------------------------------------------
-# Internal diagnostic and registration helpers
+# Session state
 #
-# These scriptblocks are private to this module and are removed after use.
+# This state intentionally survives profile re-sourcing.
+#
+# Enabled:
+#   Whether this module currently owns an active Delta configuration.
+#
+# PreviousGitPager:
+#   The value captured before this module enabled Delta.
+#
+# PreviousGitPagerExists:
+#   Whether a previous non-empty process value existed.
+#
+# ConfiguredGitPager:
+#   The value configured by this module.
+#
+# State is kept in the script scope because this file is dot-sourced from
+# the top-level profile.
 # ---------------------------------------------------------------------------
 
-$PwshConfigRipgrepWriteDiagnostic = {
-    param(
-        [Parameter(Mandatory)]
-        [string]$Status,
+$PwshConfigDeltaStateVariable = Get-Variable `
+    -Name 'PwshConfigDeltaState' `
+    -Scope Script `
+    -ErrorAction SilentlyContinue
 
-        [Parameter()]
-        [string]$Message
+if ($null -eq $PwshConfigDeltaStateVariable) {
+    $script:PwshConfigDeltaState = [pscustomobject]@{
+        Enabled                = $false
+        PreviousGitPager       = $null
+        PreviousGitPagerExists = $false
+        ConfiguredGitPager     = $null
+    }
+}
+else {
+    $ExistingState = $PwshConfigDeltaStateVariable.Value
+
+    $RequiredStateProperties = @(
+        'Enabled',
+        'PreviousGitPager',
+        'PreviousGitPagerExists',
+        'ConfiguredGitPager'
     )
 
-    $DiagnosticFunction = Get-Command `
-        -Name 'Write-PwshConfigDiagnostic' `
-        -CommandType Function `
-        -ErrorAction SilentlyContinue
+    $StateIsValid = $null -ne $ExistingState
 
-    if ($null -ne $DiagnosticFunction) {
-        Write-PwshConfigDiagnostic `
-            -Module '13-ripgrep' `
-            -Status $Status `
-            -Message $Message
-    }
-    else {
-        $Prefix = 'pwsh-config [13-ripgrep]'
-
-        if ([string]::IsNullOrWhiteSpace($Message)) {
-            Write-Verbose "$Prefix $Status"
-        }
-        else {
-            Write-Verbose "$Prefix $Status : $Message"
+    if ($StateIsValid) {
+        foreach ($PropertyName in $RequiredStateProperties) {
+            if ($null -eq $ExistingState.PSObject.Properties[$PropertyName]) {
+                $StateIsValid = $false
+                break
+            }
         }
     }
-}.GetNewClosure()
 
-$PwshConfigRipgrepCanRegister = {
+    if (-not $StateIsValid) {
+        Write-Warning (
+            'The existing Delta integration state is invalid. ' +
+            'A new state object will be created.'
+        )
+
+        $script:PwshConfigDeltaState = [pscustomobject]@{
+            Enabled                = $false
+            PreviousGitPager       = $null
+            PreviousGitPagerExists = $false
+            ConfiguredGitPager     = $null
+        }
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Command registration
+#
+# Preserve existing aliases, functions, cmdlets, scripts, and filters.
+# Replace only functions carrying this module's ownership marker.
+#
+# The marker is captured in a closure so cleanup cannot invalidate the
+# registration check.
+# ---------------------------------------------------------------------------
+
+$PwshConfigDeltaCanRegister = {
     param(
         [Parameter(Mandatory)]
         [string]$Name
@@ -199,7 +222,7 @@ $PwshConfigRipgrepCanRegister = {
 
         $Definition = $ExistingCommand.ScriptBlock.ToString()
 
-        if (-not $Definition.Contains('pwsh-config:13-ripgrep')) {
+        if (-not $Definition.Contains('pwsh-config:14-delta')) {
             return $false
         }
     }
@@ -207,567 +230,407 @@ $PwshConfigRipgrepCanRegister = {
     return $true
 }.GetNewClosure()
 
+$PwshConfigDeltaSkippedCommands = [System.Collections.Generic.List[string]]::new()
+
 # ---------------------------------------------------------------------------
-# Search-Text
+# Enable-DeltaGitPager
 # ---------------------------------------------------------------------------
 
-if (& $PwshConfigRipgrepCanRegister -Name 'Search-Text') {
-    function Search-Text {
+if (& $PwshConfigDeltaCanRegister -Name 'Enable-DeltaGitPager') {
+    function Enable-DeltaGitPager {
         <#
         .SYNOPSIS
-            Searches file contents using ripgrep.
+            Enables Delta as the Git pager for the current session.
 
         .DESCRIPTION
-            Runs ripgrep against the supplied paths. Search options are
-            translated into native ripgrep arguments.
+            Sets the process-scoped GIT_PAGER environment variable to delta.
 
-            The native exit code remains available through $LASTEXITCODE.
+            The previous value is saved so Disable-DeltaGitPager can restore
+            it later.
 
-        .PARAMETER Pattern
-            The search pattern. Regular expressions are used by default.
+            Existing non-Delta values are preserved unless -Force is used.
 
-        .PARAMETER Path
-            One or more files or directories to search. Defaults to the
-            current directory.
+            If GIT_PAGER is already delta but was not configured by this
+            module, the command leaves it unchanged and does not claim
+            ownership of that setting.
 
-        .PARAMETER Glob
-            Include or exclude files using ripgrep glob syntax.
+        .PARAMETER Force
+            Replaces an existing non-Delta GIT_PAGER value.
 
-        .PARAMETER Type
-            Restrict the search to ripgrep file types.
+            If the module previously enabled Delta but the environment value
+            has since changed, -Force treats the current value as the new
+            restore value.
 
-        .PARAMETER IgnoreCase
-            Perform case-insensitive matching.
+        .EXAMPLE
+            Enable-DeltaGitPager
 
-        .PARAMETER CaseSensitive
-            Force case-sensitive matching.
+        .EXAMPLE
+            Enable-DeltaGitPager -Force
 
-        .PARAMETER FixedStrings
-            Treat the pattern as literal text instead of a regular expression.
-
-        .PARAMETER Word
-            Match whole words.
-
-        .PARAMETER Context
-            Show the specified number of lines before and after each match.
-
-        .PARAMETER BeforeContext
-            Show the specified number of lines before each match.
-
-        .PARAMETER AfterContext
-            Show the specified number of lines after each match.
-
-        .PARAMETER Hidden
-            Search hidden files and directories.
-
-        .PARAMETER NoIgnore
-            Search files and directories ignored by ignore files.
-
-        .PARAMETER Follow
-            Follow symbolic links.
-
-        .PARAMETER NoConfig
-            Disable ripgrep configuration for this invocation.
-
-        .PARAMETER RipgrepArgument
-            Additional native options passed to ripgrep. These options are
-            appended after the generated options and before the pattern.
+        .EXAMPLE
+            Enable-DeltaGitPager -WhatIf
         #>
 
-        [CmdletBinding()]
+        # pwsh-config:14-delta
+
+        [CmdletBinding(SupportsShouldProcess)]
         param(
-            [Parameter(Mandatory, Position = 0)]
-            [ValidateNotNullOrEmpty()]
-            [string]$Pattern,
-
-            [Parameter(Position = 1)]
-            [ValidateNotNullOrEmpty()]
-            [string[]]$Path = @('.'),
-
             [Parameter()]
-            [Alias('G')]
-            [string[]]$Glob,
-
-            [Parameter()]
-            [string[]]$Type,
-
-            [Parameter()]
-            [switch]$IgnoreCase,
-
-            [Parameter()]
-            [switch]$CaseSensitive,
-
-            [Parameter()]
-            [switch]$FixedStrings,
-
-            [Parameter()]
-            [switch]$Word,
-
-            [Parameter()]
-            [ValidateRange(0, 2147483647)]
-            [int]$Context,
-
-            [Parameter()]
-            [ValidateRange(0, 2147483647)]
-            [int]$BeforeContext,
-
-            [Parameter()]
-            [ValidateRange(0, 2147483647)]
-            [int]$AfterContext,
-
-            [Parameter()]
-            [switch]$Hidden,
-
-            [Parameter()]
-            [switch]$NoIgnore,
-
-            [Parameter()]
-            [switch]$Follow,
-
-            [Parameter()]
-            [switch]$NoConfig,
-
-            [Parameter()]
-            [string[]]$RipgrepArgument
+            [switch]$Force
         )
 
-        # pwsh-config:13-ripgrep
+        # Resolve both dependencies at invocation time.
 
-        if ($IgnoreCase -and $CaseSensitive) {
-            throw 'Use either -IgnoreCase or -CaseSensitive, not both.'
+        $DeltaCommand = Get-Command `
+            -Name 'delta' `
+            -CommandType Application `
+            -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+
+        if ($null -eq $DeltaCommand) {
+            throw 'Delta was not found. Install delta and ensure it is available in PATH.'
         }
+
+        $GitCommand = Get-Command `
+            -Name 'git' `
+            -CommandType Application `
+            -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+
+        if ($null -eq $GitCommand) {
+            throw 'Git was not found. Install Git and ensure it is available in PATH.'
+        }
+
+        $ExistingGitPager = [Environment]::GetEnvironmentVariable(
+            'GIT_PAGER',
+            [EnvironmentVariableTarget]::Process
+        )
+
+        $PagerExists = -not [string]::IsNullOrEmpty($ExistingGitPager)
+
+        # Already enabled by this module and unchanged.
+        if (
+            $script:PwshConfigDeltaState.Enabled -and
+            $ExistingGitPager -eq $script:PwshConfigDeltaState.ConfiguredGitPager
+        ) {
+            Write-Verbose 'Delta is already enabled by this profile for the current session.'
+            return
+        }
+
+        # Do not claim ownership of a value configured elsewhere.
+        if (
+            -not $script:PwshConfigDeltaState.Enabled -and
+            $PagerExists -and
+            $ExistingGitPager -eq 'delta'
+        ) {
+            Write-Verbose 'GIT_PAGER is already set to delta outside this profile. Nothing to change.'
+            return
+        }
+
+        # Preserve an existing non-Delta value unless explicitly overridden.
+        if ($PagerExists -and -not $Force) {
+            Write-Warning (
+                "GIT_PAGER is already configured as '$ExistingGitPager'. " +
+                'Use -Force to replace it for this session.'
+            )
+
+            return
+        }
+
+        if (-not $PSCmdlet.ShouldProcess(
+            'Process-scoped GIT_PAGER',
+            'Enable Delta as the Git pager'
+        )) {
+            return
+        }
+
+        # Save the current value as the restore point.
+        # This also updates the restore point when -Force is used after
+        # another tool has changed GIT_PAGER.
+
+        $script:PwshConfigDeltaState.PreviousGitPager = $ExistingGitPager
+        $script:PwshConfigDeltaState.PreviousGitPagerExists = $PagerExists
+        $script:PwshConfigDeltaState.ConfiguredGitPager = 'delta'
+
+        [Environment]::SetEnvironmentVariable(
+            'GIT_PAGER',
+            'delta',
+            [EnvironmentVariableTarget]::Process
+        )
+
+        $script:PwshConfigDeltaState.Enabled = $true
+
+        Write-Verbose 'Delta enabled as the Git pager for this session.'
+    }
+}
+else {
+    $PwshConfigDeltaSkippedCommands.Add('Enable-DeltaGitPager')
+}
+
+# ---------------------------------------------------------------------------
+# Disable-DeltaGitPager
+# ---------------------------------------------------------------------------
+
+if (& $PwshConfigDeltaCanRegister -Name 'Disable-DeltaGitPager') {
+    function Disable-DeltaGitPager {
+        <#
+        .SYNOPSIS
+            Restores the previous Git pager setting.
+
+        .DESCRIPTION
+            Restores the process-scoped GIT_PAGER value saved by
+            Enable-DeltaGitPager.
+
+            If GIT_PAGER has changed since Delta was enabled, the current
+            value is preserved and the saved restore state is cleared.
+
+            This command does not require Git or Delta to remain installed.
+
+        .EXAMPLE
+            Disable-DeltaGitPager
+
+        .EXAMPLE
+            Disable-DeltaGitPager -WhatIf
+        #>
+
+        # pwsh-config:14-delta
+
+        [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'Low')]
+        param()
+
+        if (-not $script:PwshConfigDeltaState.Enabled) {
+            Write-Verbose 'Delta is not enabled by this profile.'
+            return
+        }
+
+        $CurrentGitPager = [Environment]::GetEnvironmentVariable(
+            'GIT_PAGER',
+            [EnvironmentVariableTarget]::Process
+        )
+
+        # Another tool changed the value after this module enabled Delta.
+        # Do not overwrite that newer value.
 
         if (
-            $PSBoundParameters.ContainsKey('Context') -and
-            (
-                $PSBoundParameters.ContainsKey('BeforeContext') -or
-                $PSBoundParameters.ContainsKey('AfterContext')
-            )
+            $CurrentGitPager -ne
+            $script:PwshConfigDeltaState.ConfiguredGitPager
         ) {
-            throw 'Use -Context or the -BeforeContext and -AfterContext options, not both.'
-        }
+            if (-not $PSCmdlet.ShouldProcess(
+                'Delta integration state',
+                'Clear the saved restore state without changing GIT_PAGER'
+            )) {
+                return
+            }
 
-        # Resolve rg at invocation time so installing it during the current
-        # session does not require reloading the profile.
-
-        $Executable = Get-Command `
-            -Name 'rg' `
-            -CommandType Application `
-            -ErrorAction SilentlyContinue |
-            Select-Object -First 1
-
-        if ($null -eq $Executable) {
-            throw 'ripgrep (rg) was not found. Install ripgrep and ensure it is available in PATH.'
-        }
-
-        $ExecutablePath = $Executable.Source
-
-        if ([string]::IsNullOrWhiteSpace($ExecutablePath)) {
-            $ExecutablePath = $Executable.Definition
-        }
-
-        if ([string]::IsNullOrWhiteSpace($ExecutablePath)) {
-            throw 'ripgrep was found, but its executable path could not be resolved.'
-        }
-
-        $Arguments = [System.Collections.Generic.List[string]]::new()
-
-        if ($IgnoreCase) {
-            $Arguments.Add('--ignore-case')
-        }
-
-        if ($CaseSensitive) {
-            $Arguments.Add('--case-sensitive')
-        }
-
-        if ($FixedStrings) {
-            $Arguments.Add('--fixed-strings')
-        }
-
-        if ($Word) {
-            $Arguments.Add('--word-regexp')
-        }
-
-        if ($PSBoundParameters.ContainsKey('Context')) {
-            $Arguments.Add('--context')
-            $Arguments.Add(
-                $Context.ToString(
-                    [Globalization.CultureInfo]::InvariantCulture
-                )
+            Write-Warning (
+                'GIT_PAGER changed after Delta was enabled. ' +
+                'The current value will be preserved.'
             )
+
+            $script:PwshConfigDeltaState.Enabled = $false
+            $script:PwshConfigDeltaState.PreviousGitPager = $null
+            $script:PwshConfigDeltaState.PreviousGitPagerExists = $false
+            $script:PwshConfigDeltaState.ConfiguredGitPager = $null
+
+            return
         }
 
-        if ($PSBoundParameters.ContainsKey('BeforeContext')) {
-            $Arguments.Add('--before-context')
-            $Arguments.Add(
-                $BeforeContext.ToString(
-                    [Globalization.CultureInfo]::InvariantCulture
-                )
-            )
+        if (-not $PSCmdlet.ShouldProcess(
+            'Process-scoped GIT_PAGER',
+            'Restore the previous Git pager setting'
+        )) {
+            return
         }
 
-        if ($PSBoundParameters.ContainsKey('AfterContext')) {
-            $Arguments.Add('--after-context')
-            $Arguments.Add(
-                $AfterContext.ToString(
-                    [Globalization.CultureInfo]::InvariantCulture
-                )
-            )
+        $RestoreValue = if (
+            $script:PwshConfigDeltaState.PreviousGitPagerExists
+        ) {
+            $script:PwshConfigDeltaState.PreviousGitPager
+        }
+        else {
+            $null
         }
 
-        if ($Hidden) {
-            $Arguments.Add('--hidden')
-        }
-
-        if ($NoIgnore) {
-            $Arguments.Add('--no-ignore')
-        }
-
-        if ($Follow) {
-            $Arguments.Add('--follow')
-        }
-
-        if ($NoConfig) {
-            $Arguments.Add('--no-config')
-        }
-
-        foreach ($GlobPattern in $Glob) {
-            if ([string]::IsNullOrWhiteSpace($GlobPattern)) {
-                throw 'Glob patterns cannot be empty.'
-            }
-
-            $Arguments.Add('--glob')
-            $Arguments.Add($GlobPattern)
-        }
-
-        foreach ($FileType in $Type) {
-            if ([string]::IsNullOrWhiteSpace($FileType)) {
-                throw 'File type names cannot be empty.'
-            }
-
-            $Arguments.Add('--type')
-            $Arguments.Add($FileType)
-        }
-
-        foreach ($ExtraArgument in $RipgrepArgument) {
-            if ($null -eq $ExtraArgument) {
-                throw 'RipgrepArgument cannot contain null values.'
-            }
-
-            if ($ExtraArgument -eq '--') {
-                throw "Do not pass '--' through -RipgrepArgument. The module adds the option terminator automatically."
-            }
-
-            $Arguments.Add($ExtraArgument)
-        }
-
-        # Expand only a leading home-directory marker.
-        $ResolvedPaths = foreach ($SearchPath in $Path) {
-            if ([string]::IsNullOrWhiteSpace($SearchPath)) {
-                throw 'Search paths cannot be empty.'
-            }
-
-            if ($SearchPath -eq '~') {
-                $HOME
-            }
-            elseif (
-                $SearchPath.StartsWith('~/') -or
-                $SearchPath.StartsWith('~\')
-            ) {
-                [System.IO.Path]::Combine(
-                    $HOME,
-                    $SearchPath.Substring(2)
-                )
-            }
-            else {
-                $SearchPath
-            }
-        }
-
-        $Arguments.Add('--')
-        $Arguments.Add($Pattern)
-
-        foreach ($ResolvedPath in $ResolvedPaths) {
-            $Arguments.Add($ResolvedPath)
-        }
-
-        # Preserve ripgrep's native exit codes, including 1 for no matches.
-        $PSNativeCommandUseErrorActionPreference = $false
-
-        $NativeArguments = $Arguments.ToArray()
-
-        & $ExecutablePath @NativeArguments
-    }
-
-    & $PwshConfigRipgrepWriteDiagnostic `
-        -Status 'Loaded' `
-        -Message 'Registered Search-Text.'
-}
-else {
-    & $PwshConfigRipgrepWriteDiagnostic `
-        -Status 'Skipped' `
-        -Message 'Search-Text already exists and is not owned by this module.'
-}
-
-# ---------------------------------------------------------------------------
-# Search-TextFiles
-# ---------------------------------------------------------------------------
-
-if (& $PwshConfigRipgrepCanRegister -Name 'Search-TextFiles') {
-    function Search-TextFiles {
-        <#
-        .SYNOPSIS
-            Lists files containing matching text.
-
-        .DESCRIPTION
-            Uses ripgrep's --files-with-matches option to return file paths
-            instead of matching lines.
-
-            The native exit code remains available through $LASTEXITCODE.
-
-        .PARAMETER Pattern
-            The search pattern. Regular expressions are used by default.
-
-        .PARAMETER Path
-            One or more files or directories to search. Defaults to the
-            current directory.
-
-        .PARAMETER Glob
-            Include or exclude files using ripgrep glob syntax.
-
-        .PARAMETER Type
-            Restrict the search to ripgrep file types.
-
-        .PARAMETER IgnoreCase
-            Perform case-insensitive matching.
-
-        .PARAMETER CaseSensitive
-            Force case-sensitive matching.
-
-        .PARAMETER FixedStrings
-            Treat the pattern as literal text instead of a regular expression.
-
-        .PARAMETER Word
-            Match whole words.
-
-        .PARAMETER Hidden
-            Search hidden files and directories.
-
-        .PARAMETER NoIgnore
-            Search files and directories ignored by ignore files.
-
-        .PARAMETER Follow
-            Follow symbolic links.
-
-        .PARAMETER NoConfig
-            Disable ripgrep configuration for this invocation.
-
-        .PARAMETER RipgrepArgument
-            Additional native options passed to ripgrep. These options are
-            appended after the generated options and before the pattern.
-        #>
-
-        [CmdletBinding()]
-        param(
-            [Parameter(Mandatory, Position = 0)]
-            [ValidateNotNullOrEmpty()]
-            [string]$Pattern,
-
-            [Parameter(Position = 1)]
-            [ValidateNotNullOrEmpty()]
-            [string[]]$Path = @('.'),
-
-            [Parameter()]
-            [Alias('G')]
-            [string[]]$Glob,
-
-            [Parameter()]
-            [string[]]$Type,
-
-            [Parameter()]
-            [switch]$IgnoreCase,
-
-            [Parameter()]
-            [switch]$CaseSensitive,
-
-            [Parameter()]
-            [switch]$FixedStrings,
-
-            [Parameter()]
-            [switch]$Word,
-
-            [Parameter()]
-            [switch]$Hidden,
-
-            [Parameter()]
-            [switch]$NoIgnore,
-
-            [Parameter()]
-            [switch]$Follow,
-
-            [Parameter()]
-            [switch]$NoConfig,
-
-            [Parameter()]
-            [string[]]$RipgrepArgument
+        [Environment]::SetEnvironmentVariable(
+            'GIT_PAGER',
+            $RestoreValue,
+            [EnvironmentVariableTarget]::Process
         )
 
-        # pwsh-config:13-ripgrep
+        $script:PwshConfigDeltaState.Enabled = $false
+        $script:PwshConfigDeltaState.PreviousGitPager = $null
+        $script:PwshConfigDeltaState.PreviousGitPagerExists = $false
+        $script:PwshConfigDeltaState.ConfiguredGitPager = $null
 
-        if ($IgnoreCase -and $CaseSensitive) {
-            throw 'Use either -IgnoreCase or -CaseSensitive, not both.'
-        }
+        Write-Verbose 'Previous Git pager restored.'
+    }
+}
+else {
+    $PwshConfigDeltaSkippedCommands.Add('Disable-DeltaGitPager')
+}
 
-        $Executable = Get-Command `
-            -Name 'rg' `
+# ---------------------------------------------------------------------------
+# Get-DeltaStatus
+# ---------------------------------------------------------------------------
+
+if (& $PwshConfigDeltaCanRegister -Name 'Get-DeltaStatus') {
+    function Get-DeltaStatus {
+        <#
+        .SYNOPSIS
+            Reports Delta availability and Git pager integration state.
+
+        .DESCRIPTION
+            Returns a structured object containing dependency availability,
+            executable paths, the current GIT_PAGER value, and ownership state.
+
+            The result can be piped to Format-List, Format-Table, or
+            ConvertTo-Json.
+
+        .OUTPUTS
+            PSCustomObject with:
+                GitAvailable
+                GitPath
+                DeltaAvailable
+                DeltaPath
+                Integration
+                GitPager
+
+        .EXAMPLE
+            Get-DeltaStatus
+
+        .EXAMPLE
+            Get-DeltaStatus | Format-List
+
+        .EXAMPLE
+            Get-DeltaStatus | ConvertTo-Json -Depth 3
+        #>
+
+        # pwsh-config:14-delta
+
+        [CmdletBinding()]
+        [OutputType([PSCustomObject])]
+        param()
+
+        $DeltaCommand = Get-Command `
+            -Name 'delta' `
             -CommandType Application `
             -ErrorAction SilentlyContinue |
             Select-Object -First 1
 
-        if ($null -eq $Executable) {
-            throw 'ripgrep (rg) was not found. Install ripgrep and ensure it is available in PATH.'
-        }
+        $GitCommand = Get-Command `
+            -Name 'git' `
+            -CommandType Application `
+            -ErrorAction SilentlyContinue |
+            Select-Object -First 1
 
-        $ExecutablePath = $Executable.Source
-
-        if ([string]::IsNullOrWhiteSpace($ExecutablePath)) {
-            $ExecutablePath = $Executable.Definition
-        }
-
-        if ([string]::IsNullOrWhiteSpace($ExecutablePath)) {
-            throw 'ripgrep was found, but its executable path could not be resolved.'
-        }
-
-        $Arguments = [System.Collections.Generic.List[string]]::new()
-
-        $Arguments.Add('--files-with-matches')
-
-        if ($IgnoreCase) {
-            $Arguments.Add('--ignore-case')
-        }
-
-        if ($CaseSensitive) {
-            $Arguments.Add('--case-sensitive')
-        }
-
-        if ($FixedStrings) {
-            $Arguments.Add('--fixed-strings')
-        }
-
-        if ($Word) {
-            $Arguments.Add('--word-regexp')
-        }
-
-        if ($Hidden) {
-            $Arguments.Add('--hidden')
-        }
-
-        if ($NoIgnore) {
-            $Arguments.Add('--no-ignore')
-        }
-
-        if ($Follow) {
-            $Arguments.Add('--follow')
-        }
-
-        if ($NoConfig) {
-            $Arguments.Add('--no-config')
-        }
-
-        foreach ($GlobPattern in $Glob) {
-            if ([string]::IsNullOrWhiteSpace($GlobPattern)) {
-                throw 'Glob patterns cannot be empty.'
-            }
-
-            $Arguments.Add('--glob')
-            $Arguments.Add($GlobPattern)
-        }
-
-        foreach ($FileType in $Type) {
-            if ([string]::IsNullOrWhiteSpace($FileType)) {
-                throw 'File type names cannot be empty.'
-            }
-
-            $Arguments.Add('--type')
-            $Arguments.Add($FileType)
-        }
-
-        foreach ($ExtraArgument in $RipgrepArgument) {
-            if ($null -eq $ExtraArgument) {
-                throw 'RipgrepArgument cannot contain null values.'
-            }
-
-            if ($ExtraArgument -eq '--') {
-                throw "Do not pass '--' through -RipgrepArgument. The module adds the option terminator automatically."
-            }
-
-            $Arguments.Add($ExtraArgument)
-        }
-
-        # Expand only a leading home-directory marker.
-        $ResolvedPaths = foreach ($SearchPath in $Path) {
-            if ([string]::IsNullOrWhiteSpace($SearchPath)) {
-                throw 'Search paths cannot be empty.'
-            }
-
-            if ($SearchPath -eq '~') {
-                $HOME
-            }
-            elseif (
-                $SearchPath.StartsWith('~/') -or
-                $SearchPath.StartsWith('~\')
-            ) {
-                [System.IO.Path]::Combine(
-                    $HOME,
-                    $SearchPath.Substring(2)
-                )
+        $DeltaPath = if ($null -ne $DeltaCommand) {
+            if (-not [string]::IsNullOrWhiteSpace($DeltaCommand.Source)) {
+                $DeltaCommand.Source
             }
             else {
-                $SearchPath
+                $DeltaCommand.Definition
             }
         }
-
-        $Arguments.Add('--')
-        $Arguments.Add($Pattern)
-
-        foreach ($ResolvedPath in $ResolvedPaths) {
-            $Arguments.Add($ResolvedPath)
+        else {
+            $null
         }
 
-        $PSNativeCommandUseErrorActionPreference = $false
+        $GitPath = if ($null -ne $GitCommand) {
+            if (-not [string]::IsNullOrWhiteSpace($GitCommand.Source)) {
+                $GitCommand.Source
+            }
+            else {
+                $GitCommand.Definition
+            }
+        }
+        else {
+            $null
+        }
 
-        $NativeArguments = $Arguments.ToArray()
+        $CurrentGitPager = [Environment]::GetEnvironmentVariable(
+            'GIT_PAGER',
+            [EnvironmentVariableTarget]::Process
+        )
 
-        & $ExecutablePath @NativeArguments
+        $Integration = if (
+            $script:PwshConfigDeltaState.Enabled -and
+            $CurrentGitPager -eq $script:PwshConfigDeltaState.ConfiguredGitPager
+        ) {
+            'Enabled by profile'
+        }
+        elseif ($script:PwshConfigDeltaState.Enabled) {
+            'Changed after enable'
+        }
+        elseif ($CurrentGitPager -eq 'delta') {
+            'Delta configured externally'
+        }
+        else {
+            'Not enabled by profile'
+        }
+
+        [PSCustomObject]@{
+            GitAvailable   = [bool]$GitPath
+            GitPath        = $GitPath
+            DeltaAvailable = [bool]$DeltaPath
+            DeltaPath      = $DeltaPath
+            Integration    = $Integration
+            GitPager       = if ([string]::IsNullOrEmpty($CurrentGitPager)) {
+                $null
+            }
+            else {
+                $CurrentGitPager
+            }
+        }
     }
-
-    & $PwshConfigRipgrepWriteDiagnostic `
-        -Status 'Loaded' `
-        -Message 'Registered Search-TextFiles.'
 }
 else {
-    & $PwshConfigRipgrepWriteDiagnostic `
-        -Status 'Skipped' `
-        -Message 'Search-TextFiles already exists and is not owned by this module.'
+    $PwshConfigDeltaSkippedCommands.Add('Get-DeltaStatus')
 }
+
+# ---------------------------------------------------------------------------
+# Load-time diagnostics
+# ---------------------------------------------------------------------------
+
+if ($PwshConfigDeltaSkippedCommands.Count -gt 0) {
+    Write-PwshConfigDiagnostic `
+        -Module '14-delta' `
+        -Status 'Skipped' `
+        -Message (
+            'Existing commands were preserved: ' +
+            ($PwshConfigDeltaSkippedCommands -join ', ')
+        )
+}
+
+Write-PwshConfigDiagnostic `
+    -Module '14-delta' `
+    -Status 'Loaded' `
+    -Message 'Delta Git pager integration registered.'
 
 # ---------------------------------------------------------------------------
 # Cleanup
+#
+# Keep PwshConfigDeltaState because it is runtime state.
+# Remove only temporary registration and diagnostic variables.
 # ---------------------------------------------------------------------------
 
-if ($PwshConfigRipgrepDiagnosticShimCreated) {
+Remove-Variable -Name @(
+    'PwshConfigDeltaMarker',
+    'PwshConfigDeltaModule',
+    'PwshConfigDeltaDiagnosticCommand',
+    'PwshConfigDeltaCanRegister',
+    'PwshConfigDeltaSkippedCommands',
+    'PwshConfigDeltaStateVariable',
+    'ExistingState',
+    'RequiredStateProperties',
+    'StateIsValid'
+) -ErrorAction SilentlyContinue
+
+if ($PwshConfigDeltaDiagnosticShimCreated) {
     Remove-Item `
-        -Path Function:\Write-PwshConfigDiagnostic `
+        -Path 'Function:\Write-PwshConfigDiagnostic' `
         -ErrorAction SilentlyContinue
 }
 
 Remove-Variable `
-    -Name @(
-        'PwshConfigRipgrepModule',
-        'PwshConfigRipgrepMarker',
-        'PwshConfigRipgrepDiagnosticShimCreated',
-        'PwshConfigRipgrepDiagnosticCommand',
-        'PwshConfigRipgrepWriteDiagnostic',
-        'PwshConfigRipgrepCanRegister'
-    ) `
+    -Name 'PwshConfigDeltaDiagnosticShimCreated' `
     -ErrorAction SilentlyContinue
