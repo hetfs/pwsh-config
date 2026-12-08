@@ -1,307 +1,447 @@
-
 #Requires -Version 7.0
 
 <#
 .SYNOPSIS
-    Installs or updates the modular PowerShell profile runtime.
+Installs or updates the modular PowerShell profile runtime.
 
 .DESCRIPTION
-    Deploys the managed runtime to the current-host profile directory.
-    Installs a stable loader and tracks managed files with a SHA-256 manifest.
+Deploys the managed runtime to the current-host profile directory.
+Installs a stable loader and tracks managed files with a SHA-256 manifest.
 
-    Modified or untracked managed destinations are never overwritten.
-    Existing loader customizations appended after the stable loader are preserved.
+Modified or untracked managed destinations are never overwritten.
+Existing loader customizations appended after the stable loader are preserved.
 
-    Deployment is staged, backed up, verified, and rolled back on commit failure.
+Deployment is staged, backed up, verified, and rolled back on commit failure.
+An exclusive lock prevents concurrent installer instances.
 
-    Run this script explicitly. Profile startup never installs or updates files.
+Run this script explicitly. Profile startup never installs or updates files.
 
 .NOTES
-    Project: https://github.com/hetfs/pwsh-config
-    Requires: PowerShell 7.0 or later
+Project: https://github.com/hetfs/pwsh-config
+Requires: PowerShell 7.0 or later
 
-    Path security:
-      - Rejects reparse points within the managed profile boundary.
-      - Does not resolve or reject reparse points in ancestors of that boundary.
-      - Concurrent filesystem changes cannot be eliminated completely.
+Path security:
+  - Rejects reparse points within the managed profile boundary.
+  - Detects filesystem entries, including dangling links where the
+    filesystem provider exposes their metadata.
+  - Does not resolve or reject reparse points in ancestors of that boundary.
+  - Uses an exclusive lock to prevent concurrent instances of this installer.
+  - External filesystem changes by unrelated processes cannot be eliminated.
 
-    Migration:
-      - An existing manifest must contain only paths recognized by this version.
-      - If the managed file inventory changes, review and migrate the existing
-        installation before running this version.
+Migration:
+  - An existing manifest must contain only paths recognized by this version.
+  - If the managed file inventory changes, review and migrate the existing
+    installation before running this version.
+
+Recovery:
+  - Verified backups are retained after successful deployment.
+  - A failed rollback leaves the backup directory available for recovery.
+  - A stale lock left by a terminated process must be inspected and
+    removed manually before retrying.
+
 #>
 
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'Medium')]
-param()
+param(
+[ValidateRange(0, 100)]
+[int]$KeepBackups = 5
+)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-# ---------------------------------------------------------------------------
-# Configuration
-# ---------------------------------------------------------------------------
+---------------------------------------------------------------------------
+
+Configuration
+
+---------------------------------------------------------------------------
 
 try {
-    $ProjectRoot = [System.IO.Path]::GetFullPath($PSScriptRoot)
+$ProjectRoot = [System.IO.Path]::GetFullPath($PSScriptRoot)
 }
 catch {
-    throw "Unable to resolve the project root '$PSScriptRoot': $($_.Exception.Message)"
+throw "Unable to resolve the project root '$PSScriptRoot': $($_.Exception.Message)"
 }
 
 if ([string]::IsNullOrWhiteSpace([string]$PROFILE)) {
-    throw 'The current-host PowerShell profile path is unavailable.'
+throw 'The current-host PowerShell profile path is unavailable.'
 }
 
 try {
-    $ProfilePath = [System.IO.Path]::GetFullPath([string]$PROFILE)
+$ProfilePath = [System.IO.Path]::GetFullPath([string]$PROFILE)
 }
 catch {
-    throw "Unable to resolve the current-host profile path: $($_.Exception.Message)"
+throw "Unable to resolve the current-host profile path: $($_.Exception.Message)"
 }
 
 $ProfileDirectory = Split-Path -Path $ProfilePath -Parent
 
 if ([string]::IsNullOrWhiteSpace($ProfileDirectory)) {
-    throw 'Unable to determine the current-host profile directory.'
+throw 'Unable to determine the current-host profile directory.'
 }
 
 try {
-    $ProfileDirectory = [System.IO.Path]::GetFullPath($ProfileDirectory)
+$ProfileDirectory = [System.IO.Path]::GetFullPath($ProfileDirectory)
 }
 catch {
-    throw "Unable to resolve the profile directory '$ProfileDirectory': $($_.Exception.Message)"
+throw "Unable to resolve the profile directory '$ProfileDirectory': $($_.Exception.Message)"
 }
 
 $RuntimeDirectory = Join-Path $ProfileDirectory 'pwsh-config'
 $ManifestPath = Join-Path $RuntimeDirectory '.pwsh-config-manifest.json'
+$LockPath = Join-Path $ProfileDirectory '.pwsh-config-install.lock'
 
 $ManifestProject = 'hetfs/pwsh-config'
 $ManifestVersion = 1
 
-# Forward slashes keep the manifest inventory portable across platforms.
-# Docker is deliberately the first optional integration after core modules.
-
 $ManagedRelativePaths = @(
-    'Microsoft.PowerShell_profile.ps1'
-    'profile/00-core.ps1'
-    'profile/01-environment.ps1'
-    'profile/02-editor.ps1'
-    'profile/03-aliases.ps1'
-    'profile/04-functions.ps1'
-    'profile/05-navigation.ps1'
-    'profile/06-git.ps1'
-    'profile/07-psreadline.ps1'
-    'profile/08-completions.ps1'
-    'profile/09-prompt.ps1'
-    'profile/10-docker.ps1'
-    'profile/11-zoxide.ps1'
-    'profile/12-fzf.ps1'
-    'profile/13-eza.ps1'
-    'profile/14-bat.ps1'
-    'profile/15-ripgrep.ps1'
-    'profile/16-delta.ps1'
-    'profile/17-help.ps1'
-    'profile.d/windows.ps1'
-    'profile.d/linux.ps1'
-    'profile.d/macos.ps1'
+'Microsoft.PowerShell_profile.ps1'
+'profile/00-core.ps1'
+'profile/01-environment.ps1'
+'profile/02-editor.ps1'
+'profile/03-aliases.ps1'
+'profile/04-functions.ps1'
+'profile/05-navigation.ps1'
+'profile/06-git.ps1'
+'profile/07-psreadline.ps1'
+'profile/08-completions.ps1'
+'profile/09-prompt.ps1'
+'profile/10-docker.ps1'
+'profile/11-zoxide.ps1'
+'profile/12-fzf.ps1'
+'profile/13-eza.ps1'
+'profile/14-bat.ps1'
+'profile/15-ripgrep.ps1'
+'profile/16-delta.ps1'
+'profile/17-help.ps1'
+'profile.d/windows.ps1'
+'profile.d/linux.ps1'
+'profile.d/macos.ps1'
 )
 
 $PathComparison = if ($IsWindows) {
-    [System.StringComparison]::OrdinalIgnoreCase
+[System.StringComparison]::OrdinalIgnoreCase
 }
 else {
-    [System.StringComparison]::Ordinal
+[System.StringComparison]::Ordinal
 }
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
+$LockStream = $null
+$LockAcquired = $false
+$BackupDirectory = $null
+$StagingDirectory = $null
 
-function Get-FileSha256 {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)]
-        [string]$Path
-    )
+---------------------------------------------------------------------------
 
-    (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToUpperInvariant()
+Filesystem helpers
+
+---------------------------------------------------------------------------
+
+function Get-PathEntry {
+<#
+.SYNOPSIS
+Returns filesystem metadata without following a normal path lookup.
+
+.DESCRIPTION
+    Get-Item is used first because the FileSystem provider can expose
+    symbolic-link entries even when their targets are unavailable.
+    FileInfo and DirectoryInfo LinkTarget provide an additional check
+    for dangling links on supported .NET runtimes.
+#>
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)]
+    [string]$Path
+)
+
+$Item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+
+if ($null -ne $Item) {
+    return $Item
 }
 
-function ConvertTo-LoaderComparableText {
-    <#
-    .SYNOPSIS
-        Normalizes line endings and trailing line-feed characters.
+try {
+    $FileInfo = [System.IO.FileInfo]::new($Path)
 
-    .DESCRIPTION
-        This is used only when comparing the stable loader prefix.
-        It does not modify files on disk.
-    #>
-    [CmdletBinding()]
-    param(
-        [AllowNull()]
-        [string]$Text
-    )
-
-    if ($null -eq $Text) {
-        return ''
+    if (-not [string]::IsNullOrEmpty($FileInfo.LinkTarget)) {
+        return $FileInfo
     }
+}
+catch {
+    # Continue with the directory metadata check.
+}
 
-    ($Text -replace "\`r\`n?", "\`n").TrimEnd([char]10)
+try {
+    $DirectoryInfo = [System.IO.DirectoryInfo]::new($Path)
+
+    if (-not [string]::IsNullOrEmpty($DirectoryInfo.LinkTarget)) {
+        return $DirectoryInfo
+    }
+}
+catch {
+    # The caller will treat an unavailable entry as absent.
+}
+
+return $null
+
+}
+
+function Test-PathEntryExists {
+[CmdletBinding()]
+param(
+[Parameter(Mandatory)]
+[string]$Path
+)
+
+return ($null -ne (Get-PathEntry -Path $Path))
+
 }
 
 function Test-PathWithinBoundary {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)]
-        [string]$Path,
+[CmdletBinding()]
+param(
+[Parameter(Mandatory)]
+[string]$Path,
 
-        [Parameter(Mandatory)]
-        [string]$Boundary
-    )
+    [Parameter(Mandatory)]
+    [string]$Boundary
+)
 
-    try {
-        $FullPath = [System.IO.Path]::GetFullPath($Path)
-        $FullBoundary = [System.IO.Path]::GetFullPath($Boundary)
-    }
-    catch {
-        throw "Unable to resolve path boundary. Path: '$Path'. Boundary: '$Boundary'. Error: $($_.Exception.Message)"
-    }
+try {
+    $FullPath = [System.IO.Path]::GetFullPath($Path)
+    $FullBoundary = [System.IO.Path]::GetFullPath($Boundary)
+}
+catch {
+    throw "Unable to resolve path boundary. Path: '$Path'. Boundary: '$Boundary'. Error: $($_.Exception.Message)"
+}
 
-    if ([string]::Equals(
-        $FullPath,
-        $FullBoundary,
-        $PathComparison
-    )) {
-        return $true
-    }
+if ([string]::Equals($FullPath, $FullBoundary, $PathComparison)) {
+    return $true
+}
 
-    $BoundaryPrefix = $FullBoundary.TrimEnd(
-        [System.IO.Path]::DirectorySeparatorChar,
-        [System.IO.Path]::AltDirectorySeparatorChar
-    ) + [System.IO.Path]::DirectorySeparatorChar
+$BoundaryPrefix = $FullBoundary.TrimEnd(
+    [System.IO.Path]::DirectorySeparatorChar,
+    [System.IO.Path]::AltDirectorySeparatorChar
+) + [System.IO.Path]::DirectorySeparatorChar
 
-    return $FullPath.StartsWith($BoundaryPrefix, $PathComparison)
+return $FullPath.StartsWith($BoundaryPrefix, $PathComparison)
+
 }
 
 function Test-NoReparsePointInPath {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)]
-        [string]$Path,
+[CmdletBinding()]
+param(
+[Parameter(Mandatory)]
+[string]$Path,
 
-        [Parameter(Mandatory)]
-        [string]$Boundary
-    )
+    [Parameter(Mandatory)]
+    [string]$Boundary
+)
 
-    try {
-        $FullPath = [System.IO.Path]::GetFullPath($Path)
-        $FullBoundary = [System.IO.Path]::GetFullPath($Boundary)
+try {
+    $FullPath = [System.IO.Path]::GetFullPath($Path)
+    $FullBoundary = [System.IO.Path]::GetFullPath($Boundary)
+}
+catch {
+    throw "Unable to resolve path for reparse-point validation. Path: '$Path'. Error: $($_.Exception.Message)"
+}
+
+if (-not (Test-PathWithinBoundary -Path $FullPath -Boundary $FullBoundary)) {
+    throw "Path is outside the expected boundary: $FullPath"
+}
+
+$Current = $FullBoundary
+$BoundaryItem = Get-PathEntry -Path $Current
+
+if ($null -ne $BoundaryItem -and
+    $BoundaryItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+    throw "Refusing to use a reparse-point boundary: $Current"
+}
+
+$Relative = [System.IO.Path]::GetRelativePath($FullBoundary, $FullPath)
+
+if ($Relative -eq '.') {
+    return
+}
+
+foreach ($Segment in ($Relative -split '[\\/]')) {
+    if ([string]::IsNullOrWhiteSpace($Segment) -or $Segment -eq '.') {
+        continue
     }
-    catch {
-        throw "Unable to resolve path for reparse-point validation. Path: '$Path'. Error: $($_.Exception.Message)"
-    }
 
-    if (-not (Test-PathWithinBoundary -Path $FullPath -Boundary $FullBoundary)) {
-        throw "Path is outside the expected boundary: $FullPath"
-    }
+    $Current = Join-Path $Current $Segment
+    $Item = Get-PathEntry -Path $Current
 
-    $Current = $FullBoundary
-
-    if (Test-Path -LiteralPath $Current) {
-        $BoundaryItem = Get-Item -LiteralPath $Current -Force
-
-        if ($BoundaryItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
-            throw "Refusing to use a reparse-point boundary: $Current"
-        }
-    }
-
-    $Relative = [System.IO.Path]::GetRelativePath(
-        $FullBoundary,
-        $FullPath
-    )
-
-    if ($Relative -eq '.') {
-        return
-    }
-
-    foreach ($Segment in ($Relative -split '[\\/]')) {
-        if ([string]::IsNullOrWhiteSpace($Segment) -or $Segment -eq '.') {
-            continue
-        }
-
-        $Current = Join-Path $Current $Segment
-
-        if (Test-Path -LiteralPath $Current) {
-            $Item = Get-Item -LiteralPath $Current -Force
-
-            if ($Item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
-                throw "Refusing to traverse a reparse point: $Current"
-            }
-        }
+    if ($null -ne $Item -and
+        $Item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+        throw "Refusing to traverse a reparse point: $Current"
     }
 }
 
-function Test-ManagedRelativePath {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)]
-        [string]$RelativePath
-    )
+}
 
-    if ([string]::IsNullOrWhiteSpace($RelativePath) -or
-        [System.IO.Path]::IsPathRooted($RelativePath) -or
-        $RelativePath -match '(^|[\\/])\.{2}([\\/]|$)' -or
-        $RelativePath -match '^[\\/]' -or
-        $RelativePath -match '^[A-Za-z]:') {
-        return $false
+function Get-FileSha256 {
+[CmdletBinding()]
+param(
+[Parameter(Mandatory)]
+[string]$Path
+)
+
+(Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToUpperInvariant()
+
+}
+
+function Get-FileSnapshot {
+[CmdletBinding()]
+param(
+[Parameter(Mandatory)]
+[string]$Path,
+
+    [Parameter(Mandatory)]
+    [string]$Boundary
+)
+
+Test-NoReparsePointInPath -Path $Path -Boundary $Boundary
+
+$Item = Get-PathEntry -Path $Path
+
+if ($null -ne $Item) {
+    if ($Item.PSIsContainer) {
+        throw "Expected a file but found a directory: $Path"
     }
 
-    # Accept either separator in existing manifests. New manifests always
-    # use the forward-slash inventory declared above.
-    $NormalizedPath = $RelativePath -replace '\\', '/'
-
-    foreach ($ManagedPath in $ManagedRelativePaths) {
-        if ([string]::Equals(
-            $NormalizedPath,
-            $ManagedPath,
-            $PathComparison
-        )) {
-            return $true
-        }
+    if ($Item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+        throw "Refusing to snapshot a reparse point: $Path"
     }
 
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        throw "A filesystem entry exists but is not a readable regular file: $Path"
+    }
+
+    return [pscustomobject]@{
+        Exists = $true
+        Hash   = Get-FileSha256 -Path $Path
+    }
+}
+
+return [pscustomobject]@{
+    Exists = $false
+    Hash   = $null
+}
+
+}
+
+function Test-SnapshotUnchanged {
+[CmdletBinding()]
+param(
+[Parameter(Mandatory)]
+[string]$Path,
+
+    [Parameter(Mandatory)]
+    [psobject]$Snapshot,
+
+    [Parameter(Mandatory)]
+    [string]$Boundary
+)
+
+$Current = Get-FileSnapshot -Path $Path -Boundary $Boundary
+
+if ($Current.Exists -ne $Snapshot.Exists) {
     return $false
 }
 
-function Test-ManifestHash {
-    [CmdletBinding()]
-    param(
-        [AllowNull()]
-        [string]$Hash
-    )
+if (-not $Snapshot.Exists) {
+    return $true
+}
 
-    return (
-        -not [string]::IsNullOrWhiteSpace($Hash) -and
-        $Hash -match '^[A-Fa-f0-9]{64}$'
-    )
+return [string]::Equals(
+    [string]$Current.Hash,
+    [string]$Snapshot.Hash,
+    [System.StringComparison]::OrdinalIgnoreCase
+)
+
+}
+
+---------------------------------------------------------------------------
+
+Manifest and loader helpers
+
+---------------------------------------------------------------------------
+
+function Test-ManagedRelativePath {
+[CmdletBinding()]
+param(
+[Parameter(Mandatory)]
+[string]$RelativePath
+)
+
+if ([string]::IsNullOrWhiteSpace($RelativePath) -or
+    [System.IO.Path]::IsPathRooted($RelativePath) -or
+    $RelativePath -match '(^|[\\/])\.{2}([\\/]|$)' -or
+    $RelativePath -match '^[\\/]' -or
+    $RelativePath -match '^[A-Za-z]:') {
+    return $false
+}
+
+$NormalizedPath = $RelativePath -replace '\\', '/'
+
+foreach ($ManagedPath in $ManagedRelativePaths) {
+    if ([string]::Equals($NormalizedPath, $ManagedPath, $PathComparison)) {
+        return $true
+    }
+}
+
+return $false
+
+}
+
+function Test-ManifestHash {
+[CmdletBinding()]
+param(
+[AllowNull()]
+[string]$Hash
+)
+
+return (
+    -not [string]::IsNullOrWhiteSpace($Hash) -and
+    $Hash -match '^[A-Fa-f0-9]{64}$'
+)
+
+}
+
+function ConvertTo-LoaderComparableText {
+[CmdletBinding()]
+param(
+[AllowNull()]
+[string]$Text
+)
+
+if ($null -eq $Text) {
+    return ''
+}
+
+return ($Text -replace "\`r\`n?", "\`n").TrimEnd([char]10)
+
 }
 
 function Get-StableLoaderContent {
-    [CmdletBinding()]
-    param()
+[CmdletBinding()]
+param()
 
-    @'
+return @'
+
 #Requires -Version 7.0
 
-# Managed by hetfs/pwsh-config
-# https://github.com/hetfs/pwsh-config
+Managed by hetfs/pwsh-config
+
+https://github.com/hetfs/pwsh-config
 
 $ProfileRuntimeRoot = Join-Path -Path $PSScriptRoot -ChildPath 'pwsh-config'
 $ProfileEntryPoint = Join-Path -Path $ProfileRuntimeRoot -ChildPath 'Microsoft.PowerShell_profile.ps1'
 
 if (-not (Test-Path -LiteralPath $ProfileEntryPoint -PathType Leaf)) {
-    Write-Warning "Installed PowerShell profile runtime not found: $ProfileEntryPoint"
-    return
+Write-Warning "Installed PowerShell profile runtime not found: $ProfileEntryPoint"
+return
 }
 
 . $ProfileEntryPoint
@@ -309,323 +449,345 @@ if (-not (Test-Path -LiteralPath $ProfileEntryPoint -PathType Leaf)) {
 }
 
 function Test-ProfileHasStableLoaderPrefix {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)]
-        [string]$Content,
+[CmdletBinding()]
+param(
+[Parameter(Mandatory)]
+[string]$Content,
 
-        [Parameter(Mandatory)]
-        [string]$StableLoader
-    )
+    [Parameter(Mandatory)]
+    [string]$StableLoader
+)
 
-    $NormalizedContent = ConvertTo-LoaderComparableText $Content
-    $NormalizedLoader = ConvertTo-LoaderComparableText $StableLoader
+$NormalizedContent = ConvertTo-LoaderComparableText $Content
+$NormalizedLoader = ConvertTo-LoaderComparableText $StableLoader
 
-    if ([string]::Equals(
-        $NormalizedContent,
-        $NormalizedLoader,
-        [System.StringComparison]::Ordinal
-    )) {
-        return $true
-    }
-
-    return $NormalizedContent.StartsWith(
-        $NormalizedLoader + "`n",
-        [System.StringComparison]::Ordinal
-    )
+if ([string]::Equals(
+    $NormalizedContent,
+    $NormalizedLoader,
+    [System.StringComparison]::Ordinal
+)) {
+    return $true
 }
+
+return $NormalizedContent.StartsWith(
+    $NormalizedLoader + "`n",
+    [System.StringComparison]::Ordinal
+)
+
+}
+
+---------------------------------------------------------------------------
+
+Deployment helpers
+
+---------------------------------------------------------------------------
 
 function Get-UniqueBackupDirectory {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)]
-        [string]$ParentPath
+[CmdletBinding()]
+param(
+[Parameter(Mandatory)]
+[string]$ParentPath
+)
+
+$Timestamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+$Candidate = Join-Path $ParentPath "pwsh-config.backup.$Timestamp"
+
+while (Test-PathEntryExists -Path $Candidate) {
+    $Candidate = Join-Path $ParentPath (
+        'pwsh-config.backup.{0}.{1}' -f
+        $Timestamp,
+        [guid]::NewGuid().ToString('N')
     )
-
-    $Timestamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-    $Candidate = Join-Path $ParentPath "pwsh-config.backup.$Timestamp"
-
-    while (Test-Path -LiteralPath $Candidate) {
-        $Candidate = Join-Path $ParentPath (
-            'pwsh-config.backup.{0}.{1}' -f
-            $Timestamp,
-            [guid]::NewGuid().ToString('N')
-        )
-    }
-
-    return $Candidate
 }
 
-function Get-FileSnapshot {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)]
-        [string]$Path,
+return $Candidate
 
-        [Parameter(Mandatory)]
-        [string]$Boundary
-    )
-
-    Test-NoReparsePointInPath -Path $Path -Boundary $Boundary
-
-    if (Test-Path -LiteralPath $Path) {
-        $Item = Get-Item -LiteralPath $Path -Force
-
-        if ($Item.PSIsContainer) {
-            throw "Expected a file but found a directory: $Path"
-        }
-
-        return [pscustomobject]@{
-            Exists = $true
-            Hash   = Get-FileSha256 $Path
-        }
-    }
-
-    return [pscustomobject]@{
-        Exists = $false
-        Hash   = $null
-    }
-}
-
-function Test-SnapshotUnchanged {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)]
-        [string]$Path,
-
-        [Parameter(Mandatory)]
-        [psobject]$Snapshot,
-
-        [Parameter(Mandatory)]
-        [string]$Boundary
-    )
-
-    $Current = Get-FileSnapshot -Path $Path -Boundary $Boundary
-
-    if ($Current.Exists -ne $Snapshot.Exists) {
-        return $false
-    }
-
-    if (-not $Snapshot.Exists) {
-        return $true
-    }
-
-    return [string]::Equals(
-        [string]$Current.Hash,
-        [string]$Snapshot.Hash,
-        [System.StringComparison]::OrdinalIgnoreCase
-    )
 }
 
 function Write-AtomicFileFromSource {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)]
-        [string]$SourcePath,
+[CmdletBinding()]
+param(
+[Parameter(Mandatory)]
+[string]$SourcePath,
 
-        [Parameter(Mandatory)]
-        [string]$DestinationPath,
+    [Parameter(Mandatory)]
+    [string]$DestinationPath,
 
-        [Parameter(Mandatory)]
-        [string]$Boundary
-    )
+    [Parameter(Mandatory)]
+    [string]$Boundary
+)
+
+Test-NoReparsePointInPath -Path $DestinationPath -Boundary $Boundary
+
+$Parent = Split-Path -Path $DestinationPath -Parent
+
+if (-not (Test-Path -LiteralPath $Parent -PathType Container)) {
+    New-Item -Path $Parent -ItemType Directory -Force | Out-Null
+}
+
+Test-NoReparsePointInPath -Path $DestinationPath -Boundary $Boundary
+
+$TemporaryPath = Join-Path $Parent (
+    '.{0}.{1}.tmp' -f
+    [System.IO.Path]::GetFileName($DestinationPath),
+    [guid]::NewGuid().ToString('N')
+)
+
+try {
+    [System.IO.File]::Copy($SourcePath, $TemporaryPath, $false)
 
     Test-NoReparsePointInPath -Path $DestinationPath -Boundary $Boundary
 
-    $Parent = Split-Path -Path $DestinationPath -Parent
+    $ExistingEntry = Get-PathEntry -Path $DestinationPath
 
-    if (-not (Test-Path -LiteralPath $Parent -PathType Container)) {
-        New-Item -Path $Parent -ItemType Directory -Force | Out-Null
-    }
-
-    Test-NoReparsePointInPath -Path $DestinationPath -Boundary $Boundary
-
-    $TemporaryPath = Join-Path $Parent (
-        '.{0}.{1}.tmp' -f
-        [System.IO.Path]::GetFileName($DestinationPath),
-        [guid]::NewGuid().ToString('N')
-    )
-
-    try {
-        [System.IO.File]::Copy($SourcePath, $TemporaryPath, $false)
-
-        Test-NoReparsePointInPath -Path $DestinationPath -Boundary $Boundary
-
-        if (Test-Path -LiteralPath $DestinationPath -PathType Leaf) {
-            [System.IO.File]::Move(
-                $TemporaryPath,
-                $DestinationPath,
-                $true
-            )
+    if ($null -ne $ExistingEntry) {
+        if ($ExistingEntry.PSIsContainer -or
+            $ExistingEntry.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+            throw "Destination is not a regular file: $DestinationPath"
         }
-        else {
-            [System.IO.File]::Move(
-                $TemporaryPath,
-                $DestinationPath
-            )
-        }
+
+        [System.IO.File]::Move($TemporaryPath, $DestinationPath, $true)
     }
-    finally {
-        if (Test-Path -LiteralPath $TemporaryPath -PathType Leaf) {
-            Remove-Item -LiteralPath $TemporaryPath -Force `
-                -ErrorAction SilentlyContinue
-        }
+    else {
+        [System.IO.File]::Move($TemporaryPath, $DestinationPath)
     }
+}
+finally {
+    if (Test-Path -LiteralPath $TemporaryPath -PathType Leaf) {
+        Remove-Item -LiteralPath $TemporaryPath -Force -ErrorAction SilentlyContinue
+    }
+}
+
 }
 
 function Write-AtomicTextFile {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)]
-        [string]$Path,
+[CmdletBinding()]
+param(
+[Parameter(Mandatory)]
+[string]$Path,
 
-        [Parameter(Mandatory)]
-        [string]$Content,
+    [Parameter(Mandatory)]
+    [string]$Content,
 
-        [Parameter(Mandatory)]
-        [string]$Boundary
+    [Parameter(Mandatory)]
+    [string]$Boundary
+)
+
+Test-NoReparsePointInPath -Path $Path -Boundary $Boundary
+
+$Parent = Split-Path -Path $Path -Parent
+
+if (-not (Test-Path -LiteralPath $Parent -PathType Container)) {
+    New-Item -Path $Parent -ItemType Directory -Force | Out-Null
+}
+
+Test-NoReparsePointInPath -Path $Path -Boundary $Boundary
+
+$TemporaryPath = Join-Path $Parent (
+    '.{0}.{1}.tmp' -f
+    [System.IO.Path]::GetFileName($Path),
+    [guid]::NewGuid().ToString('N')
+)
+
+try {
+    [System.IO.File]::WriteAllText(
+        $TemporaryPath,
+        $Content,
+        [System.Text.UTF8Encoding]::new($false)
     )
 
     Test-NoReparsePointInPath -Path $Path -Boundary $Boundary
 
-    $Parent = Split-Path -Path $Path -Parent
+    $ExistingEntry = Get-PathEntry -Path $Path
 
-    if (-not (Test-Path -LiteralPath $Parent -PathType Container)) {
-        New-Item -Path $Parent -ItemType Directory -Force | Out-Null
-    }
-
-    Test-NoReparsePointInPath -Path $Path -Boundary $Boundary
-
-    $TemporaryPath = Join-Path $Parent (
-        '.{0}.{1}.tmp' -f
-        [System.IO.Path]::GetFileName($Path),
-        [guid]::NewGuid().ToString('N')
-    )
-
-    try {
-        [System.IO.File]::WriteAllText(
-            $TemporaryPath,
-            $Content,
-            [System.Text.UTF8Encoding]::new($false)
-        )
-
-        Test-NoReparsePointInPath -Path $Path -Boundary $Boundary
-
-        if (Test-Path -LiteralPath $Path -PathType Leaf) {
-            [System.IO.File]::Move($TemporaryPath, $Path, $true)
+    if ($null -ne $ExistingEntry) {
+        if ($ExistingEntry.PSIsContainer -or
+            $ExistingEntry.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+            throw "Destination is not a regular file: $Path"
         }
-        else {
-            [System.IO.File]::Move($TemporaryPath, $Path)
-        }
+
+        [System.IO.File]::Move($TemporaryPath, $Path, $true)
     }
-    finally {
-        if (Test-Path -LiteralPath $TemporaryPath -PathType Leaf) {
-            Remove-Item -LiteralPath $TemporaryPath -Force `
-                -ErrorAction SilentlyContinue
-        }
+    else {
+        [System.IO.File]::Move($TemporaryPath, $Path)
     }
+}
+finally {
+    if (Test-Path -LiteralPath $TemporaryPath -PathType Leaf) {
+        Remove-Item -LiteralPath $TemporaryPath -Force -ErrorAction SilentlyContinue
+    }
+}
+
 }
 
 function Copy-AndVerifyBackup {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)]
-        [string]$SourcePath,
+[CmdletBinding()]
+param(
+[Parameter(Mandatory)]
+[string]$SourcePath,
 
-        [Parameter(Mandatory)]
-        [string]$BackupPath,
+    [Parameter(Mandatory)]
+    [string]$BackupPath,
 
-        [Parameter(Mandatory)]
-        [string]$ExpectedHash
-    )
+    [Parameter(Mandatory)]
+    [string]$ExpectedHash
+)
 
-    $BackupParent = Split-Path -Path $BackupPath -Parent
+$BackupParent = Split-Path -Path $BackupPath -Parent
 
-    if (-not (Test-Path -LiteralPath $BackupParent -PathType Container)) {
-        New-Item -Path $BackupParent -ItemType Directory -Force |
-            Out-Null
-    }
+if (-not (Test-Path -LiteralPath $BackupParent -PathType Container)) {
+    New-Item -Path $BackupParent -ItemType Directory -Force | Out-Null
+}
 
-    [System.IO.File]::Copy($SourcePath, $BackupPath, $false)
+if (Test-PathEntryExists -Path $BackupPath) {
+    throw "Backup destination already exists: $BackupPath"
+}
 
-    $BackupHash = Get-FileSha256 $BackupPath
+[System.IO.File]::Copy($SourcePath, $BackupPath, $false)
 
-    if (-not [string]::Equals(
-        $BackupHash,
-        $ExpectedHash,
-        [System.StringComparison]::OrdinalIgnoreCase
-    )) {
-        throw "Backup verification failed. The backup does not match the destination snapshot: $SourcePath"
-    }
+$BackupHash = Get-FileSha256 -Path $BackupPath
+
+if (-not [string]::Equals(
+    $BackupHash,
+    $ExpectedHash,
+    [System.StringComparison]::OrdinalIgnoreCase
+)) {
+    throw "Backup verification failed: $SourcePath"
+}
+
 }
 
 function Restore-FileFromBackup {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)]
-        [string]$BackupPath,
+[CmdletBinding()]
+param(
+[Parameter(Mandatory)]
+[string]$BackupPath,
 
-        [Parameter(Mandatory)]
-        [string]$DestinationPath,
+    [Parameter(Mandatory)]
+    [string]$DestinationPath,
 
-        [Parameter(Mandatory)]
-        [string]$Boundary
-    )
+    [Parameter(Mandatory)]
+    [string]$Boundary
+)
 
-    Write-AtomicFileFromSource `
-        -SourcePath $BackupPath `
-        -DestinationPath $DestinationPath `
-        -Boundary $Boundary
+Write-AtomicFileFromSource `
+    -SourcePath $BackupPath `
+    -DestinationPath $DestinationPath `
+    -Boundary $Boundary
+
 }
 
-# ---------------------------------------------------------------------------
-# Validate source files
-# ---------------------------------------------------------------------------
+function Remove-VerifiedOldBackups {
+[CmdletBinding()]
+param(
+[Parameter(Mandatory)]
+[string]$ParentPath,
+
+    [Parameter(Mandatory)]
+    [string]$CurrentBackupPath,
+
+    [Parameter(Mandatory)]
+    [int]$RetentionCount
+)
+
+if ($RetentionCount -eq 0) {
+    return
+}
+
+$Backups = @(
+    Get-ChildItem -LiteralPath $ParentPath -Directory -Force |
+        Where-Object {
+            $_.Name -like 'pwsh-config.backup.*' -and
+            -not [string]::Equals(
+                $_.FullName,
+                $CurrentBackupPath,
+                $PathComparison
+            ) -and
+            -not ($_.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -and
+            (Test-Path -LiteralPath (Join-Path $_.FullName 'BACKUP-VERIFIED.txt') -PathType Leaf)
+        } |
+        Sort-Object Name -Descending
+)
+
+if ($Backups.Count -le $RetentionCount) {
+    return
+}
+
+foreach ($Backup in ($Backups | Select-Object -Skip $RetentionCount)) {
+    try {
+        Test-NoReparsePointInPath -Path $Backup.FullName -Boundary $ParentPath
+
+        $Entries = Get-ChildItem -LiteralPath $Backup.FullName -Force -Recurse
+
+        foreach ($Entry in $Entries) {
+            if ($Entry.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+                throw "Backup contains a reparse point; refusing recursive deletion: $($Entry.FullName)"
+            }
+        }
+
+        Remove-Item -LiteralPath $Backup.FullName -Recurse -Force
+    }
+    catch {
+        Write-Warning (
+            "Could not remove old backup '{0}': {1}" -f
+            $Backup.FullName,
+            $_.Exception.Message
+        )
+    }
+}
+
+}
+
+---------------------------------------------------------------------------
+
+Validate source files
+
+---------------------------------------------------------------------------
 
 $SourceHashes = @{}
 
 foreach ($RelativePath in $ManagedRelativePaths) {
-    $SourceFile = Join-Path $ProjectRoot $RelativePath
+$SourceFile = Join-Path $ProjectRoot $RelativePath
 
-    Test-NoReparsePointInPath `
-        -Path $SourceFile `
-        -Boundary $ProjectRoot
+Test-NoReparsePointInPath -Path $SourceFile -Boundary $ProjectRoot
 
-    if (-not (Test-Path -LiteralPath $SourceFile -PathType Leaf)) {
-        throw "Required managed source file is missing: $SourceFile"
+if (-not (Test-Path -LiteralPath $SourceFile -PathType Leaf)) {
+    throw "Required managed source file is missing: $SourceFile"
+}
+
+$SourceItem = Get-Item -LiteralPath $SourceFile -Force
+
+if ($SourceItem.PSIsContainer -or
+    $SourceItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+    throw "Managed source is not a regular file: $SourceFile"
+}
+
+$Tokens = $null
+$ParseErrors = $null
+
+[System.Management.Automation.Language.Parser]::ParseFile(
+    $SourceFile,
+    [ref]$Tokens,
+    [ref]$ParseErrors
+) | Out-Null
+
+if ($ParseErrors.Count -gt 0) {
+    $Details = $ParseErrors | ForEach-Object {
+        '{0} (line {1}, column {2})' -f
+        $_.Message,
+        $_.Extent.StartLineNumber,
+        $_.Extent.StartColumnNumber
     }
 
-    $SourceItem = Get-Item -LiteralPath $SourceFile -Force
-
-    if ($SourceItem.PSIsContainer) {
-        throw "Expected a source file but found a directory: $SourceFile"
-    }
-
-    $Tokens = $null
-    $ParseErrors = $null
-
-    [System.Management.Automation.Language.Parser]::ParseFile(
+    throw (
+        "Syntax errors in managed source file:`n{0}`n{1}" -f
         $SourceFile,
-        [ref]$Tokens,
-        [ref]$ParseErrors
-    ) | Out-Null
+        ($Details -join [Environment]::NewLine)
+    )
+}
 
-    if ($ParseErrors.Count -gt 0) {
-        $Details = $ParseErrors | ForEach-Object {
-            '{0} (line {1}, column {2})' -f
-            $_.Message,
-            $_.Extent.StartLineNumber,
-            $_.Extent.StartColumnNumber
-        }
+$SourceHashes[$RelativePath] = Get-FileSha256 -Path $SourceFile
 
-        throw (
-            "Syntax errors in managed source file:`n{0}`n{1}" -f
-            $SourceFile,
-            ($Details -join [Environment]::NewLine)
-        )
-    }
-
-    $SourceHashes[$RelativePath] = Get-FileSha256 $SourceFile
 }
 
 $LoaderContent = Get-StableLoaderContent
@@ -634,218 +796,281 @@ $LoaderTokens = $null
 $LoaderErrors = $null
 
 [System.Management.Automation.Language.Parser]::ParseInput(
-    $LoaderContent,
-    [ref]$LoaderTokens,
-    [ref]$LoaderErrors
+$LoaderContent,
+[ref]$LoaderTokens,
+[ref]$LoaderErrors
 ) | Out-Null
 
 if ($LoaderErrors.Count -gt 0) {
-    throw 'The generated stable profile loader contains syntax errors.'
+throw 'The generated stable profile loader contains syntax errors.'
 }
 
-# ---------------------------------------------------------------------------
-# Inspect runtime and manifest
-# ---------------------------------------------------------------------------
+---------------------------------------------------------------------------
 
-Test-NoReparsePointInPath `
-    -Path $RuntimeDirectory `
-    -Boundary $ProfileDirectory
+Inspect runtime and manifest
 
-$RuntimePathExists = Test-Path -LiteralPath $RuntimeDirectory
-$RuntimeExists = Test-Path -LiteralPath $RuntimeDirectory -PathType Container
+---------------------------------------------------------------------------
 
-if ($RuntimePathExists -and -not $RuntimeExists) {
-    throw "The runtime path exists but is not a directory: $RuntimeDirectory"
+Test-NoReparsePointInPath -Path $RuntimeDirectory -Boundary $ProfileDirectory
+
+$RuntimeEntry = Get-PathEntry -Path $RuntimeDirectory
+$RuntimeExists = $null -ne $RuntimeEntry
+
+if ($RuntimeExists) {
+if (-not $RuntimeEntry.PSIsContainer -or
+$RuntimeEntry.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+throw "The runtime path is not a regular directory: $RuntimeDirectory"
+}
 }
 
-$ManifestExists = Test-Path -LiteralPath $ManifestPath -PathType Leaf
+$ManifestEntry = Get-PathEntry -Path $ManifestPath
+$ManifestExists = $null -ne $ManifestEntry
+
+if ($ManifestExists) {
+if ($ManifestEntry.PSIsContainer -or
+$ManifestEntry.Attributes -band [System.IO.FileAttributes]::ReparsePoint -or
+-not (Test-Path -LiteralPath $ManifestPath -PathType Leaf)) {
+throw "The manifest path is not a regular file: $ManifestPath"
+}
+}
 
 if ($RuntimeExists -and -not $ManifestExists) {
-    throw (
-        "Runtime exists without an ownership manifest. " +
-        "Refusing to overwrite unknown files: $RuntimeDirectory"
-    )
+throw (
+"Runtime exists without an ownership manifest. " +
+"Refusing to overwrite unknown files: $RuntimeDirectory"
+)
 }
 
 $OldManifestFiles = @{}
 
 if ($ManifestExists) {
-    Test-NoReparsePointInPath `
-        -Path $ManifestPath `
-        -Boundary $ProfileDirectory
+try {
+$OldManifest = Get-Content -LiteralPath $ManifestPath -Raw |
+ConvertFrom-Json -AsHashtable
+}
+catch {
+throw (
+"The installation manifest is unreadable: {0}. {1}" -f
+$ManifestPath,
+$_.Exception.Message
+)
+}
 
-    try {
-        $OldManifest = Get-Content -LiteralPath $ManifestPath -Raw |
-            ConvertFrom-Json -AsHashtable
-    }
-    catch {
+if ($OldManifest -isnot [System.Collections.IDictionary] -or
+    $OldManifest.Project -ne $ManifestProject -or
+    $OldManifest.Version -ne $ManifestVersion -or
+    $OldManifest.Files -isnot [System.Collections.IDictionary]) {
+    throw "The installation manifest has an invalid or unsupported structure: $ManifestPath"
+}
+
+foreach ($Key in $OldManifest.Files.Keys) {
+    $RelativePath = [string]$Key
+    $NormalizedPath = $RelativePath -replace '\\', '/'
+    $RecordedHash = [string]$OldManifest.Files[$Key]
+
+    if (-not (Test-ManagedRelativePath -RelativePath $RelativePath)) {
         throw (
-            "The installation manifest is unreadable: {0}. {1}" -f
-            $ManifestPath,
-            $_.Exception.Message
+            "The manifest contains a path not managed by this version: " +
+            "$RelativePath. Review the existing installation before migrating it."
         )
     }
 
-    if ($OldManifest -isnot [System.Collections.IDictionary] -or
-        $OldManifest.Project -ne $ManifestProject -or
-        $OldManifest.Version -ne $ManifestVersion -or
-        $OldManifest.Files -isnot [System.Collections.IDictionary]) {
-        throw "The installation manifest has an invalid or unsupported structure: $ManifestPath"
+    if (-not (Test-ManifestHash -Hash $RecordedHash)) {
+        throw "The manifest contains an invalid SHA-256 value: $RelativePath"
     }
 
-    foreach ($Key in $OldManifest.Files.Keys) {
-        $RelativePath = [string]$Key
-        $NormalizedPath = $RelativePath -replace '\\', '/'
-        $RecordedHash = [string]$OldManifest.Files[$Key]
-
-        if (-not (Test-ManagedRelativePath $RelativePath)) {
-            throw (
-                "The manifest contains a path not managed by this version: " +
-                "$RelativePath. Review the existing installation before migrating it."
-            )
-        }
-
-        if (-not (Test-ManifestHash $RecordedHash)) {
-            throw "The manifest contains an invalid SHA-256 value: $RelativePath"
-        }
-
-        if ($OldManifestFiles.ContainsKey($NormalizedPath)) {
-            throw "The manifest contains a duplicate managed path: $RelativePath"
-        }
-
-        $OldManifestFiles[$NormalizedPath] = $RecordedHash.ToUpperInvariant()
+    if ($OldManifestFiles.ContainsKey($NormalizedPath)) {
+        throw "The manifest contains a duplicate managed path: $RelativePath"
     }
 
-    foreach ($RelativePath in $OldManifestFiles.Keys) {
-        $InstalledFile = Join-Path $RuntimeDirectory $RelativePath
+    $OldManifestFiles[$NormalizedPath] = $RecordedHash.ToUpperInvariant()
+}
 
-        $Snapshot = Get-FileSnapshot `
-            -Path $InstalledFile `
-            -Boundary $ProfileDirectory
+foreach ($RelativePath in $OldManifestFiles.Keys) {
+    $InstalledFile = Join-Path $RuntimeDirectory $RelativePath
 
-        if (-not $Snapshot.Exists) {
-            continue
-        }
+    $Snapshot = Get-FileSnapshot `
+        -Path $InstalledFile `
+        -Boundary $ProfileDirectory
 
-        if ($Snapshot.Hash -ne $OldManifestFiles[$RelativePath]) {
-            throw "Managed runtime file was modified; refusing to overwrite it: $InstalledFile"
-        }
+    if ($Snapshot.Exists -and
+        $Snapshot.Hash -ne $OldManifestFiles[$RelativePath]) {
+        throw "Managed runtime file was modified; refusing to overwrite it: $InstalledFile"
     }
 }
 
-# ---------------------------------------------------------------------------
-# Inspect current-host loader
-# ---------------------------------------------------------------------------
+}
 
-$ProfileExists = Test-Path -LiteralPath $ProfilePath -PathType Leaf
+---------------------------------------------------------------------------
+
+Inspect current-host loader
+
+---------------------------------------------------------------------------
+
+$ProfileEntry = Get-PathEntry -Path $ProfilePath
+$ProfileExists = $null -ne $ProfileEntry
 $PreserveExistingLoader = $false
 $LoaderIsExact = $false
 
-if (Test-Path -LiteralPath $ProfilePath) {
-    Test-NoReparsePointInPath `
-        -Path $ProfilePath `
-        -Boundary $ProfileDirectory
+if ($ProfileExists) {
+Test-NoReparsePointInPath -Path $ProfilePath -Boundary $ProfileDirectory
 
-    $ProfileItem = Get-Item -LiteralPath $ProfilePath -Force
-
-    if ($ProfileItem.PSIsContainer) {
-        throw "The current-host profile path is a directory: $ProfilePath"
-    }
-
-    $ExistingProfileContent = Get-Content -LiteralPath $ProfilePath -Raw
-
-    if ([string]::Equals(
-        (ConvertTo-LoaderComparableText $ExistingProfileContent),
-        (ConvertTo-LoaderComparableText $LoaderContent),
-        [System.StringComparison]::Ordinal
-    )) {
-        $LoaderIsExact = $true
-    }
-    elseif (
-        Test-ProfileHasStableLoaderPrefix `
-            -Content $ExistingProfileContent `
-            -StableLoader $LoaderContent
-    ) {
-        $LoaderIsExact = $true
-        $PreserveExistingLoader = $true
-
-        Write-Host (
-            'Recognized stable loader with appended user customizations; ' +
-            'preserving profile.'
-        ) -ForegroundColor Cyan
-    }
-    else {
-        throw (
-            "Existing current-host profile is not the recognized stable loader. " +
-            "Refusing to replace it: $ProfilePath"
-        )
-    }
+if ($ProfileEntry.PSIsContainer -or
+    $ProfileEntry.Attributes -band [System.IO.FileAttributes]::ReparsePoint -or
+    -not (Test-Path -LiteralPath $ProfilePath -PathType Leaf)) {
+    throw "The current-host profile path is not a regular file: $ProfilePath"
 }
 
-# ---------------------------------------------------------------------------
-# Determine whether an update is required
-# ---------------------------------------------------------------------------
+$ExistingProfileContent = Get-Content -LiteralPath $ProfilePath -Raw
+
+if ([string]::Equals(
+    (ConvertTo-LoaderComparableText $ExistingProfileContent),
+    (ConvertTo-LoaderComparableText $LoaderContent),
+    [System.StringComparison]::Ordinal
+)) {
+    $LoaderIsExact = $true
+}
+elseif (Test-ProfileHasStableLoaderPrefix -Content $ExistingProfileContent -StableLoader $LoaderContent) {
+    $LoaderIsExact = $true
+    $PreserveExistingLoader = $true
+
+    Write-Host (
+        'Recognized stable loader with appended user customizations; preserving profile.'
+    ) -ForegroundColor Cyan
+}
+else {
+    throw (
+        "Existing current-host profile is not the recognized stable loader. " +
+        "Refusing to replace it: $ProfilePath"
+    )
+}
+
+}
+
+---------------------------------------------------------------------------
+
+Determine whether an update is required
+
+---------------------------------------------------------------------------
 
 $RuntimeMatchesSource = $RuntimeExists -and $ManifestExists
 
 if ($RuntimeMatchesSource) {
-    foreach ($RelativePath in $ManagedRelativePaths) {
-        $InstalledFile = Join-Path $RuntimeDirectory $RelativePath
+foreach ($RelativePath in $ManagedRelativePaths) {
+$InstalledFile = Join-Path $RuntimeDirectory $RelativePath
 
-        if (-not (Test-Path -LiteralPath $InstalledFile -PathType Leaf) -or
-            -not $OldManifestFiles.ContainsKey($RelativePath) -or
-            $OldManifestFiles[$RelativePath] -ne $SourceHashes[$RelativePath] -or
-            (Get-FileSha256 $InstalledFile) -ne $SourceHashes[$RelativePath]) {
-            $RuntimeMatchesSource = $false
-            break
-        }
-    }
-
-    # An old manifest can contain managed files no longer present in the
-    # current inventory. Do not silently treat that installation as current.
-    if ($RuntimeMatchesSource -and
-        $OldManifestFiles.Count -ne $ManagedRelativePaths.Count) {
+    if (-not (Test-Path -LiteralPath $InstalledFile -PathType Leaf) -or
+        -not $OldManifestFiles.ContainsKey($RelativePath) -or
+        $OldManifestFiles[$RelativePath] -ne $SourceHashes[$RelativePath] -or
+        (Get-FileSha256 -Path $InstalledFile) -ne $SourceHashes[$RelativePath]) {
         $RuntimeMatchesSource = $false
+        break
     }
+}
+
+if ($RuntimeMatchesSource -and
+    $OldManifestFiles.Count -ne $ManagedRelativePaths.Count) {
+    $RuntimeMatchesSource = $false
+}
+
 }
 
 if ($LoaderIsExact -and $RuntimeMatchesSource) {
-    Write-Host 'The PowerShell profile runtime is already up to date.' `
-        -ForegroundColor Green
-
-    Write-Host "Loader:  $ProfilePath"
-    Write-Host "Runtime: $RuntimeDirectory"
-
-    return
+Write-Host 'The PowerShell profile runtime is already up to date.' -ForegroundColor Green
+Write-Host "Loader:  $ProfilePath"
+Write-Host "Runtime: $RuntimeDirectory"
+return
 }
 
 $Operation = if ($ProfileExists) {
-    'Back up and install/update the stable PowerShell profile'
+'Back up and install/update the stable PowerShell profile'
 }
 else {
-    'Install the stable PowerShell profile'
+'Install the stable PowerShell profile'
 }
 
 if (-not $PSCmdlet.ShouldProcess($ProfilePath, $Operation)) {
-    return
+return
 }
 
-# ---------------------------------------------------------------------------
-# Prepare profile directory
-# ---------------------------------------------------------------------------
+---------------------------------------------------------------------------
+
+Prepare profile directory and acquire exclusive lock
+
+---------------------------------------------------------------------------
 
 if (-not (Test-Path -LiteralPath $ProfileDirectory -PathType Container)) {
-    New-Item -Path $ProfileDirectory -ItemType Directory -Force |
-        Out-Null
+New-Item -Path $ProfileDirectory -ItemType Directory -Force | Out-Null
 }
 
-Test-NoReparsePointInPath `
-    -Path $ProfileDirectory `
-    -Boundary $ProfileDirectory
+Test-NoReparsePointInPath -Path $ProfileDirectory -Boundary $ProfileDirectory
 
-# ---------------------------------------------------------------------------
+try {
+$LockStream = [System.IO.File]::Open(
+$LockPath,
+[System.IO.FileMode]::CreateNew,
+[System.IO.FileAccess]::ReadWrite,
+[System.IO.FileShare]::None
+)
+
+$LockAcquired = $true
+
+$LockContents = @"
+
+ProcessId: $PID
+StartedAt: $((Get-Date).ToString('o'))
+Project: $ManifestProject
+"@
+
+$LockBytes = [System.Text.UTF8Encoding]::new($false).GetBytes($LockContents)
+$LockStream.Write($LockBytes, 0, $LockBytes.Length)
+$LockStream.Flush()
+
+}
+catch {
+if ($null -ne $LockStream) {
+$LockStream.Dispose()
+$LockStream = $null
+}
+
+throw (
+    "Could not acquire the installer lock: $LockPath. " +
+    "Another installation may be running, or a stale lock may remain. " +
+    "Inspect the lock before removing it. Error: $($_.Exception.Message)"
+)
+
+}
+
+try {
+Test-NoReparsePointInPath -Path $LockPath -Boundary $ProfileDirectory
+
+# Re-evaluate destinations after acquiring the lock. The initial inspection
+# occurred before lock acquisition and must not be trusted as a fresh snapshot.
+$RuntimeEntry = Get-PathEntry -Path $RuntimeDirectory
+$ManifestEntry = Get-PathEntry -Path $ManifestPath
+$ProfileEntry = Get-PathEntry -Path $ProfilePath
+
+if ($null -ne $RuntimeEntry -and
+    (-not $RuntimeEntry.PSIsContainer -or
+     $RuntimeEntry.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+    throw "Runtime directory changed before deployment: $RuntimeDirectory"
+}
+
+if ($null -ne $ManifestEntry -and
+    ($ManifestEntry.PSIsContainer -or
+     $ManifestEntry.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+    throw "Manifest path changed before deployment: $ManifestPath"
+}
+
+if ($null -ne $ProfileEntry -and
+    ($ProfileEntry.PSIsContainer -or
+     $ProfileEntry.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+    throw "Profile path changed before deployment: $ProfilePath"
+}
+
+# -----------------------------------------------------------------------
 # Snapshot destinations and reject unmanaged collisions
-# ---------------------------------------------------------------------------
+# -----------------------------------------------------------------------
 
 $DestinationSnapshots = @{}
 
@@ -872,11 +1097,10 @@ foreach ($RelativePath in $ManagedRelativePaths) {
     }
 }
 
-# ---------------------------------------------------------------------------
+# -----------------------------------------------------------------------
 # Create and verify backups before committing
-# ---------------------------------------------------------------------------
+# -----------------------------------------------------------------------
 
-$BackupDirectory = $null
 $BackupMap = @{}
 
 $ExistingDestinationCount = @(
@@ -885,10 +1109,12 @@ $ExistingDestinationCount = @(
 ).Count
 
 if ($ExistingDestinationCount -gt 0) {
-    $BackupDirectory = Get-UniqueBackupDirectory $ProfileDirectory
+    $BackupDirectory = Get-UniqueBackupDirectory -ParentPath $ProfileDirectory
 
-    New-Item -Path $BackupDirectory -ItemType Directory |
+    New-Item -Path $BackupDirectory -ItemType Directory -ErrorAction Stop |
         Out-Null
+
+    Test-NoReparsePointInPath -Path $BackupDirectory -Boundary $ProfileDirectory
 
     try {
         foreach ($DestinationPath in $DestinationSnapshots.Keys) {
@@ -898,18 +1124,10 @@ if ($ExistingDestinationCount -gt 0) {
                 continue
             }
 
-            if ([string]::Equals(
-                $DestinationPath,
-                $ProfilePath,
-                $PathComparison
-            )) {
+            if ([string]::Equals($DestinationPath, $ProfilePath, $PathComparison)) {
                 $BackupRelativePath = Join-Path 'current-host' 'profile.ps1'
             }
-            elseif ([string]::Equals(
-                $DestinationPath,
-                $ManifestPath,
-                $PathComparison
-            )) {
+            elseif ([string]::Equals($DestinationPath, $ManifestPath, $PathComparison)) {
                 $BackupRelativePath = Join-Path 'runtime' '.pwsh-config-manifest.json'
             }
             else {
@@ -933,14 +1151,23 @@ if ($ExistingDestinationCount -gt 0) {
 
         $BackupMarker = Join-Path $BackupDirectory 'BACKUP-VERIFIED.txt'
 
+        $MarkerContent = @"
+
+Project: $ManifestProject
+VerifiedAt: $((Get-Date).ToString('o'))
+FileCount: $($BackupMap.Count)
+"@
+
         [System.IO.File]::WriteAllText(
             $BackupMarker,
-            "Backup verification completed: $((Get-Date).ToString('o'))`n",
+            $MarkerContent,
             [System.Text.UTF8Encoding]::new($false)
         )
 
-        if (-not (Test-Path -LiteralPath $BackupMarker -PathType Leaf)) {
-            throw 'Backup verification marker was not created.'
+        $VerifiedMarker = Get-Content -LiteralPath $BackupMarker -Raw
+
+        if ($VerifiedMarker -ne $MarkerContent) {
+            throw 'Backup verification marker content does not match.'
         }
     }
     catch {
@@ -955,24 +1182,19 @@ if ($ExistingDestinationCount -gt 0) {
             )
         }
         catch {
-            Write-Warning (
-                "Could not write backup status marker: {0}" -f
-                $_.Exception.Message
-            )
+            Write-Warning "Could not write backup status marker: $($_.Exception.Message)"
         }
 
         throw (
-            "Backup failed before deployment began. " +
-            "No destination files were changed. " +
-            "Backup: $BackupDirectory. " +
-            "Error: $($BackupError.Exception.Message)"
+            "Backup failed before deployment began. No destination files were changed. " +
+            "Backup: $BackupDirectory. Error: $($BackupError.Exception.Message)"
         )
     }
 }
 
-# ---------------------------------------------------------------------------
+# -----------------------------------------------------------------------
 # Stage, commit, verify, and rollback
-# ---------------------------------------------------------------------------
+# -----------------------------------------------------------------------
 
 $StagingDirectory = Join-Path $ProfileDirectory (
     '.pwsh-config-stage.{0}' -f [guid]::NewGuid().ToString('N')
@@ -982,12 +1204,10 @@ $TransactionSucceeded = $false
 $CommitRecords = [System.Collections.Generic.List[string]]::new()
 
 try {
-    New-Item -Path $StagingDirectory -ItemType Directory |
+    New-Item -Path $StagingDirectory -ItemType Directory -ErrorAction Stop |
         Out-Null
 
-    Test-NoReparsePointInPath `
-        -Path $StagingDirectory `
-        -Boundary $ProfileDirectory
+    Test-NoReparsePointInPath -Path $StagingDirectory -Boundary $ProfileDirectory
 
     $NewManifestFiles = @{}
 
@@ -1001,7 +1221,7 @@ try {
 
         [System.IO.File]::Copy($SourceFile, $StagedFile, $false)
 
-        $NewManifestFiles[$RelativePath] = Get-FileSha256 $StagedFile
+        $NewManifestFiles[$RelativePath] = Get-FileSha256 -Path $StagedFile
     }
 
     $Manifest = @{
@@ -1012,9 +1232,7 @@ try {
         Files            = $NewManifestFiles
     }
 
-    $StagedManifestPath = Join-Path `
-        $StagingDirectory `
-        '.pwsh-config-manifest.json'
+    $StagedManifestPath = Join-Path $StagingDirectory '.pwsh-config-manifest.json'
 
     [System.IO.File]::WriteAllText(
         $StagedManifestPath,
@@ -1027,8 +1245,8 @@ try {
         $SourceFile = Join-Path $ProjectRoot $RelativePath
         $StagedFile = Join-Path $StagingDirectory $RelativePath
 
-        $SourceHash = Get-FileSha256 $SourceFile
-        $StagedHash = Get-FileSha256 $StagedFile
+        $SourceHash = Get-FileSha256 -Path $SourceFile
+        $StagedHash = Get-FileSha256 -Path $StagedFile
 
         if ($SourceHash -ne $StagedHash -or
             $NewManifestFiles[$RelativePath] -ne $StagedHash) {
@@ -1047,13 +1265,13 @@ try {
             }
         }
 
-        # Verify source/staged content again before the first destination change.
+        # Verify source and staged content again before the first destination change.
         foreach ($RelativePath in $ManagedRelativePaths) {
             $SourceFile = Join-Path $ProjectRoot $RelativePath
             $StagedFile = Join-Path $StagingDirectory $RelativePath
 
-            if ((Get-FileSha256 $SourceFile) -ne
-                (Get-FileSha256 $StagedFile)) {
+            if ((Get-FileSha256 -Path $SourceFile) -ne
+                (Get-FileSha256 -Path $StagedFile)) {
                 throw "Source changed immediately before commit: $RelativePath"
             }
         }
@@ -1071,7 +1289,7 @@ try {
                 -Boundary $ProfileDirectory
         }
 
-        # Commit manifest after the runtime files.
+        # Commit manifest after runtime files.
         $CommitRecords.Add($ManifestPath)
 
         Write-AtomicFileFromSource `
@@ -1114,8 +1332,7 @@ try {
             $InstalledFile = Join-Path $RuntimeDirectory $RelativePath
 
             if (-not (Test-Path -LiteralPath $InstalledFile -PathType Leaf) -or
-                (Get-FileSha256 $InstalledFile) -ne
-                $NewManifestFiles[$RelativePath]) {
+                (Get-FileSha256 -Path $InstalledFile) -ne $NewManifestFiles[$RelativePath]) {
                 throw "Installed runtime verification failed: $InstalledFile"
             }
         }
@@ -1159,12 +1376,20 @@ try {
                         -DestinationPath $DestinationPath `
                         -Boundary $ProfileDirectory
                 }
-                elseif (Test-Path -LiteralPath $DestinationPath -PathType Leaf) {
-                    Test-NoReparsePointInPath `
-                        -Path $DestinationPath `
-                        -Boundary $ProfileDirectory
+                else {
+                    $CurrentEntry = Get-PathEntry -Path $DestinationPath
 
-                    Remove-Item -LiteralPath $DestinationPath -Force
+                    if ($null -ne $CurrentEntry) {
+                        Test-NoReparsePointInPath `
+                            -Path $DestinationPath `
+                            -Boundary $ProfileDirectory
+
+                        if ($CurrentEntry.PSIsContainer) {
+                            throw "Unexpected directory encountered during rollback: $DestinationPath"
+                        }
+
+                        Remove-Item -LiteralPath $DestinationPath -Force
+                    }
                 }
             }
             catch {
@@ -1195,17 +1420,24 @@ try {
     }
 }
 finally {
-    if (Test-Path -LiteralPath $StagingDirectory -PathType Container) {
+    if ($null -ne $StagingDirectory -and
+        (Test-Path -LiteralPath $StagingDirectory -PathType Container)) {
         try {
-            Test-NoReparsePointInPath `
-                -Path $StagingDirectory `
-                -Boundary $ProfileDirectory
+            Test-NoReparsePointInPath -Path $StagingDirectory -Boundary $ProfileDirectory
+
+            $StagingEntries = Get-ChildItem -LiteralPath $StagingDirectory -Force -Recurse
+
+            foreach ($Entry in $StagingEntries) {
+                if ($Entry.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+                    throw "Staging directory contains a reparse point: $($Entry.FullName)"
+                }
+            }
 
             Remove-Item -LiteralPath $StagingDirectory -Recurse -Force
         }
         catch {
             Write-Warning (
-                "Could not remove staging directory '{0}': {1}" -f
+                "Could not safely remove staging directory '{0}': {1}" -f
                 $StagingDirectory,
                 $_.Exception.Message
             )
@@ -1217,27 +1449,56 @@ if (-not $TransactionSucceeded) {
     throw 'Deployment did not complete successfully.'
 }
 
-# ---------------------------------------------------------------------------
-# Result
-# ---------------------------------------------------------------------------
+# -----------------------------------------------------------------------
+# Result and backup retention
+# -----------------------------------------------------------------------
 
 Write-Host ''
-Write-Host 'PowerShell profile runtime installed successfully.' `
-    -ForegroundColor Green
-
+Write-Host 'PowerShell profile runtime installed successfully.' -ForegroundColor Green
 Write-Host "Loader:  $ProfilePath"
 Write-Host "Runtime: $RuntimeDirectory"
 
 if ($PreserveExistingLoader) {
-    Write-Host (
-        'Profile: stable loader and appended customizations preserved.'
-    ) -ForegroundColor Cyan
+    Write-Host 'Profile: stable loader and appended customizations preserved.' -ForegroundColor Cyan
 }
 
 if ($BackupDirectory) {
     Write-Host "Backup:  $BackupDirectory"
+
+    Remove-VerifiedOldBackups `
+        -ParentPath $ProfileDirectory `
+        -CurrentBackupPath $BackupDirectory `
+        -RetentionCount $KeepBackups
 }
 
 Write-Host ''
 Write-Host 'Preserved: HETFSCustom.ps1, Modules, Scripts, and unrelated files.'
 Write-Host 'Restart PowerShell to load the installed profile.'
+
+}
+finally {
+if ($null -ne $LockStream) {
+$LockStream.Dispose()
+$LockStream = $null
+}
+
+if ($LockAcquired) {
+    try {
+        $LockEntry = Get-PathEntry -Path $LockPath
+
+        if ($null -ne $LockEntry) {
+            if ($LockEntry.PSIsContainer -or
+                $LockEntry.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+                Write-Warning "Installer lock was replaced by an unexpected filesystem entry: $LockPath"
+            }
+            else {
+                Remove-Item -LiteralPath $LockPath -Force
+            }
+        }
+    }
+    catch {
+        Write-Warning "Could not remove installer lock '$LockPath': $($_.Exception.Message)"
+    }
+}
+
+}
