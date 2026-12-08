@@ -35,15 +35,16 @@ Functions:
 Delta integration:
   - Used only when Delta is installed and enabled.
   - Git's pager is disabled when output is piped to Delta.
-  - Git color output is explicitly enabled for Delta.
+  - Git emits uncolored output to the managed Delta pipeline.
   - Delta paging is disabled for the managed process pipeline.
   - Git and Delta exit codes are evaluated independently.
   - Git's nonzero exit code takes precedence over Delta's exit code.
+  - Direct Git output retains Git's normal color behavior.
 
 Lazygit integration:
   - Launches Lazygit with the repository root when inside a repository.
   - Launches Lazygit without a path when outside a repository.
-  - Falls back to git status when Lazygit is unavailable.
+  - Falls back to Git status when Lazygit is unavailable.
 
 .NOTES
 Load order: module 06 of the shared profile runtime.
@@ -57,21 +58,30 @@ Environment variables:
   PWSH_CONFIG_GIT_DELTA_ARGS
       Additional Delta arguments.
       Supports whitespace-separated and single- or double-quoted values.
+      Quotes are removed during parsing. Backslash escapes the next
+      character inside a quoted value.
 
 The Delta process pipeline uses System.Diagnostics.Process to connect
 Git stdout to Delta stdin. This avoids relying on PowerShell's native
 pipeline exit-code behavior, where the final native process can hide
 an earlier process failure.
 
+The Delta argument parser does not invoke a shell and does not perform
+variable expansion, command substitution, or shell evaluation.
+
+Internal helper functions use the pwsh-config namespace and ownership
+markers. They are globally available because public global functions
+must be able to resolve them after profile initialization.
+
 No Git configuration is changed by this module.
 
 #>
 
----------------------------------------------------------------------------
+============================================================
 
-Internal command ownership
+Internal Command Ownership
 
----------------------------------------------------------------------------
+============================================================
 
 $PwshConfig06Marker = 'pwsh-config:06-git'
 
@@ -90,27 +100,34 @@ $PwshConfig06InternalNames = @(
 )
 
 foreach ($PwshConfig06Name in $PwshConfig06InternalNames) {
-$Existing = Get-Command -Name $PwshConfig06Name `
+$Existing = Get-Command "-Name $PwshConfig06Name"
 -ErrorAction SilentlyContinue
 
-if ($null -ne $Existing) {
-    $IsOwnedFunction = (
-        $Existing.CommandType -eq 'Function' -and
-        $Existing.ScriptBlock.ToString().Contains($PwshConfig06Marker)
+if ($null -eq $Existing) {
+    continue
+}
+
+$IsOwnedFunction = (
+    $Existing.CommandType -eq 'Function' -and
+    $Existing.ScriptBlock.ToString().Contains($PwshConfig06Marker)
+)
+
+if (-not $IsOwnedFunction) {
+    Write-Warning (
+        "pwsh-config [06-git]: Internal command collision with " +
+        "'$PwshConfig06Name'. Git integration was not loaded."
     )
 
-    if (-not $IsOwnedFunction) {
-        throw "pwsh-config [06-git]: Internal command collision: $PwshConfig06Name"
-    }
+    return
 }
 
 }
 
----------------------------------------------------------------------------
+============================================================
 
 Diagnostics
 
----------------------------------------------------------------------------
+============================================================
 
 function global:__PwshConfig06_Diagnostic {
 # pwsh-config:06-git
@@ -125,36 +142,53 @@ param(
     [string]$Message
 )
 
-$Diagnostic = Get-Command -Name 'Write-PwshConfigDiagnostic' `
-    -CommandType Function -ErrorAction SilentlyContinue
+$Diagnostic = Get-Command `
+    -Name 'Write-PwshConfigDiagnostic' `
+    -CommandType Function `
+    -ErrorAction SilentlyContinue
 
 if ($null -ne $Diagnostic) {
     try {
-        Write-PwshConfigDiagnostic -Module '06-git' `
-            -Status $Status -Message $Message
+        $null = Write-PwshConfigDiagnostic `
+            -Module '06-git.ps1' `
+            -Status $Status `
+            -Message $Message
+
         return
     }
     catch {
-        # Fall back to local verbose output.
+        Write-Verbose (
+            'The core diagnostic function could not record the Git ' +
+            "diagnostic: $($_.Exception.Message)"
+        )
     }
 }
 
-$Prefix = "pwsh-config [06-git] $Status"
+$FullMessage = 'pwsh-config [06-git] {0}: {1}' -f
+    $Status,
+    $Message
 
-if ([string]::IsNullOrWhiteSpace($Message)) {
-    Write-Verbose $Prefix
+switch ($Status) {
+    'Error' {
+        Write-Error -Message $FullMessage -ErrorAction Continue
+    }
+
+    'Warning' {
+        Write-Warning -Message $FullMessage -WarningAction Continue
+    }
+
+    default {
+        Write-Verbose -Message $FullMessage
+    }
 }
-else {
-    Write-Verbose "$Prefix : $Message"
-}
 
 }
 
----------------------------------------------------------------------------
+============================================================
 
-Environment configuration
+Environment Configuration
 
----------------------------------------------------------------------------
+============================================================
 
 function global:__PwshConfig06_GetEnvironmentValue {
 # pwsh-config:06-git
@@ -170,19 +204,24 @@ param(
     [string]$Type = 'String'
 )
 
-$Raw = [Environment]::GetEnvironmentVariable($Name, 'Process')
+$Raw = [Environment]::GetEnvironmentVariable(
+    $Name,
+    [EnvironmentVariableTarget]::Process
+)
 
 if ([string]::IsNullOrWhiteSpace($Raw)) {
     return $Default
 }
 
+$Value = $Raw.Trim()
+
 if ($Type -eq 'Bool') {
-    switch -CaseSensitive ($Raw.Trim()) {
-        { $_ -in @('1', 'true', 'True', 'TRUE', 'yes', 'Yes', 'YES') } {
+    switch ($Value) {
+        { $_ -in @('1', 'true', 'yes') } {
             return $true
         }
 
-        { $_ -in @('0', 'false', 'False', 'FALSE', 'no', 'No', 'NO') } {
+        { $_ -in @('0', 'false', 'no') } {
             return $false
         }
 
@@ -192,19 +231,15 @@ if ($Type -eq 'Bool') {
     }
 }
 
-return $Raw.Trim()
+return $Value
 
 }
 
----------------------------------------------------------------------------
+============================================================
 
-Executable resolution
+Executable Resolution
 
-Resolve applications at invocation time. This supports tools installed,
-
-removed, or moved during the current PowerShell session.
-
----------------------------------------------------------------------------
+============================================================
 
 function global:__PwshConfig06_GetGitCommand {
 # pwsh-config:06-git
@@ -212,8 +247,11 @@ function global:__PwshConfig06_GetGitCommand {
 [OutputType([string])]
 param()
 
-$Command = Get-Command -Name 'git' -CommandType Application `
-    -ErrorAction SilentlyContinue | Select-Object -First 1
+$Command = Get-Command `
+    -Name 'git' `
+    -CommandType Application `
+    -ErrorAction SilentlyContinue |
+    Select-Object -First 1
 
 if ($null -eq $Command) {
     return $null
@@ -233,8 +271,11 @@ function global:__PwshConfig06_GetLazygitCommand {
 [OutputType([string])]
 param()
 
-$Command = Get-Command -Name 'lazygit' -CommandType Application `
-    -ErrorAction SilentlyContinue | Select-Object -First 1
+$Command = Get-Command `
+    -Name 'lazygit' `
+    -CommandType Application `
+    -ErrorAction SilentlyContinue |
+    Select-Object -First 1
 
 if ($null -eq $Command) {
     return $null
@@ -254,8 +295,11 @@ function global:__PwshConfig06_GetDeltaCommand {
 [OutputType([string])]
 param()
 
-$Command = Get-Command -Name 'delta' -CommandType Application `
-    -ErrorAction SilentlyContinue | Select-Object -First 1
+$Command = Get-Command `
+    -Name 'delta' `
+    -CommandType Application `
+    -ErrorAction SilentlyContinue |
+    Select-Object -First 1
 
 if ($null -eq $Command) {
     return $null
@@ -277,7 +321,8 @@ param()
 
 $Enabled = __PwshConfig06_GetEnvironmentValue `
     -Name 'PWSH_CONFIG_GIT_USE_DELTA' `
-    -Default $true -Type Bool
+    -Default $true `
+    -Type Bool
 
 if (-not $Enabled) {
     return $false
@@ -287,21 +332,11 @@ return $null -ne (__PwshConfig06_GetDeltaCommand)
 
 }
 
----------------------------------------------------------------------------
+============================================================
 
-Delta argument parsing
+Delta Argument Parsing
 
-Supports:
-
---syntax-theme Nord
-
-'--syntax-theme' 'Nord'
-
-"--paging=never"
-
-This is intentionally a small argument parser, not a shell evaluator.
-
----------------------------------------------------------------------------
+============================================================
 
 function global:__PwshConfig06_GetDeltaArguments {
 # pwsh-config:06-git
@@ -314,35 +349,83 @@ $Raw = __PwshConfig06_GetEnvironmentValue `
     -Default ''
 
 if ([string]::IsNullOrWhiteSpace($Raw)) {
-    return ,@()
+    return ,([string[]]@())
 }
-
-$Pattern = '"([^"]*)"|''([^'']*)''|(\S+)'
-$Matches = [regex]::Matches($Raw, $Pattern)
 
 $Arguments = [System.Collections.Generic.List[string]]::new()
 
-foreach ($Match in $Matches) {
-    if ($Match.Groups[1].Success) {
-        $Arguments.Add($Match.Groups[1].Value)
+$Builder = [System.Text.StringBuilder]::new()
+$Quote = [char]0
+$TokenStarted = $false
+
+for ($Index = 0; $Index -lt $Raw.Length; $Index++) {
+    $Character = $Raw[$Index]
+
+    if ($Quote -ne [char]0) {
+        if ($Character -eq '\') {
+            if ($Index + 1 -lt $Raw.Length) {
+                $NextCharacter = $Raw[$Index + 1]
+
+                if (
+                    $NextCharacter -eq $Quote -or
+                    $NextCharacter -eq '\'
+                ) {
+                    $Index++
+                    $null = $Builder.Append($NextCharacter)
+                    continue
+                }
+            }
+
+            $null = $Builder.Append($Character)
+            continue
+        }
+
+        if ($Character -eq $Quote) {
+            $Quote = [char]0
+            continue
+        }
+
+        $null = $Builder.Append($Character)
+        continue
     }
-    elseif ($Match.Groups[2].Success) {
-        $Arguments.Add($Match.Groups[2].Value)
+
+    if ($Character -eq '"' -or $Character -eq "'") {
+        $Quote = $Character
+        $TokenStarted = $true
+        continue
     }
-    else {
-        $Arguments.Add($Match.Groups[3].Value)
+
+    if ([char]::IsWhiteSpace($Character)) {
+        if ($TokenStarted) {
+            $Arguments.Add($Builder.ToString())
+            $null = $Builder.Clear()
+            $TokenStarted = $false
+        }
+
+        continue
     }
+
+    $null = $Builder.Append($Character)
+    $TokenStarted = $true
 }
 
-return ,$Arguments.ToArray()
+if ($Quote -ne [char]0) {
+    throw 'PWSH_CONFIG_GIT_DELTA_ARGS contains an unclosed quoted value.'
+}
+
+if ($TokenStarted) {
+    $Arguments.Add($Builder.ToString())
+}
+
+return ,([string[]]$Arguments.ToArray())
 
 }
 
----------------------------------------------------------------------------
+============================================================
 
-Native Git invocation
+Native Git Invocation
 
----------------------------------------------------------------------------
+============================================================
 
 function global:__PwshConfig06_InvokeGit {
 # pwsh-config:06-git
@@ -359,25 +442,20 @@ if (-not $GitPath) {
     throw 'Git is not available on PATH.'
 }
 
-# Keep native nonzero exit codes from becoming PowerShell errors when
-# PSNativeCommandUseErrorActionPreference is enabled by the user.
+# Prevent native nonzero exit codes from becoming PowerShell errors
+# when PSNativeCommandUseErrorActionPreference is enabled by the user.
+# The local assignment preserves the caller's preference.
 $PSNativeCommandUseErrorActionPreference = $false
 
 & $GitPath @Arguments
 
 }
 
----------------------------------------------------------------------------
+============================================================
 
-Managed Git-to-Delta process pipeline
+Managed Git-to-Delta Process Pipeline
 
-Git stdout is copied directly to Delta stdin. Both processes are waited
-
-for independently. Git's exit code takes precedence when it fails;
-
-otherwise Delta's exit code is returned.
-
----------------------------------------------------------------------------
+============================================================
 
 function global:__PwshConfig06_InvokeGitDelta {
 # pwsh-config:06-git
@@ -425,8 +503,6 @@ foreach ($Argument in $DeltaArguments) {
 
 $GitProcess = $null
 $DeltaProcess = $null
-$GitExitCode = 1
-$DeltaExitCode = 1
 
 try {
     # Start Delta first so it is ready to consume Git output.
@@ -451,13 +527,15 @@ try {
     $GitProcess.WaitForExit()
     $GitExitCode = $GitProcess.ExitCode
 
-    # Finish transferring all output before closing Delta stdin.
+    # Git may exit before the asynchronous copy has drained its pipe.
+    # Wait for the copy to finish before closing Delta's standard input.
     $CopyTask.GetAwaiter().GetResult()
     $DeltaProcess.StandardInput.Close()
 
     $DeltaProcess.WaitForExit()
     $DeltaExitCode = $DeltaProcess.ExitCode
 
+    # Git's failure takes precedence. Otherwise return Delta's status.
     if ($GitExitCode -ne 0) {
         $global:LASTEXITCODE = $GitExitCode
     }
@@ -474,7 +552,7 @@ catch {
             }
         }
         catch {
-            # Best-effort cleanup.
+            # Best-effort process cleanup.
         }
     }
 
@@ -487,12 +565,16 @@ catch {
             }
         }
         catch {
-            # Best-effort cleanup.
+            # Best-effort process cleanup.
         }
     }
 
     $global:LASTEXITCODE = 1
-    throw "Git-to-Delta execution failed: $($_.Exception.Message)"
+
+    throw (
+        'Git-to-Delta execution failed: {0}' -f
+        $_.Exception.Message
+    )
 }
 finally {
     if ($null -ne $GitProcess) {
@@ -506,11 +588,11 @@ finally {
 
 }
 
----------------------------------------------------------------------------
+============================================================
 
-Repository root
+Repository Root
 
----------------------------------------------------------------------------
+============================================================
 
 function global:__PwshConfig06_GetRepositoryRoot {
 # pwsh-config:06-git
@@ -536,6 +618,7 @@ $Succeeded = $false
 
 try {
     $PSNativeCommandUseErrorActionPreference = $false
+
     $RepositoryRoot = & $GitPath rev-parse --show-toplevel 2>$null
     $Succeeded = ($LASTEXITCODE -eq 0)
 }
@@ -547,7 +630,7 @@ if (
     -not $Succeeded -or
     [string]::IsNullOrWhiteSpace(($RepositoryRoot -join ''))
 ) {
-    throw 'The current directory is not inside a Git repository.'
+    throw 'The current location is not inside a Git repository.'
 }
 
 $RepositoryRoot = ($RepositoryRoot -join "`n").Trim()
@@ -560,15 +643,11 @@ return $RepositoryRoot
 
 }
 
----------------------------------------------------------------------------
+============================================================
 
-Public command registration
+Public Command Ownership
 
-Existing aliases, functions, cmdlets, and applications are preserved.
-
-Only functions carrying this module's ownership marker may be replaced.
-
----------------------------------------------------------------------------
+============================================================
 
 function global:__PwshConfig06_CanRegisterPublicCommand {
 # pwsh-config:06-git
@@ -579,7 +658,9 @@ param(
 [string]$Name
 )
 
-$Existing = Get-Command -Name $Name -ErrorAction SilentlyContinue
+$Existing = Get-Command `
+    -Name $Name `
+    -ErrorAction SilentlyContinue
 
 if ($null -eq $Existing) {
     return $true
@@ -595,11 +676,11 @@ return $Existing.ScriptBlock.ToString().Contains(
 
 }
 
----------------------------------------------------------------------------
+============================================================
 
-Git status
+Git Status
 
----------------------------------------------------------------------------
+============================================================
 
 if (__PwshConfig06_CanRegisterPublicCommand -Name 'gst') {
 function global:gst {
@@ -607,9 +688,17 @@ function global:gst {
 .SYNOPSIS
 Displays Git repository status.
 
+    .DESCRIPTION
+        Displays the status of the current Git working tree.
+        Additional arguments are forwarded to git status.
+
     .EXAMPLE
         gst
+
+    .EXAMPLE
         gst --short
+
+    .EXAMPLE
         gst --branch
     #>
     # pwsh-config:06-git:public
@@ -629,11 +718,11 @@ Displays Git repository status.
 
 }
 
----------------------------------------------------------------------------
+============================================================
 
-Branch management
+Branch Management
 
----------------------------------------------------------------------------
+============================================================
 
 if (__PwshConfig06_CanRegisterPublicCommand -Name 'gbr') {
 function global:gbr {
@@ -641,9 +730,16 @@ function global:gbr {
 .SYNOPSIS
 Lists or manages Git branches.
 
+    .DESCRIPTION
+        Forwards additional arguments to git branch.
+
     .EXAMPLE
         gbr
+
+    .EXAMPLE
         gbr --all
+
+    .EXAMPLE
         gbr --sort=-committerdate
     #>
     # pwsh-config:06-git:public
@@ -663,11 +759,11 @@ Lists or manages Git branches.
 
 }
 
----------------------------------------------------------------------------
+============================================================
 
-Git history
+Git History
 
----------------------------------------------------------------------------
+============================================================
 
 if (__PwshConfig06_CanRegisterPublicCommand -Name 'glog') {
 function global:glog {
@@ -677,12 +773,19 @@ Displays a concise Git commit history.
 
     .DESCRIPTION
         Shows the latest 15 commits by default. Delta is used when
-        installed and enabled.
+        installed and enabled. Additional arguments are forwarded
+        to git log.
 
     .EXAMPLE
         glog
+
+    .EXAMPLE
         glog --all
+
+    .EXAMPLE
         glog -n 50
+
+    .EXAMPLE
         glog --graph --oneline --all
     #>
     # pwsh-config:06-git:public
@@ -701,37 +804,45 @@ Displays a concise Git commit history.
         throw 'Git is not available on PATH.'
     }
 
-    $LogArguments = @(
-        '--no-pager'
-        'log'
-        '--color=always'
-        '--oneline'
-        '--decorate'
-        '-15'
-    ) + $GitArgument
-
     if (__PwshConfig06_TestDeltaEnabled) {
         $DeltaPath = __PwshConfig06_GetDeltaCommand
         $DeltaArguments = __PwshConfig06_GetDeltaArguments
+
+        $LogArguments = @(
+            '--no-pager'
+            'log'
+            '--oneline'
+            '--decorate'
+            '-15'
+        ) + $GitArgument
 
         __PwshConfig06_InvokeGitDelta `
             -GitPath $GitPath `
             -DeltaPath $DeltaPath `
             -GitArguments $LogArguments `
             -DeltaArguments $DeltaArguments
+
         return
     }
 
-    __PwshConfig06_InvokeGit -Arguments $LogArguments
+    __PwshConfig06_InvokeGit -Arguments (
+        @(
+            '--no-pager'
+            'log'
+            '--oneline'
+            '--decorate'
+            '-15'
+        ) + $GitArgument
+    )
 }
 
 }
 
----------------------------------------------------------------------------
+============================================================
 
-Unstaged differences
+Unstaged Differences
 
----------------------------------------------------------------------------
+============================================================
 
 if (__PwshConfig06_CanRegisterPublicCommand -Name 'gdiff') {
 function global:gdiff {
@@ -741,12 +852,19 @@ Displays unstaged Git changes.
 
     .DESCRIPTION
         Uses Delta when installed and enabled. Otherwise, displays
-        standard Git diff output.
+        standard Git diff output. Additional arguments are forwarded
+        to git diff.
 
     .EXAMPLE
         gdiff
+
+    .EXAMPLE
         gdiff HEAD~2
+
+    .EXAMPLE
         gdiff --stat
+
+    .EXAMPLE
         gdiff --word-diff
     #>
     # pwsh-config:06-git:public
@@ -772,7 +890,6 @@ Displays unstaged Git changes.
         $DiffArguments = @(
             '--no-pager'
             'diff'
-            '--color=always'
         ) + $GitArgument
 
         __PwshConfig06_InvokeGitDelta `
@@ -780,21 +897,22 @@ Displays unstaged Git changes.
             -DeltaPath $DeltaPath `
             -GitArguments $DiffArguments `
             -DeltaArguments $DeltaArguments
+
         return
     }
 
     __PwshConfig06_InvokeGit -Arguments (
-        @('diff') + $GitArgument
+        @('diff', '--color=auto') + $GitArgument
     )
 }
 
 }
 
----------------------------------------------------------------------------
+============================================================
 
-Staged differences
+Staged Differences
 
----------------------------------------------------------------------------
+============================================================
 
 if (__PwshConfig06_CanRegisterPublicCommand -Name 'gds') {
 function global:gds {
@@ -808,7 +926,11 @@ Displays staged Git changes.
 
     .EXAMPLE
         gds
+
+    .EXAMPLE
         gds --stat
+
+    .EXAMPLE
         gds HEAD~1
     #>
     # pwsh-config:06-git:public
@@ -835,7 +957,6 @@ Displays staged Git changes.
             '--no-pager'
             'diff'
             '--cached'
-            '--color=always'
         ) + $GitArgument
 
         __PwshConfig06_InvokeGitDelta `
@@ -843,21 +964,22 @@ Displays staged Git changes.
             -DeltaPath $DeltaPath `
             -GitArguments $DiffArguments `
             -DeltaArguments $DeltaArguments
+
         return
     }
 
     __PwshConfig06_InvokeGit -Arguments (
-        @('diff', '--cached') + $GitArgument
+        @('diff', '--cached', '--color=auto') + $GitArgument
     )
 }
 
 }
 
----------------------------------------------------------------------------
+============================================================
 
 Lazygit
 
----------------------------------------------------------------------------
+============================================================
 
 if (__PwshConfig06_CanRegisterPublicCommand -Name 'lg') {
 function global:lg {
@@ -874,6 +996,8 @@ Launches Lazygit in the current repository.
 
     .EXAMPLE
         lg
+
+    .EXAMPLE
         lg --help
     #>
     # pwsh-config:06-git:public
@@ -887,7 +1011,8 @@ Launches Lazygit in the current repository.
     $LazygitPath = __PwshConfig06_GetLazygitCommand
 
     if (-not $LazygitPath) {
-        __PwshConfig06_Diagnostic -Status 'Warning' `
+        __PwshConfig06_Diagnostic `
+            -Status Warning `
             -Message 'Lazygit is unavailable; falling back to git status.'
 
         __PwshConfig06_InvokeGit -Arguments @('status')
@@ -900,6 +1025,13 @@ Launches Lazygit in the current repository.
         $RepositoryRoot = __PwshConfig06_GetRepositoryRoot
     }
     catch {
+        if (
+            $_.Exception.Message -ne
+            'The current location is not inside a Git repository.'
+        ) {
+            throw
+        }
+
         # Outside a repository: allow Lazygit to display its picker.
     }
 
@@ -913,17 +1045,22 @@ Launches Lazygit in the current repository.
 
 }
 
----------------------------------------------------------------------------
+============================================================
 
-Repository navigation
+Repository Navigation
 
----------------------------------------------------------------------------
+============================================================
 
 if (__PwshConfig06_CanRegisterPublicCommand -Name 'groot') {
 function global:groot {
 <#
 .SYNOPSIS
 Changes the current location to the Git repository root.
+
+    .DESCRIPTION
+        Navigates to the top-level directory of the current Git
+        repository. An error is reported when the current location
+        is not inside a Git repository.
 
     .EXAMPLE
         groot
@@ -939,17 +1076,17 @@ Changes the current location to the Git repository root.
 
 }
 
----------------------------------------------------------------------------
+============================================================
 
-Module diagnostics
+Module Diagnostics
 
----------------------------------------------------------------------------
+============================================================
 
 $GitAvailable = $null -ne (__PwshConfig06_GetGitCommand)
 $LazygitAvailable = $null -ne (__PwshConfig06_GetLazygitCommand)
 $DeltaAvailable = $null -ne (__PwshConfig06_GetDeltaCommand)
 
-$RegisteredCommands = @(
+$PublicCommandNames = @(
 'gst'
 'gbr'
 'glog'
@@ -957,12 +1094,27 @@ $RegisteredCommands = @(
 'gds'
 'lg'
 'groot'
-) | Where-Object {
-$Command = Get-Command -Name $_ -CommandType Function `
+)
+
+$RegisteredCommands = [System.Collections.Generic.List[string]]::new()
+$PreservedCommands = [System.Collections.Generic.List[string]]::new()
+
+foreach ($CommandName in $PublicCommandNames) {
+$Command = Get-Command "-Name $CommandName"
 -ErrorAction SilentlyContinue
 
-$null -ne $Command -and
-$Command.ScriptBlock.ToString().Contains('pwsh-config:06-git:public')
+if (
+    $null -ne $Command -and
+    $Command.CommandType -eq 'Function' -and
+    $Command.ScriptBlock.ToString().Contains(
+        'pwsh-config:06-git:public'
+    )
+) {
+    $RegisteredCommands.Add($CommandName)
+}
+else {
+    $PreservedCommands.Add($CommandName)
+}
 
 }
 
@@ -987,7 +1139,35 @@ else {
 'none currently available'
 }
 
-__PwshConfig06_Diagnostic -Status 'Loaded' -Message (
-"Registered commands: $($RegisteredCommands -join ', '); " +
+$RegistrationSummary = if ($RegisteredCommands.Count -gt 0) {
+$RegisteredCommands -join ', '
+}
+else {
+'none'
+}
+
+$PreservedSummary = if ($PreservedCommands.Count -gt 0) {
+$PreservedCommands -join ', '
+}
+else {
+'none'
+}
+
+if (-not $GitAvailable) {
+__PwshConfig06_Diagnostic "-Status Warning"
+-Message 'Git is not currently available. Git commands will report an error when invoked.'
+}
+
+$ModuleStatus = if ($GitAvailable) {
+'Loaded'
+}
+else {
+'Warning'
+}
+
+__PwshConfig06_Diagnostic "-Status $ModuleStatus"
+-Message (
+"Registered commands: $RegistrationSummary; " +
+"preserved command names: $PreservedSummary; " +
 "available tools: $ToolSummary."
 )
