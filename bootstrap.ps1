@@ -201,10 +201,9 @@ function Invoke-PwshConfigBootstrap {
                 [void]$ValidRoots.Add($CandidateRoot)
             }
             else {
+                $MissingFileSummary = $MissingFiles -join ', '
                 [void]$InvalidCandidates.Add(
-                    '{0} (missing: {1})' -f
-                    $CandidateRoot,
-                    ($MissingFiles -join ', ')
+                    "$CandidateRoot (missing: $MissingFileSummary)"
                 )
             }
         }
@@ -455,4 +454,3 @@ The archive may be incomplete or the repository layout may have changed.
 # ============================================================
 
 Invoke-PwshConfigBootstrap
-
