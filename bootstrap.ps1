@@ -2,7 +2,7 @@
 
 <#
 .SYNOPSIS
-    Bootstraps the hetfs/pwsh-config PowerShell profile.
+    Bootstraps the hetfs/pwsh-config PowerShell profile on Windows.
 
 .DESCRIPTION
     Downloads the project archive from GitHub, validates the project
@@ -41,7 +41,7 @@
 
 .NOTES
     Project: https://github.com/hetfs/pwsh-config
-    Requires: Windows and PowerShell 7.0 or later
+    Requires: Windows and PowerShell 7.0 or later.
 #>
 
 function Invoke-PwshConfigBootstrap {
@@ -128,14 +128,46 @@ function Invoke-PwshConfigBootstrap {
         [CmdletBinding()]
         param(
             [Parameter(Mandatory)]
+            [ValidateNotNullOrEmpty()]
             [string]$ExtractionDirectory
         )
 
-        if (
-            -not (Test-Path -LiteralPath $ExtractionDirectory -PathType Container)
-        ) {
+        if (-not (Test-Path -LiteralPath $ExtractionDirectory -PathType Container)) {
             throw "Extraction directory not found: $ExtractionDirectory"
         }
+
+        # Keep this inventory synchronized with setprofile.ps1 and
+        # Microsoft.PowerShell_profile.ps1.
+        $RequiredFiles = @(
+            'setup.ps1'
+            'setprofile.ps1'
+            'Microsoft.PowerShell_profile.ps1'
+
+            # Shared profile modules.
+            'profile/00-core.ps1'
+            'profile/01-environment.ps1'
+            'profile/02-editor.ps1'
+            'profile/03-aliases.ps1'
+            'profile/04-functions.ps1'
+            'profile/05-navigation.ps1'
+            'profile/06-git.ps1'
+            'profile/07-psreadline.ps1'
+            'profile/08-completions.ps1'
+            'profile/09-prompt.ps1'
+            'profile/10-docker.ps1'
+            'profile/11-zoxide.ps1'
+            'profile/12-fzf.ps1'
+            'profile/13-eza.ps1'
+            'profile/14-bat.ps1'
+            'profile/15-ripgrep.ps1'
+            'profile/16-delta.ps1'
+            'profile/17-help.ps1'
+
+            # Platform-specific extensions.
+            'profile.d/windows.ps1'
+            'profile.d/linux.ps1'
+            'profile.d/macos.ps1'
+        )
 
         $SetupFiles = @(
             Get-ChildItem `
@@ -146,56 +178,47 @@ function Invoke-PwshConfigBootstrap {
                 -ErrorAction Stop
         )
 
-        $ValidRoots = foreach ($SetupFile in $SetupFiles) {
+        $ValidRoots = [System.Collections.Generic.List[string]]::new()
+        $InvalidCandidates = [System.Collections.Generic.List[string]]::new()
+
+        foreach ($SetupFile in $SetupFiles) {
             $CandidateRoot = $SetupFile.Directory.FullName
-
-            $RequiredFiles = @(
-                'setup.ps1'
-                'setprofile.ps1'
-                'Microsoft.PowerShell_profile.ps1'
-                'profile\00-core.ps1'
-                'profile\01-environment.ps1'
-                'profile\02-editor.ps1'
-                'profile\03-aliases.ps1'
-                'profile\04-functions.ps1'
-                'profile\05-navigation.ps1'
-                'profile\06-git.ps1'
-                'profile\07-psreadline.ps1'
-                'profile\08-completions.ps1'
-                'profile\09-prompt.ps1'
-                'profile\10-docker.ps1'
-                'profile\11-help.ps1'
-            )
-
-            $AllFilesExist = $true
+            $MissingFiles = [System.Collections.Generic.List[string]]::new()
 
             foreach ($RelativePath in $RequiredFiles) {
+                # Forward slashes in the inventory are accepted by Join-Path
+                # on Windows and keep the repository paths platform-neutral.
                 $CandidateFile = Join-Path `
                     -Path $CandidateRoot `
                     -ChildPath $RelativePath
 
-                if (
-                    -not (
-                        Test-Path `
-                            -LiteralPath $CandidateFile `
-                            -PathType Leaf
-                    )
-                ) {
-                    $AllFilesExist = $false
-                    break
+                if (-not (Test-Path -LiteralPath $CandidateFile -PathType Leaf)) {
+                    [void]$MissingFiles.Add($RelativePath)
                 }
             }
 
-            if ($AllFilesExist) {
-                $CandidateRoot
+            if ($MissingFiles.Count -eq 0) {
+                [void]$ValidRoots.Add($CandidateRoot)
+            }
+            else {
+                [void]$InvalidCandidates.Add(
+                    '{0} (missing: {1})' -f
+                    $CandidateRoot,
+                    ($MissingFiles -join ', ')
+                )
             }
         }
 
-        $ValidRoots = @(
-            $ValidRoots | Select-Object -Unique
-        )
+        $UniqueRoots = @($ValidRoots | Select-Object -Unique)
 
-        if ($ValidRoots.Count -ne 1) {
+        if ($UniqueRoots.Count -ne 1) {
+            $CandidateDetails = if ($InvalidCandidates.Count -gt 0) {
+                $InvalidCandidates -join [Environment]::NewLine
+            }
+            else {
+                'No setup.ps1 file was found in the extracted archive.'
+            }
+
             throw @"
 Unable to identify a single valid pwsh-config project root
 inside the downloaded archive.
@@ -204,13 +227,19 @@ Expected project files:
   setup.ps1
   setprofile.ps1
   Microsoft.PowerShell_profile.ps1
-  profile\00-core.ps1 through profile\11-help.ps1
+  profile\00-core.ps1 through profile\17-help.ps1
+  profile.d\windows.ps1
+  profile.d\linux.ps1
+  profile.d\macos.ps1
 
-The downloaded archive may be incomplete or have an unexpected layout.
+Candidate details:
+$CandidateDetails
+
+The archive may be incomplete or the repository layout may have changed.
 "@
         }
 
-        return $ValidRoots[0]
+        return $UniqueRoots[0]
     }
 
     function Invoke-BootstrapProjectScript {
