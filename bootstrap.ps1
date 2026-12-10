@@ -51,7 +51,23 @@ function Invoke-PwshConfigBootstrap {
     )]
     param(
         [Parameter()]
-        [ValidatePattern('^[A-Za-z0-9._/-]+$')]
+        [ValidateScript({
+            $Valid = (
+                $_ -match '^[A-Za-z0-9][A-Za-z0-9._/-]*$' -and
+                $_ -notmatch '\.\.' -and
+                $_ -notmatch '//|@\{' -and
+                $_ -notmatch '(^|/)\.' -and
+                $_ -notmatch '(^|/)[^/]*\.lock($|/)' -and
+                $_ -notmatch '[/.]$' -and
+                $_ -notmatch '[\\:*?"<>|]'
+            )
+
+            if (-not $Valid) {
+                throw "Invalid GitHub branch name: $_"
+            }
+
+            $true
+        })]
         [string]$Branch = 'main',
 
         [Parameter()]
@@ -75,7 +91,7 @@ function Invoke-PwshConfigBootstrap {
         throw 'This bootstrap script supports Windows only.'
     }
 
-    if ($PSVersionTable.PSVersion.Major -lt 7) {
+    if ($PSVersionTable.PSVersion -lt [version]'7.0') {
         throw 'PowerShell 7.0 or later is required.'
     }
 
@@ -104,7 +120,7 @@ function Invoke-PwshConfigBootstrap {
         Write-Host 'PowerShell Profile Bootstrap - WhatIf' -ForegroundColor Cyan
         Write-Host ''
         Write-Host "Repository: $ProjectUrl"
-        Write-Host "Branch:    $Branch"
+        Write-Host "Branch:     $Branch"
         Write-Host ''
 
         if (-not $SkipDependencies) {
@@ -132,12 +148,15 @@ function Invoke-PwshConfigBootstrap {
             [string]$ExtractionDirectory
         )
 
-        if (-not (Test-Path -LiteralPath $ExtractionDirectory -PathType Container)) {
+        if (-not (
+            Test-Path -LiteralPath $ExtractionDirectory -PathType Container
+        )) {
             throw "Extraction directory not found: $ExtractionDirectory"
         }
 
-        # Keep this inventory synchronized with setprofile.ps1 and
-        # Microsoft.PowerShell_profile.ps1.
+        # Keep this inventory synchronized with setprofile.ps1
+        # and Microsoft.PowerShell_profile.ps1.
+
         $RequiredFiles = @(
             'setup.ps1'
             'setprofile.ps1'
@@ -155,12 +174,12 @@ function Invoke-PwshConfigBootstrap {
             'profile/08-completions.ps1'
             'profile/09-prompt.ps1'
             'profile/10-docker.ps1'
-            'profile/11-zoxide.ps1'
-            'profile/12-fzf.ps1'
-            'profile/13-eza.ps1'
-            'profile/14-bat.ps1'
-            'profile/15-ripgrep.ps1'
-            'profile/16-delta.ps1'
+            'profile/11-eza.ps1'
+            'profile/12-bat.ps1'
+            'profile/13-ripgrep.ps1'
+            'profile/14-delta.ps1'
+            'profile/15-fzf.ps1'
+            'profile/16-zoxide.ps1'
             'profile/17-help.ps1'
 
             # Platform-specific extensions.
@@ -186,13 +205,13 @@ function Invoke-PwshConfigBootstrap {
             $MissingFiles = [System.Collections.Generic.List[string]]::new()
 
             foreach ($RelativePath in $RequiredFiles) {
-                # Forward slashes in the inventory are accepted by Join-Path
-                # on Windows and keep the repository paths platform-neutral.
                 $CandidateFile = Join-Path `
                     -Path $CandidateRoot `
                     -ChildPath $RelativePath
 
-                if (-not (Test-Path -LiteralPath $CandidateFile -PathType Leaf)) {
+                if (-not (
+                    Test-Path -LiteralPath $CandidateFile -PathType Leaf
+                )) {
                     [void]$MissingFiles.Add($RelativePath)
                 }
             }
@@ -202,6 +221,7 @@ function Invoke-PwshConfigBootstrap {
             }
             else {
                 $MissingFileSummary = $MissingFiles -join ', '
+
                 [void]$InvalidCandidates.Add(
                     "$CandidateRoot (missing: $MissingFileSummary)"
                 )
@@ -241,27 +261,114 @@ The archive may be incomplete or the repository layout may have changed.
         return $UniqueRoots[0]
     }
 
+    function Test-PwshConfigArchive {
+        [CmdletBinding()]
+        param(
+            [Parameter(Mandatory)]
+            [ValidateNotNullOrEmpty()]
+            [string]$ArchivePath
+        )
+
+        if (-not (
+            Test-Path -LiteralPath $ArchivePath -PathType Leaf
+        )) {
+            throw "Archive not found: $ArchivePath"
+        }
+
+        $ArchiveItem = Get-Item -LiteralPath $ArchivePath -ErrorAction Stop
+
+        if ($ArchiveItem.Length -le 0) {
+            throw 'The downloaded project archive is empty.'
+        }
+
+        try {
+            Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop
+
+            $ZipArchive = [System.IO.Compression.ZipFile]::OpenRead(
+                $ArchivePath
+            )
+
+            try {
+                if ($ZipArchive.Entries.Count -eq 0) {
+                    throw 'The downloaded ZIP archive contains no entries.'
+                }
+
+                foreach ($Entry in $ZipArchive.Entries) {
+                    if ([string]::IsNullOrWhiteSpace($Entry.FullName)) {
+                        throw 'The archive contains an invalid entry name.'
+                    }
+
+                    if (
+                        $Entry.FullName.StartsWith('/') -or
+                        $Entry.FullName -match '(^|/)\.\.(/|$)' -or
+                        $Entry.FullName -match '^[A-Za-z]:'
+                    ) {
+                        throw "Unsafe archive entry detected: $($Entry.FullName)"
+                    }
+
+                    # Reading each entry validates its compressed data
+                    # and detects corrupt entries before extraction.
+                    if (-not [string]::IsNullOrEmpty($Entry.Name)) {
+                        $EntryStream = $null
+
+                        try {
+                            $EntryStream = $Entry.Open()
+                            $Buffer = [byte[]]::new(81920)
+
+                            while (
+                                $EntryStream.Read(
+                                    $Buffer,
+                                    0,
+                                    $Buffer.Length
+                                ) -gt 0
+                            ) {
+                                # Read the complete entry.
+                            }
+                        }
+                        finally {
+                            if ($null -ne $EntryStream) {
+                                $EntryStream.Dispose()
+                            }
+                        }
+                    }
+                }
+            }
+            finally {
+                $ZipArchive.Dispose()
+            }
+        }
+        catch {
+            throw "ZIP archive validation failed: $($_.Exception.Message)"
+        }
+
+        return $true
+    }
+
     function Invoke-BootstrapProjectScript {
         [CmdletBinding()]
         param(
             [Parameter(Mandatory)]
+            [ValidateNotNullOrEmpty()]
             [string]$ScriptPath,
 
             [Parameter(Mandatory)]
+            [ValidateNotNullOrEmpty()]
             [string]$Description
         )
 
-        if (-not (Test-Path -LiteralPath $ScriptPath -PathType Leaf)) {
+        if (-not (
+            Test-Path -LiteralPath $ScriptPath -PathType Leaf
+        )) {
             throw "Required script not found: $ScriptPath"
         }
 
-        # Prevent a stale LASTEXITCODE from causing a false failure.
         $PreviousLastExitCode = Get-Variable `
             -Name LASTEXITCODE `
             -Scope Global `
             -ErrorAction SilentlyContinue
 
         $HadPreviousLastExitCode = $null -ne $PreviousLastExitCode
+        $SavedLastExitCode = $null
 
         if ($HadPreviousLastExitCode) {
             $SavedLastExitCode = $PreviousLastExitCode.Value
@@ -277,7 +384,11 @@ The archive may be incomplete or the repository layout may have changed.
             }
 
             if ($global:LASTEXITCODE -ne 0) {
-                throw "$Description failed with exit code $global:LASTEXITCODE."
+                throw (
+                    '{0} failed with exit code {1}.' -f
+                    $Description,
+                    $global:LASTEXITCODE
+                )
             }
         }
         finally {
@@ -337,26 +448,23 @@ The archive may be incomplete or the repository layout may have changed.
         Invoke-WebRequest `
             -Uri $ArchiveUri `
             -OutFile $ArchivePath `
-            -MaximumRedirection 5
+            -MaximumRedirection 5 `
+            -ErrorAction Stop
 
-        if (
-            -not (Test-Path -LiteralPath $ArchivePath -PathType Leaf)
-        ) {
-            throw 'The project archive was not downloaded.'
-        }
+        Write-Host 'Validating downloaded archive...' -ForegroundColor Cyan
 
-        $ArchiveItem = Get-Item -LiteralPath $ArchivePath
+        Test-PwshConfigArchive -ArchivePath $ArchivePath |
+            Out-Null
 
-        if ($ArchiveItem.Length -le 0) {
-            throw 'The downloaded project archive is empty.'
-        }
+        Write-Host 'Archive validation passed.' -ForegroundColor Green
 
         Write-Host 'Extracting project archive...' -ForegroundColor Cyan
 
         Expand-Archive `
             -LiteralPath $ArchivePath `
             -DestinationPath $ExtractionDirectory `
-            -Force
+            -Force `
+            -ErrorAction Stop
 
         $ProjectRoot = Find-PwshConfigProjectRoot `
             -ExtractionDirectory $ExtractionDirectory
@@ -453,4 +561,4 @@ The archive may be incomplete or the repository layout may have changed.
 # 04. Execute Bootstrap
 # ============================================================
 
-Invoke-PwshConfigBootstrap
+Invoke-PwshConfigBootstrap @args

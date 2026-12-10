@@ -1,4 +1,3 @@
-
 #Requires -Version 7.0
 
 <#
@@ -17,364 +16,369 @@
     Command strings containing arguments are not supported.
 
     Environment changes apply only to the current PowerShell process.
+    No tools are installed, downloaded, or persistently configured.
+
+    Get-ProfileEditor is the public function consumed by other profile
+    modules, including Module 04.
+
+    Internal functions use module-specific names to reduce collisions.
+    Existing user-defined functions and commands are preserved.
 
 .NOTES
-    Load this module after 00-core.ps1 when core diagnostics are available.
+    Module:       02-editor
+    Version:      1.0
+    Requires:     PowerShell 7.0+
 
-    The module does not install, download, or modify editor applications.
+    Ownership marker:
+        pwsh-config:02-editor:v1
 
-    Public helper:
+    Public function:
         Get-ProfileEditor
 
-    Internal helpers:
-        Get-ProfileEditorCommand
-        Write-ProfileEditorDiagnostic
+    Internal functions:
+        __PwshConfig02_WriteEditorDiagnostic
+        __PwshConfig02_GetEditorCommand
 #>
 
-# ============================================================
-# Diagnostics
-# ============================================================
+& {
+    $OwnershipMarker = 'pwsh-config:02-editor:v1'
 
-function Write-ProfileEditorDiagnostic {
-    <#
-    .SYNOPSIS
-        Writes an editor diagnostic through the core diagnostic system.
+    # ------------------------------------------------------------------
+    # Function definitions
+    # ------------------------------------------------------------------
 
-    .DESCRIPTION
-        Uses Write-PwshConfigDiagnostic when available. Falls back to
-        standard PowerShell diagnostic streams when the core function
-        is unavailable.
-    #>
+    $FunctionDefinitions = @{
+        '__PwshConfig02_WriteEditorDiagnostic' = {
+            param(
+                [Parameter(Mandatory)]
+                [ValidateSet('Loaded', 'Skipped', 'Warning', 'Error', 'Info')]
+                [string]$Status,
 
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)]
-        [ValidateSet('Loaded', 'Skipped', 'Warning', 'Error', 'Info')]
-        [string]$Status,
-
-        [Parameter(Mandatory)]
-        [ValidateNotNullOrEmpty()]
-        [string]$Message
-    )
-
-    if (Get-Command -Name Write-PwshConfigDiagnostic `
-        -CommandType Function `
-        -ErrorAction SilentlyContinue) {
-
-        try {
-            $null = Write-PwshConfigDiagnostic `
-                -Module '02-editor' `
-                -Status $Status `
-                -Message $Message
-
-            return
-        }
-        catch {
-            Write-Verbose (
-                'The core diagnostic function could not record an ' +
-                "editor diagnostic: $($_.Exception.Message)"
-            )
-        }
-    }
-
-    switch ($Status) {
-        { $_ -in 'Warning', 'Error' } {
-            Write-Warning -Message $Message -WarningAction Continue
-        }
-
-        default {
-            Write-Verbose -Message $Message
-        }
-    }
-}
-
-# ============================================================
-# Editor Detection
-# ============================================================
-
-function Get-ProfileEditorCommand {
-    <#
-    .SYNOPSIS
-        Resolves an available editor application.
-
-    .DESCRIPTION
-        Resolves an executable name or an existing executable path.
-
-        Paths containing spaces are accepted when they identify an
-        existing file.
-
-        Matching surrounding single or double quotes are removed.
-
-        Command strings containing arguments are rejected. For example,
-        "code --wait" is not accepted as an executable name.
-
-    .PARAMETER Name
-        Executable name or path.
-
-    .OUTPUTS
-        System.Management.Automation.ApplicationInfo
-
-    .EXAMPLE
-        Get-ProfileEditorCommand -Name 'nvim'
-
-    .EXAMPLE
-        Get-ProfileEditorCommand -Name '"C:\Program Files\Neovim\bin\nvim.exe"'
-    #>
-
-    [CmdletBinding()]
-    [OutputType([System.Management.Automation.ApplicationInfo])]
-    param(
-        [Parameter(Mandatory)]
-        [ValidateNotNullOrEmpty()]
-        [string]$Name
-    )
-
-    $CommandName = $Name.Trim()
-
-    if ([string]::IsNullOrWhiteSpace($CommandName)) {
-        return
-    }
-
-    # Remove matching surrounding quotes.
-    if ($CommandName.Length -ge 2) {
-        $StartsWithDoubleQuote = $CommandName.StartsWith('"')
-        $EndsWithDoubleQuote = $CommandName.EndsWith('"')
-
-        $StartsWithSingleQuote = $CommandName.StartsWith("'")
-        $EndsWithSingleQuote = $CommandName.EndsWith("'")
-
-        if (
-            ($StartsWithDoubleQuote -and $EndsWithDoubleQuote) -or
-            ($StartsWithSingleQuote -and $EndsWithSingleQuote)
-        ) {
-            $CommandName = $CommandName.Substring(
-                1,
-                $CommandName.Length - 2
-            ).Trim()
-        }
-        elseif (
-            $StartsWithDoubleQuote -or
-            $EndsWithDoubleQuote -or
-            $StartsWithSingleQuote -or
-            $EndsWithSingleQuote
-        ) {
-            Write-Verbose (
-                "Editor setting contains unmatched quotes: $Name"
+                [Parameter(Mandatory)]
+                [ValidateNotNullOrEmpty()]
+                [string]$Message
             )
 
-            return
+            if ($false) {
+                'pwsh-config:02-editor:v1'
+            }
+
+            if (Get-Command -Name Write-PwshConfigDiagnostic `
+                    -CommandType Function -ErrorAction SilentlyContinue) {
+                try {
+                    Write-PwshConfigDiagnostic `
+                        -Module '02-editor' `
+                        -Status $Status `
+                        -Message $Message
+
+                    return
+                }
+                catch {
+                    # Use the local fallback if the core diagnostic
+                    # function is unavailable or rejects the arguments.
+                }
+            }
+
+            switch ($Status) {
+                'Warning' {
+                    Write-Warning -Message $Message
+                }
+
+                'Error' {
+                    Write-Error -Message $Message -ErrorAction Continue
+                }
+
+                default {
+                    Write-Verbose -Message "[$Status] $Message"
+                }
+            }
+        }
+
+        '__PwshConfig02_GetEditorCommand' = {
+            param(
+                [Parameter(Mandatory)]
+                [ValidateNotNullOrEmpty()]
+                [string]$Name
+            )
+
+            if ($false) {
+                'pwsh-config:02-editor:v1'
+            }
+
+            $CommandName = $Name.Trim()
+
+            if ([string]::IsNullOrWhiteSpace($CommandName)) {
+                return
+            }
+
+            # Remove matching surrounding quotes.
+            if ($CommandName.Length -ge 2) {
+                $FirstCharacter = $CommandName[0]
+                $LastCharacter = $CommandName[$CommandName.Length - 1]
+
+                if (
+                    ($FirstCharacter -eq '"' -and $LastCharacter -eq '"') -or
+                    ($FirstCharacter -eq "'" -and $LastCharacter -eq "'")
+                ) {
+                    $CommandName = $CommandName.Substring(
+                        1,
+                        $CommandName.Length - 2
+                    ).Trim()
+                }
+                elseif (
+                    $FirstCharacter -eq '"' -or
+                    $FirstCharacter -eq "'" -or
+                    $LastCharacter -eq '"' -or
+                    $LastCharacter -eq "'"
+                ) {
+                    return
+                }
+            }
+
+            if ([string]::IsNullOrWhiteSpace($CommandName)) {
+                return
+            }
+
+            # A value containing whitespace must be an existing file.
+            # This prevents command strings containing arguments from
+            # being interpreted as executable names.
+            if ($CommandName -match '\s') {
+                if (-not (
+                    Test-Path -LiteralPath $CommandName -PathType Leaf `
+                        -ErrorAction SilentlyContinue
+                )) {
+                    return
+                }
+            }
+
+            Get-Command -Name $CommandName `
+                -CommandType Application `
+                -ErrorAction SilentlyContinue |
+                Select-Object -First 1
+        }
+
+        'Get-ProfileEditor' = {
+            if ($false) {
+                'pwsh-config:02-editor:v1'
+            }
+
+            if ([string]::IsNullOrWhiteSpace($env:EDITOR)) {
+                return
+            }
+
+            __PwshConfig02_GetEditorCommand -Name $env:EDITOR
         }
     }
 
-    if ([string]::IsNullOrWhiteSpace($CommandName)) {
-        return
-    }
+    # ------------------------------------------------------------------
+    # Register module functions safely
+    # ------------------------------------------------------------------
 
-    # Reject command strings containing arguments.
-    #
-    # An executable path containing whitespace is accepted only when
-    # it identifies an existing file.
-    if ($CommandName -match '\s') {
-        $PathExists = Test-Path `
-            -LiteralPath $CommandName `
-            -PathType Leaf `
+    $RegistrationResults = @{}
+
+    foreach ($Entry in $FunctionDefinitions.GetEnumerator()) {
+        $FunctionName = $Entry.Key
+        $FunctionBody = $Entry.Value
+
+        $ExistingCommand = Get-Command -Name $FunctionName `
             -ErrorAction SilentlyContinue
 
-        if (-not $PathExists) {
-            Write-Verbose (
-                'Editor setting contains arguments or does not identify ' +
-                "an existing executable path: $Name"
+        $CanRegister = $false
+
+        if (-not $ExistingCommand) {
+            $CanRegister = $true
+        }
+        elseif ($ExistingCommand.CommandType -eq 'Function') {
+            $ExistingDefinition = $ExistingCommand.ScriptBlock.ToString()
+
+            if ($ExistingDefinition.Contains($OwnershipMarker)) {
+                $CanRegister = $true
+            }
+        }
+
+        if (-not $CanRegister) {
+            $RegistrationResults[$FunctionName] = $false
+
+            if ($FunctionName -eq 'Get-ProfileEditor') {
+                __PwshConfig02_WriteEditorDiagnostic `
+                    -Status Warning `
+                    -Message (
+                        "The existing '$FunctionName' command is not " +
+                        'owned by pwsh-config. It was preserved.'
+                    )
+            }
+            else {
+                Write-Warning (
+                    "The internal editor function '$FunctionName' " +
+                    'is already defined by another command. It was preserved.'
+                )
+            }
+
+            continue
+        }
+
+        try {
+            Set-Item -Path "Function:\global:$FunctionName" `
+                -Value $FunctionBody `
+                -Force `
+                -ErrorAction Stop
+
+            $RegistrationResults[$FunctionName] = $true
+        }
+        catch {
+            $RegistrationResults[$FunctionName] = $false
+
+            Write-Warning (
+                "Could not register '$FunctionName': $($_.Exception.Message)"
+            )
+        }
+    }
+
+    # ------------------------------------------------------------------
+    # Verify required internal functions
+    # ------------------------------------------------------------------
+
+    $RequiredInternalFunctions = @(
+        '__PwshConfig02_WriteEditorDiagnostic'
+        '__PwshConfig02_GetEditorCommand'
+    )
+
+    foreach ($FunctionName in $RequiredInternalFunctions) {
+        if (-not $RegistrationResults[$FunctionName]) {
+            Write-Warning (
+                "Editor configuration was skipped because the internal " +
+                "function '$FunctionName' could not be registered."
             )
 
             return
         }
     }
 
-    # Resolve applications only. Functions, aliases, cmdlets, and
-    # scripts are not accepted as editor executables.
-    $ResolvedCommand = Get-Command `
-        -Name $CommandName `
-        -CommandType Application `
-        -ErrorAction SilentlyContinue |
-        Select-Object -First 1
+    # ------------------------------------------------------------------
+    # Editor detection
+    # ------------------------------------------------------------------
 
-    if ($null -eq $ResolvedCommand) {
-        return
-    }
+    $EditorValue = [string]$env:EDITOR
+    $VisualValue = [string]$env:VISUAL
 
-    return $ResolvedCommand
-}
+    $EditorCommand = $null
+    $VisualCommand = $null
 
-# ============================================================
-# Editor Selection
-# ============================================================
+    if (-not [string]::IsNullOrWhiteSpace($EditorValue)) {
+        $EditorCommand = __PwshConfig02_GetEditorCommand `
+            -Name $EditorValue
 
-$script:PwshProfileEditorCommand = $null
-$script:PwshProfileEditorSetting = $null
-$script:PwshProfileEditorSettingSource = $null
-$script:PwshDefaultEditor = $null
-
-$EditorIsValid = $false
-$VisualIsValid = $false
-
-# ------------------------------------------------------------
-# 1. Resolve EDITOR
-# ------------------------------------------------------------
-
-if (-not [string]::IsNullOrWhiteSpace($env:EDITOR)) {
-    $ResolvedEditor = Get-ProfileEditorCommand -Name $env:EDITOR
-
-    if ($null -ne $ResolvedEditor) {
-        $EditorIsValid = $true
-
-        $script:PwshProfileEditorCommand = $ResolvedEditor
-        $script:PwshProfileEditorSetting = $env:EDITOR
-        $script:PwshProfileEditorSettingSource = 'EDITOR'
-    }
-    else {
-        Write-ProfileEditorDiagnostic `
-            -Status Warning `
-            -Message (
-                "EDITOR does not resolve to an available application: " +
-                $env:EDITOR
-            )
-    }
-}
-
-# ------------------------------------------------------------
-# 2. Resolve VISUAL
-# ------------------------------------------------------------
-
-if (-not [string]::IsNullOrWhiteSpace($env:VISUAL)) {
-    $ResolvedVisual = Get-ProfileEditorCommand -Name $env:VISUAL
-
-    if ($null -ne $ResolvedVisual) {
-        $VisualIsValid = $true
-
-        # EDITOR takes precedence when both settings are valid.
-        if ($null -eq $script:PwshProfileEditorCommand) {
-            $script:PwshProfileEditorCommand = $ResolvedVisual
-            $script:PwshProfileEditorSetting = $env:VISUAL
-            $script:PwshProfileEditorSettingSource = 'VISUAL'
+        if (-not $EditorCommand) {
+            __PwshConfig02_WriteEditorDiagnostic `
+                -Status Warning `
+                -Message "EDITOR does not resolve to an available application: $EditorValue"
         }
     }
-    else {
-        Write-ProfileEditorDiagnostic `
-            -Status Warning `
-            -Message (
-                "VISUAL does not resolve to an available application: " +
-                $env:VISUAL
-            )
-    }
-}
 
-# ------------------------------------------------------------
-# 3. Detect an available fallback editor
-# ------------------------------------------------------------
+    if (-not [string]::IsNullOrWhiteSpace($VisualValue)) {
+        $VisualCommand = __PwshConfig02_GetEditorCommand `
+            -Name $VisualValue
 
-if ($null -eq $script:PwshProfileEditorCommand) {
-    $EditorCandidates = @(
-        'nvim'
-        'vim'
-        'hx'
-        'micro'
-        'nano'
-        'vi'
-        'emacs'
-        'code'
-        'code-insiders'
-        'codium'
-        'subl'
-    )
-
-    if ($IsWindows) {
-        $EditorCandidates += @(
-            'notepad++.exe'
-            'notepad.exe'
-        )
-    }
-
-    foreach ($Candidate in $EditorCandidates) {
-        $ResolvedEditor = Get-ProfileEditorCommand -Name $Candidate
-
-        if ($null -ne $ResolvedEditor) {
-            $script:PwshProfileEditorCommand = $ResolvedEditor
-            $script:PwshProfileEditorSetting = $Candidate
-            $script:PwshProfileEditorSettingSource = 'Fallback'
-
-            break
+        if (-not $VisualCommand) {
+            __PwshConfig02_WriteEditorDiagnostic `
+                -Status Warning `
+                -Message "VISUAL does not resolve to an available application: $VisualValue"
         }
     }
-}
 
-# ============================================================
-# Environment Configuration
-# ============================================================
+    $SelectedEditor = $null
+    $SelectedSetting = $null
+    $SelectionSource = $null
 
-if ($null -ne $script:PwshProfileEditorCommand) {
-    $SelectedEditor = $script:PwshProfileEditorSetting
+    # A valid EDITOR takes precedence over a valid VISUAL.
+    if ($EditorCommand) {
+        $SelectedEditor = $EditorCommand
+        $SelectedSetting = $EditorValue
+        $SelectionSource = 'EDITOR'
 
-    # Set EDITOR only when its existing value is unavailable.
-    if (-not $EditorIsValid) {
-        $env:EDITOR = $SelectedEditor
+        # Preserve the valid EDITOR setting. Repair VISUAL only when
+        # its current value is unavailable.
+        if (-not $VisualCommand) {
+            $env:VISUAL = $EditorValue
+        }
     }
+    elseif ($VisualCommand) {
+        # A valid VISUAL is used when EDITOR is unavailable.
+        $SelectedEditor = $VisualCommand
+        $SelectedSetting = $VisualValue
+        $SelectionSource = 'VISUAL'
 
-    # Set VISUAL only when its existing value is unavailable.
-    if (-not $VisualIsValid) {
-        $env:VISUAL = $SelectedEditor
+        $env:EDITOR = $VisualValue
     }
-
-    $script:PwshDefaultEditor = $SelectedEditor
-
-    Write-ProfileEditorDiagnostic `
-        -Status Loaded `
-        -Message (
-            'Default editor resolved to {0} using {1}.' -f
-            $SelectedEditor,
-            $script:PwshProfileEditorSettingSource
+    else {
+        # Neither setting resolves. Detect an available fallback.
+        $FallbackEditors = @(
+            'nvim'
+            'vim'
+            'hx'
+            'micro'
+            'nano'
+            'vi'
+            'emacs'
+            'code'
+            'code-insiders'
+            'codium'
+            'subl'
         )
-}
-else {
-    Write-ProfileEditorDiagnostic `
-        -Status Skipped `
-        -Message (
-            'No supported editor application was found. ' +
-            'EDITOR and VISUAL were left unchanged.'
-        )
-}
 
-# ============================================================
-# Public Helper
-# ============================================================
+        if ($IsWindows) {
+            $FallbackEditors += @(
+                'notepad++.exe'
+                'notepad.exe'
+            )
+        }
 
-function Get-ProfileEditor {
-    <#
-    .SYNOPSIS
-        Returns the configured profile editor application.
+        foreach ($Candidate in $FallbackEditors) {
+            $ResolvedEditor = __PwshConfig02_GetEditorCommand `
+                -Name $Candidate
 
-    .DESCRIPTION
-        Resolves the current EDITOR environment variable and returns
-        its application command information.
+            if ($ResolvedEditor) {
+                $SelectedEditor = $ResolvedEditor
+                $SelectedSetting = $Candidate
+                $SelectionSource = 'Fallback'
+                break
+            }
+        }
 
-        Returns nothing when EDITOR is empty or unavailable.
-
-    .OUTPUTS
-        System.Management.Automation.ApplicationInfo
-
-    .EXAMPLE
-        Get-ProfileEditor
-
-    .EXAMPLE
-        (Get-ProfileEditor).Source
-    #>
-
-    [CmdletBinding()]
-    [OutputType([System.Management.Automation.ApplicationInfo])]
-    param()
-
-    if ([string]::IsNullOrWhiteSpace($env:EDITOR)) {
-        return
+        if ($SelectedEditor) {
+            $env:EDITOR = $SelectedSetting
+            $env:VISUAL = $SelectedSetting
+        }
     }
 
-    return Get-ProfileEditorCommand -Name $env:EDITOR
+    # ------------------------------------------------------------------
+    # Report the result
+    # ------------------------------------------------------------------
+
+    if ($SelectedEditor) {
+        $EditorPath = $SelectedEditor.Source
+
+        __PwshConfig02_WriteEditorDiagnostic `
+            -Status Loaded `
+            -Message (
+                "Editor resolved to '$EditorPath' using $SelectionSource."
+            )
+    }
+    else {
+        __PwshConfig02_WriteEditorDiagnostic `
+            -Status Skipped `
+            -Message (
+                'No supported editor was found. Existing EDITOR and ' +
+                'VISUAL environment settings were left unchanged.'
+            )
+    }
+
+    if (-not $RegistrationResults['Get-ProfileEditor']) {
+        __PwshConfig02_WriteEditorDiagnostic `
+            -Status Warning `
+            -Message (
+                'Get-ProfileEditor was not registered because an existing ' +
+                'command owns that name.'
+            )
+    }
 }

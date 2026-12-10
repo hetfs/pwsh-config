@@ -1,21 +1,21 @@
 #Requires -Version 7.0
+#Requires -PSEdition Core
 
 <#
 .SYNOPSIS
     Installs, configures, and optionally reinstalls Fastfetch using WinGet.
 
 .DESCRIPTION
-    Idempotent Fastfetch installation workflow for Windows, driven exclusively
-    by WinGet.
+    Windows-only, idempotent Fastfetch installation workflow.
 
     Responsibilities:
-      - Verify that WinGet is available.
+      - Verify that WinGet is available when installation is required.
       - Install Fastfetch when it is missing.
       - Optionally uninstall and reinstall Fastfetch.
-      - Replace the existing Fastfetch configuration.
+      - Deploy the repository Fastfetch configuration.
       - Back up existing configuration before replacement.
       - Verify configuration deployment using SHA-256.
-      - Preserve unrelated files in the Fastfetch configuration directory.
+      - Preserve unrelated files in the configuration directory.
 
     Configuration source:
       config/fastfetch/config.jsonc
@@ -40,31 +40,21 @@
 .EXAMPLE
     ./scripts/install-fastfetch.ps1
 
-    Installs Fastfetch if missing and deploys the managed configuration.
-
 .EXAMPLE
     ./scripts/install-fastfetch.ps1 -Reinstall
-
-    Reinstalls Fastfetch and replaces its configuration.
 
 .EXAMPLE
     ./scripts/install-fastfetch.ps1 -SkipInstall
 
-    Replaces the configuration without installing Fastfetch.
-
 .EXAMPLE
     ./scripts/install-fastfetch.ps1 -SkipConfigure
-
-    Installs Fastfetch without changing user configuration.
 
 .EXAMPLE
     ./scripts/install-fastfetch.ps1 -WhatIf
 
-    Previews operations without making changes.
-
 .NOTES
-    Requires PowerShell 7.0 or newer.
-    Requires WinGet (App Installer) to be present.
+    Requires Windows and PowerShell 7.0 or newer.
+    Requires WinGet (App Installer) when installation is required.
 
     Repository:
       https://github.com/hetfs/pwsh-config
@@ -92,11 +82,23 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 # ---------------------------------------------------------------------------
+# Platform validation
+# ---------------------------------------------------------------------------
+
+if (-not $IsWindows) {
+    throw 'This script supports Windows only.'
+}
+
+if ($SkipInstall -and $Reinstall) {
+    throw 'The -SkipInstall and -Reinstall parameters cannot be used together.'
+}
+
+# ---------------------------------------------------------------------------
 # Script metadata
 # ---------------------------------------------------------------------------
 
-$script:ToolName         = 'Fastfetch'
-$script:RepositoryRoot   = Split-Path $PSScriptRoot -Parent
+$script:ToolName = 'Fastfetch'
+$script:RepositoryRoot = Split-Path $PSScriptRoot -Parent
 $script:FastfetchPackage = 'Fastfetch-cli.Fastfetch'
 
 $script:DefaultConfigPath = Join-Path `
@@ -191,19 +193,8 @@ function Invoke-NativeCommand {
 }
 
 # ---------------------------------------------------------------------------
-# Platform / WinGet validation
+# WinGet validation
 # ---------------------------------------------------------------------------
-
-function Get-PlatformName {
-    [CmdletBinding()]
-    param()
-
-    if ($IsWindows) { return 'Windows' }
-    if ($IsMacOS)   { return 'macOS'   }
-    if ($IsLinux)   { return 'Linux'   }
-
-    throw 'Unsupported operating system.'
-}
 
 function Assert-WinGetAvailable {
     [CmdletBinding()]
@@ -233,19 +224,19 @@ function Get-WinGetArguments {
 
     if ($Operation -eq 'Install') {
         return @(
-            'install'
-            '--id' $Id
-            '--exact'
-            '--accept-package-agreements'
-            '--accept-source-agreements'
+            'install',
+            '--id', $Id,
+            '--exact',
+            '--accept-package-agreements',
+            '--accept-source-agreements',
             '--disable-interactivity'
         )
     }
 
     return @(
-        'uninstall'
-        '--id' $Id
-        '--exact'
+        'uninstall',
+        '--id', $Id,
+        '--exact',
         '--disable-interactivity'
     )
 }
@@ -310,22 +301,27 @@ function Install-Fastfetch {
         return 'InstallSkipped'
     }
 
-    Write-InstallMessage -Message 'Installing Fastfetch using winget...'
+    Write-InstallMessage -Message 'Installing Fastfetch using WinGet...'
 
     Invoke-WinGet -Operation Install
 
-    # WinGet may place the shim on PATH asynchronously — give it a moment.
+    # Allow time for the installed executable to become available.
     $Installed = $null
+
     for ($Attempt = 0; $Attempt -lt 10; $Attempt++) {
         $Installed = Get-Application -Name 'fastfetch'
-        if ($Installed) { break }
+
+        if ($Installed) {
+            break
+        }
+
         Start-Sleep -Milliseconds 500
     }
 
     if (-not $Installed) {
         throw (
-            'The package manager completed, but Fastfetch is not available ' +
-            'in PATH. Restart the terminal and verify the installation.'
+            'WinGet completed, but Fastfetch is not available in PATH. ' +
+            'Restart the terminal and verify the installation.'
         )
     }
 
@@ -373,10 +369,19 @@ function Backup-FastfetchConfiguration {
         [string]$Path
     )
 
-    $Timestamp  = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
+    $Timestamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
     $BackupPath = "$Path.backup-$Timestamp"
+    $Suffix = 1
 
-    Copy-Item -LiteralPath $Path -Destination $BackupPath -ErrorAction Stop
+    while (Test-Path -LiteralPath $BackupPath) {
+        $BackupPath = "$Path.backup-$Timestamp-$Suffix"
+        $Suffix++
+    }
+
+    Copy-Item `
+        -LiteralPath $Path `
+        -Destination $BackupPath `
+        -ErrorAction Stop
 
     $OriginalHash = (Get-FileHash `
         -LiteralPath $Path `
@@ -405,12 +410,12 @@ function Set-FastfetchConfiguration {
     [CmdletBinding()]
     param()
 
-    $Source      = Get-ConfigurationSource
+    $Source = Get-ConfigurationSource
     $Destination = $script:ConfigDestination
 
     if (Test-Path -LiteralPath $Destination -PathType Container) {
         throw (
-            "Configuration destination is a directory, not a file: " +
+            'Configuration destination is a directory, not a file: ' +
             $Destination
         )
     }
@@ -520,8 +525,9 @@ function Get-FastfetchVersion {
     }
 
     $Output = & $Application.Source --version 2>&1
+    $ExitCode = $LASTEXITCODE
 
-    if ($LASTEXITCODE -ne 0) {
+    if ($null -eq $ExitCode -or $ExitCode -ne 0) {
         return 'Unable to determine version'
     }
 
@@ -532,14 +538,13 @@ function Get-FastfetchVersion {
 # Main execution
 # ---------------------------------------------------------------------------
 
-$InstallationStatus  = 'Skipped'
+$InstallationStatus = 'Skipped'
 $ConfigurationStatus = 'Skipped'
 
 try {
     Write-Host ''
 
-    Write-InstallMessage `
-        -Message "Starting setup on $(Get-PlatformName)."
+    Write-InstallMessage -Message 'Starting setup on Windows.'
 
     if (-not $SkipInstall) {
         $InstallationStatus = Install-Fastfetch
@@ -550,18 +555,18 @@ try {
     }
 
     $Application = Get-Application -Name 'fastfetch'
-    $Version     = Get-FastfetchVersion
+    $Version = Get-FastfetchVersion
 
     Write-Host ''
 
     Write-InstallMessage -Message 'Setup summary'
 
     $Result = [PSCustomObject]@{
-        Platform            = Get-PlatformName
-        Installation        = $InstallationStatus
-        Configuration       = $ConfigurationStatus
-        FastfetchAvailable  = [bool]$Application
-        Version             = $Version
+        Platform = 'Windows'
+        Installation = $InstallationStatus
+        Configuration = $ConfigurationStatus
+        FastfetchAvailable = [bool]$Application
+        Version = $Version
         ConfigurationSource = if ($SkipConfigure) {
             $null
         }
@@ -585,9 +590,11 @@ try {
     }
 }
 catch {
-    Write-InstallMessage -Message $_.Exception.Message -Level Error
+    Write-InstallMessage `
+        -Message $_.Exception.Message `
+        -Level Error
 
-    Write-Verbose ($_.ScriptStackTrace)
+    Write-Verbose $_.ScriptStackTrace
 
     exit 1
 }

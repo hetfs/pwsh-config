@@ -1,4 +1,3 @@
-
 #Requires -Version 7.0
 
 <#
@@ -13,6 +12,7 @@
     Design principles:
       - Keep this module shared across Windows, Linux, and macOS.
       - Preserve existing PowerShell commands and aliases.
+      - Replace only functions owned by this module when re-sourcing.
       - Avoid automatic installation, updates, and maintenance.
       - Require explicit invocation for network operations.
       - Protect existing files from accidental overwrites.
@@ -29,171 +29,290 @@
 # Do not enable strict mode in a dot-sourced interactive profile module.
 
 # ============================================================
-# Diagnostics
+# Module identity and diagnostics
 # ============================================================
 
-function Write-ProfileFunctionsDiagnostic {
-    <#
-    .SYNOPSIS
-        Writes a diagnostic message for this profile module.
+$Module04Marker = 'pwsh-config:04-functions:v3'
+$DiagnosticFunctionName = '__PwshConfig04V3_WriteDiagnostic'
 
-    .DESCRIPTION
-        Delegates to the shared diagnostic function when available.
-        Provides a fallback for isolated module loading and testing.
-    #>
+$ExistingDiagnostic = Get-Command `
+    -Name $DiagnosticFunctionName `
+    -ErrorAction SilentlyContinue
 
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)]
-        [ValidateSet('Loaded', 'Skipped', 'Warning', 'Error', 'Info')]
-        [string]$Status,
+$CanRegisterDiagnostic = $null -eq $ExistingDiagnostic
 
-        [Parameter(Mandatory)]
-        [ValidateNotNullOrEmpty()]
-        [string]$Message
+if (
+    $null -ne $ExistingDiagnostic -and
+    $ExistingDiagnostic.CommandType -eq [System.Management.Automation.CommandTypes]::Function
+) {
+    $CanRegisterDiagnostic = $ExistingDiagnostic.ScriptBlock.ToString().Contains(
+        $Module04Marker
     )
+}
 
-    $DiagnosticCommand = Get-Command `
-        -Name Write-PwshConfigDiagnostic `
-        -CommandType Function `
-        -ErrorAction SilentlyContinue
+if ($CanRegisterDiagnostic) {
+    function __PwshConfig04V3_WriteDiagnostic {
+        param(
+            [Parameter(Mandatory)]
+            [ValidateSet('Loaded', 'Skipped', 'Warning', 'Error', 'Info')]
+            [string]$Status,
 
-    if ($null -ne $DiagnosticCommand) {
-        Write-PwshConfigDiagnostic `
-            -Module '04-functions.ps1' `
+            [Parameter(Mandatory)]
+            [ValidateNotNullOrEmpty()]
+            [string]$Message
+        )
+
+        if ($false) {
+            'pwsh-config:04-functions:v3'
+        }
+
+        $DiagnosticCommand = Get-Command `
+            -Name Write-PwshConfigDiagnostic `
+            -CommandType Function `
+            -ErrorAction SilentlyContinue
+
+        if ($null -ne $DiagnosticCommand) {
+            Write-PwshConfigDiagnostic `
+                -Module '04-functions.ps1' `
+                -Status $Status `
+                -Message $Message
+
+            return
+        }
+
+        switch ($Status) {
+            'Error' {
+                Write-Error $Message -ErrorAction Continue
+            }
+
+            'Warning' {
+                Write-Warning $Message -WarningAction Continue
+            }
+
+            default {
+                Write-Verbose $Message
+            }
+        }
+    }
+}
+else {
+    Write-Warning (
+        "Module 04 could not register its internal diagnostic helper because " +
+        "the name '$DiagnosticFunctionName' is already in use."
+    )
+}
+
+# Retain the existing diagnostic function name for compatibility.
+$ExistingCommand = Get-Command `
+    -Name Write-ProfileFunctionsDiagnostic `
+    -ErrorAction SilentlyContinue
+
+$CanRegisterFunction = $null -eq $ExistingCommand
+
+if (
+    $null -ne $ExistingCommand -and
+    $ExistingCommand.CommandType -eq [System.Management.Automation.CommandTypes]::Function
+) {
+    $CanRegisterFunction = $ExistingCommand.ScriptBlock.ToString().Contains(
+        $Module04Marker
+    )
+}
+
+if ($CanRegisterFunction) {
+    function Write-ProfileFunctionsDiagnostic {
+        <#
+        .SYNOPSIS
+            Writes a diagnostic message for Module 04.
+        #>
+
+        [CmdletBinding()]
+        param(
+            [Parameter(Mandatory)]
+            [ValidateSet('Loaded', 'Skipped', 'Warning', 'Error', 'Info')]
+            [string]$Status,
+
+            [Parameter(Mandatory)]
+            [ValidateNotNullOrEmpty()]
+            [string]$Message
+        )
+
+        if ($false) {
+            'pwsh-config:04-functions:v3'
+        }
+
+        __PwshConfig04V3_WriteDiagnostic `
             -Status $Status `
             -Message $Message
-
-        return
     }
-
-    switch ($Status) {
-        'Error' {
-            Write-Error $Message -ErrorAction Continue
-        }
-
-        'Warning' {
-            Write-Warning $Message -WarningAction Continue
-        }
-
-        default {
-            Write-Verbose $Message
-        }
-    }
+}
+else {
+    __PwshConfig04V3_WriteDiagnostic `
+        -Status Warning `
+        -Message 'Preserving the existing Write-ProfileFunctionsDiagnostic command.'
 }
 
 # ============================================================
 # Profile Management
 # ============================================================
 
-function Edit-Profile {
-    <#
-    .SYNOPSIS
-        Opens the main PowerShell profile configuration.
+$ExistingCommand = Get-Command `
+    -Name Edit-Profile `
+    -ErrorAction SilentlyContinue
 
-    .DESCRIPTION
-        Uses Get-ProfileEditor from 02-editor.ps1 to resolve the
-        configured editor. Does not implement a separate editor
-        discovery or fallback mechanism.
+$CanRegisterFunction = $null -eq $ExistingCommand
 
-    .OUTPUTS
-        System.Object
+if (
+    $null -ne $ExistingCommand -and
+    $ExistingCommand.CommandType -eq [System.Management.Automation.CommandTypes]::Function
+) {
+    $CanRegisterFunction = $ExistingCommand.ScriptBlock.ToString().Contains(
+        $Module04Marker
+    )
+}
 
-    .EXAMPLE
-        Edit-Profile
-    #>
+if ($CanRegisterFunction) {
+    function Edit-Profile {
+        <#
+        .SYNOPSIS
+            Opens the managed PowerShell profile.
 
-    [CmdletBinding()]
-    param()
+        .DESCRIPTION
+            Uses Get-ProfileEditor from 02-editor.ps1 to resolve the
+            configured editor. Does not implement separate editor
+            discovery or fallback behavior.
 
-    $ProfilePath = [string]$PROFILE
+        .EXAMPLE
+            Edit-Profile
+        #>
 
-    if (Get-Command -Name Get-ProfilePath -CommandType Function -ErrorAction SilentlyContinue) {
-        try {
-            $ResolvedProfilePath = Get-ProfilePath `
-                -RelativePath 'Microsoft.PowerShell_profile.ps1'
+        [CmdletBinding()]
+        param()
 
-            if (-not [string]::IsNullOrWhiteSpace([string]$ResolvedProfilePath)) {
-                $ProfilePath = [string]$ResolvedProfilePath
+        if ($false) {
+            'pwsh-config:04-functions:v3'
+        }
+
+        $ProfilePath = [string]$PROFILE
+
+        $ProfilePathResolver = Get-Command `
+            -Name Get-ProfilePath `
+            -CommandType Function `
+            -ErrorAction SilentlyContinue
+
+        if ($null -ne $ProfilePathResolver) {
+            try {
+                $ResolvedProfilePath = Get-ProfilePath `
+                    -RelativePath 'Microsoft.PowerShell_profile.ps1'
+
+                if (
+                    -not [string]::IsNullOrWhiteSpace(
+                        [string]$ResolvedProfilePath
+                    )
+                ) {
+                    $ProfilePath = [string]$ResolvedProfilePath
+                }
+            }
+            catch {
+                __PwshConfig04V3_WriteDiagnostic `
+                    -Status Warning `
+                    -Message (
+                        'Could not resolve the managed profile path. ' +
+                        "Using the active profile path instead. $($_.Exception.Message)"
+                    )
             }
         }
-        catch {
-            Write-ProfileFunctionsDiagnostic `
-                -Status Warning `
-                -Message (
-                    'Could not resolve the managed profile path. ' +
-                    "Using the active profile path instead. $($_.Exception.Message)"
-                )
+
+        if ([string]::IsNullOrWhiteSpace($ProfilePath)) {
+            throw 'The active PowerShell profile path is unavailable.'
         }
-    }
 
-    if ([string]::IsNullOrWhiteSpace($ProfilePath)) {
-        throw 'The active PowerShell profile path is unavailable.'
-    }
+        if (-not (Test-Path -LiteralPath $ProfilePath -PathType Leaf)) {
+            throw "Profile entry point was not found: $ProfilePath"
+        }
 
-    if (-not (Test-Path -LiteralPath $ProfilePath -PathType Leaf)) {
-        throw "Profile entry point was not found: $ProfilePath"
-    }
+        $EditorResolver = Get-Command `
+            -Name Get-ProfileEditor `
+            -CommandType Function `
+            -ErrorAction SilentlyContinue
 
-    $EditorResolver = Get-Command `
-        -Name Get-ProfileEditor `
-        -CommandType Function `
-        -ErrorAction SilentlyContinue
+        if ($null -eq $EditorResolver) {
+            throw (
+                'Get-ProfileEditor is unavailable. Ensure 02-editor.ps1 ' +
+                'is loaded before invoking Edit-Profile.'
+            )
+        }
 
-    if ($null -eq $EditorResolver) {
-        throw (
-            'Get-ProfileEditor is unavailable. Ensure 02-editor.ps1 ' +
-            'is loaded before invoking Edit-Profile.'
-        )
-    }
+        try {
+            $Editor = Get-ProfileEditor
+        }
+        catch {
+            throw "Could not resolve the configured profile editor: $($_.Exception.Message)"
+        }
 
-    try {
-        $Editor = Get-ProfileEditor
-    }
-    catch {
-        throw "Could not resolve the configured profile editor: $($_.Exception.Message)"
-    }
+        if (
+            $null -eq $Editor -or
+            $Editor -isnot [System.Management.Automation.CommandInfo] -or
+            $Editor.CommandType -ne [System.Management.Automation.CommandTypes]::Application
+        ) {
+            throw 'Get-ProfileEditor did not return a valid executable application.'
+        }
 
-    if (
-        $null -eq $Editor -or
-        $Editor -isnot [System.Management.Automation.CommandInfo] -or
-        $Editor.CommandType -ne [System.Management.Automation.CommandTypes]::Application
-    ) {
-        throw 'Get-ProfileEditor did not return a valid executable application.'
-    }
+        $EditorPath = if (
+            -not [string]::IsNullOrWhiteSpace([string]$Editor.Path)
+        ) {
+            [string]$Editor.Path
+        }
+        elseif (
+            -not [string]::IsNullOrWhiteSpace([string]$Editor.Source)
+        ) {
+            [string]$Editor.Source
+        }
+        else {
+            $null
+        }
 
-    $EditorPath = if (-not [string]::IsNullOrWhiteSpace([string]$Editor.Path)) {
-        [string]$Editor.Path
-    }
-    elseif (-not [string]::IsNullOrWhiteSpace([string]$Editor.Source)) {
-        [string]$Editor.Source
-    }
-    else {
-        $null
-    }
+        if (
+            [string]::IsNullOrWhiteSpace($EditorPath) -or
+            -not (Test-Path -LiteralPath $EditorPath -PathType Leaf)
+        ) {
+            throw 'The configured profile editor does not resolve to an existing executable.'
+        }
 
-    if (
-        [string]::IsNullOrWhiteSpace($EditorPath) -or
-        -not (Test-Path -LiteralPath $EditorPath -PathType Leaf)
-    ) {
-        throw 'The configured profile editor does not resolve to an existing executable.'
+        __PwshConfig04V3_WriteDiagnostic `
+            -Status Info `
+            -Message "Opening the PowerShell profile with $EditorPath."
+
+        & $EditorPath $ProfilePath
     }
-
-    Write-ProfileFunctionsDiagnostic `
-        -Status Info `
-        -Message "Opening the PowerShell profile with $EditorPath."
-
-    & $EditorPath $ProfilePath
+}
+else {
+    __PwshConfig04V3_WriteDiagnostic `
+        -Status Skipped `
+        -Message 'Preserving the existing Edit-Profile command.'
 }
 
 # ============================================================
 # File Utilities
 # ============================================================
 
-# Preserve an existing alias, function, cmdlet, or application
-# named touch. Define the profile helper only when the name is free.
+# Preserve an existing touch command unless it belongs to Module 04.
 
-if (-not (Get-Command -Name touch -ErrorAction SilentlyContinue)) {
+$ExistingCommand = Get-Command `
+    -Name touch `
+    -ErrorAction SilentlyContinue
+
+$CanRegisterFunction = $null -eq $ExistingCommand
+
+if (
+    $null -ne $ExistingCommand -and
+    $ExistingCommand.CommandType -eq [System.Management.Automation.CommandTypes]::Function
+) {
+    $CanRegisterFunction = $ExistingCommand.ScriptBlock.ToString().Contains(
+        $Module04Marker
+    )
+}
+
+if ($CanRegisterFunction) {
     function touch {
         <#
         .SYNOPSIS
@@ -204,7 +323,7 @@ if (-not (Get-Command -Name touch -ErrorAction SilentlyContinue)) {
             Existing files are never overwritten; only their LastWriteTime
             is updated.
 
-            A directory is never modified.
+            Directories are never modified.
 
             Supports -WhatIf and -Confirm.
 
@@ -234,9 +353,16 @@ if (-not (Get-Command -Name touch -ErrorAction SilentlyContinue)) {
         )
 
         process {
+            # Keep the ownership marker inside the process block.
+            # Advanced functions require named blocks to precede
+            # ordinary executable statements.
+            if ($false) {
+                'pwsh-config:04-functions:v3'
+            }
+
             foreach ($FilePath in $Path) {
                 if ([string]::IsNullOrWhiteSpace($FilePath)) {
-                    Write-ProfileFunctionsDiagnostic `
+                    __PwshConfig04V3_WriteDiagnostic `
                         -Status Warning `
                         -Message 'Skipping an empty file path.'
 
@@ -258,17 +384,19 @@ if (-not (Get-Command -Name touch -ErrorAction SilentlyContinue)) {
                             -ErrorAction Stop
 
                         if ($Item.PSIsContainer) {
-                            Write-ProfileFunctionsDiagnostic `
+                            __PwshConfig04V3_WriteDiagnostic `
                                 -Status Warning `
                                 -Message "Skipping directory: $FilePath"
 
                             continue
                         }
 
-                        if ($PSCmdlet.ShouldProcess(
-                            $Item.FullName,
-                            'Update file timestamp'
-                        )) {
+                        if (
+                            $PSCmdlet.ShouldProcess(
+                                $Item.FullName,
+                                'Update file timestamp'
+                            )
+                        ) {
                             [System.IO.File]::SetLastWriteTime(
                                 $Item.FullName,
                                 [DateTime]::Now
@@ -278,10 +406,12 @@ if (-not (Get-Command -Name touch -ErrorAction SilentlyContinue)) {
                         }
                     }
                     else {
-                        if ($PSCmdlet.ShouldProcess(
-                            $ResolvedPath,
-                            'Create empty file'
-                        )) {
+                        if (
+                            $PSCmdlet.ShouldProcess(
+                                $ResolvedPath,
+                                'Create empty file'
+                            )
+                        ) {
                             $ParentPath = [System.IO.Path]::GetDirectoryName(
                                 $ResolvedPath
                             )
@@ -297,9 +427,9 @@ if (-not (Get-Command -Name touch -ErrorAction SilentlyContinue)) {
                                 throw "Parent directory does not exist: $ParentPath"
                             }
 
-                            # The initial existence check is subject to a
-                            # race with other processes. CreateNew provides
-                            # the final atomic protection against overwrites.
+                            # CreateNew provides atomic protection against
+                            # overwriting a file created by another process
+                            # after the initial existence check.
                             $Stream = [System.IO.File]::Open(
                                 $ResolvedPath,
                                 [System.IO.FileMode]::CreateNew,
@@ -308,7 +438,7 @@ if (-not (Get-Command -Name touch -ErrorAction SilentlyContinue)) {
                             )
 
                             try {
-                                # The file is intentionally empty.
+                                # The new file is intentionally empty.
                             }
                             finally {
                                 $Stream.Dispose()
@@ -319,7 +449,7 @@ if (-not (Get-Command -Name touch -ErrorAction SilentlyContinue)) {
                     }
                 }
                 catch {
-                    Write-ProfileFunctionsDiagnostic `
+                    __PwshConfig04V3_WriteDiagnostic `
                         -Status Error `
                         -Message "Could not process '$FilePath': $($_.Exception.Message)"
                 }
@@ -327,30 +457,48 @@ if (-not (Get-Command -Name touch -ErrorAction SilentlyContinue)) {
         }
     }
 }
+else {
+    __PwshConfig04V3_WriteDiagnostic `
+        -Status Skipped `
+        -Message 'Preserving the existing touch command.'
+}
 
 # ============================================================
 # Clipboard Utilities
 # ============================================================
 
-# Clipboard commands are optional. Register helpers only when the
-# corresponding PowerShell command is available and the helper name
-# is not already in use.
+$ClipboardSetter = Get-Command `
+    -Name Set-Clipboard `
+    -ErrorAction SilentlyContinue
+
+$ExistingCommand = Get-Command `
+    -Name cpy `
+    -ErrorAction SilentlyContinue
+
+$CanRegisterFunction = (
+    $null -ne $ClipboardSetter -and
+    $null -eq $ExistingCommand
+)
 
 if (
-    (Get-Command Set-Clipboard -ErrorAction SilentlyContinue) -and
-    -not (Get-Command cpy -ErrorAction SilentlyContinue)
+    $null -ne $ClipboardSetter -and
+    $null -ne $ExistingCommand -and
+    $ExistingCommand.CommandType -eq [System.Management.Automation.CommandTypes]::Function
 ) {
-    function global:cpy {
+    $CanRegisterFunction = $ExistingCommand.ScriptBlock.ToString().Contains(
+        $Module04Marker
+    )
+}
+
+if ($CanRegisterFunction) {
+    function cpy {
         <#
         .SYNOPSIS
             Copies text to the system clipboard.
 
         .DESCRIPTION
-            Joins the supplied arguments with spaces and copies the
+            Joins supplied arguments with spaces and copies the
             resulting string to the system clipboard.
-
-        .OUTPUTS
-            None
 
         .EXAMPLE
             cpy some text to copy
@@ -367,21 +515,52 @@ if (
             [string[]]$Text
         )
 
+        if ($false) {
+            'pwsh-config:04-functions:v3'
+        }
+
         Set-Clipboard -Value ($Text -join ' ')
     }
 }
+elseif ($null -eq $ClipboardSetter) {
+    __PwshConfig04V3_WriteDiagnostic `
+        -Status Skipped `
+        -Message 'The cpy helper was not registered because Set-Clipboard is unavailable.'
+}
+else {
+    __PwshConfig04V3_WriteDiagnostic `
+        -Status Skipped `
+        -Message 'Preserving the existing cpy command.'
+}
+
+$ClipboardGetter = Get-Command `
+    -Name Get-Clipboard `
+    -ErrorAction SilentlyContinue
+
+$ExistingCommand = Get-Command `
+    -Name pst `
+    -ErrorAction SilentlyContinue
+
+$CanRegisterFunction = (
+    $null -ne $ClipboardGetter -and
+    $null -eq $ExistingCommand
+)
 
 if (
-    (Get-Command Get-Clipboard -ErrorAction SilentlyContinue) -and
-    -not (Get-Command pst -ErrorAction SilentlyContinue)
+    $null -ne $ClipboardGetter -and
+    $null -ne $ExistingCommand -and
+    $ExistingCommand.CommandType -eq [System.Management.Automation.CommandTypes]::Function
 ) {
-    function global:pst {
+    $CanRegisterFunction = $ExistingCommand.ScriptBlock.ToString().Contains(
+        $Module04Marker
+    )
+}
+
+if ($CanRegisterFunction) {
+    function pst {
         <#
         .SYNOPSIS
             Retrieves text from the system clipboard.
-
-        .OUTPUTS
-            System.String
 
         .EXAMPLE
             pst
@@ -390,19 +569,45 @@ if (
         [CmdletBinding()]
         param()
 
+        if ($false) {
+            'pwsh-config:04-functions:v3'
+        }
+
         Get-Clipboard
     }
+}
+elseif ($null -eq $ClipboardGetter) {
+    __PwshConfig04V3_WriteDiagnostic `
+        -Status Skipped `
+        -Message 'The pst helper was not registered because Get-Clipboard is unavailable.'
+}
+else {
+    __PwshConfig04V3_WriteDiagnostic `
+        -Status Skipped `
+        -Message 'Preserving the existing pst command.'
 }
 
 # ============================================================
 # Archive Utilities
 # ============================================================
 
-# Preserve an existing external, alias, or user-defined unzip command.
-# Define this helper only when the name is currently unused.
+$ExistingCommand = Get-Command `
+    -Name unzip `
+    -ErrorAction SilentlyContinue
 
-if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) {
-    function global:unzip {
+$CanRegisterFunction = $null -eq $ExistingCommand
+
+if (
+    $null -ne $ExistingCommand -and
+    $ExistingCommand.CommandType -eq [System.Management.Automation.CommandTypes]::Function
+) {
+    $CanRegisterFunction = $ExistingCommand.ScriptBlock.ToString().Contains(
+        $Module04Marker
+    )
+}
+
+if ($CanRegisterFunction) {
+    function unzip {
         <#
         .SYNOPSIS
             Extracts a ZIP archive to a destination directory.
@@ -413,11 +618,12 @@ if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) {
             Without -Force, extraction is rejected when the destination
             directory contains existing items.
 
-            With -Force, existing files with matching archive paths can
-            be overwritten. Unrelated destination files are not deleted.
+            With -Force, matching archive files can be overwritten.
+            Unrelated destination files are not deleted.
 
-            ZIP entry paths are handled by the .NET extraction API, which
-            validates extraction paths against directory traversal.
+            Extraction is not transactional. If extraction fails, files
+            already extracted or overwritten are not automatically rolled
+            back.
 
             Supports -WhatIf and -Confirm.
 
@@ -452,6 +658,10 @@ if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) {
 
             [switch]$Force
         )
+
+        if ($false) {
+            'pwsh-config:04-functions:v3'
+        }
 
         if ((Get-Location).Provider.Name -ne 'FileSystem') {
             throw 'ZIP extraction requires a FileSystem location.'
@@ -507,22 +717,21 @@ if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) {
             'Extract ZIP archive without overwriting existing files'
         }
 
-        if ($PSCmdlet.ShouldProcess(
-            $Destination,
-            "$Action ($ArchivePath)"
-        )) {
+        if (
+            $PSCmdlet.ShouldProcess(
+                $Destination,
+                "$Action ($ArchivePath)"
+            )
+        ) {
             if (-not $DestinationExists) {
                 New-Item `
                     -ItemType Directory `
                     -Path $Destination `
-                    -Force `
                     -ErrorAction Stop |
                     Out-Null
             }
 
             try {
-                # The overload with overwriteFiles is available in the
-                # .NET runtime used by PowerShell 7.
                 Add-Type `
                     -AssemblyName System.IO.Compression.ZipFile `
                     -ErrorAction Stop
@@ -533,12 +742,12 @@ if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) {
                     [bool]$Force
                 )
 
-                Write-ProfileFunctionsDiagnostic `
+                __PwshConfig04V3_WriteDiagnostic `
                     -Status Info `
                     -Message "Extracted '$ArchivePath' to '$Destination'."
             }
             catch {
-                Write-ProfileFunctionsDiagnostic `
+                __PwshConfig04V3_WriteDiagnostic `
                     -Status Error `
                     -Message "Could not extract '$ArchivePath': $($_.Exception.Message)"
 
@@ -547,126 +756,188 @@ if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) {
         }
     }
 }
+else {
+    __PwshConfig04V3_WriteDiagnostic `
+        -Status Skipped `
+        -Message 'Preserving the existing unzip command.'
+}
 
 # ============================================================
 # Network Utilities
 # ============================================================
 
-function Get-PublicIP {
-    <#
-    .SYNOPSIS
-        Retrieves the public IP address.
+$ExistingCommand = Get-Command `
+    -Name Get-PublicIP `
+    -ErrorAction SilentlyContinue
 
-    .DESCRIPTION
-        Makes HTTPS requests only when explicitly invoked.
+$CanRegisterFunction = $null -eq $ExistingCommand
 
-        Tries multiple public IP lookup services in sequence. Returns
-        the first valid IPv4 or IPv6 address.
-
-        Returns $null and writes a warning if all services fail.
-
-    .OUTPUTS
-        System.String
-        System.String[]
-        $null
-
-    .EXAMPLE
-        Get-PublicIP
-    #>
-
-    [CmdletBinding()]
-    param()
-
-    $Providers = @(
-        'https://api.ipify.org'
-        'https://icanhazip.com'
-        'https://checkip.amazonaws.com'
+if (
+    $null -ne $ExistingCommand -and
+    $ExistingCommand.CommandType -eq [System.Management.Automation.CommandTypes]::Function
+) {
+    $CanRegisterFunction = $ExistingCommand.ScriptBlock.ToString().Contains(
+        $Module04Marker
     )
+}
 
-    foreach ($Provider in $Providers) {
-        try {
-            $Response = Invoke-RestMethod `
-                -Uri $Provider `
-                -Method Get `
-                -TimeoutSec 10 `
-                -ErrorAction Stop
+if ($CanRegisterFunction) {
+    function Get-PublicIP {
+        <#
+        .SYNOPSIS
+            Retrieves the public IP address.
 
-            $Address = ([string]$Response).Trim()
+        .DESCRIPTION
+            Makes HTTPS requests only when explicitly invoked.
 
-            if ([string]::IsNullOrWhiteSpace($Address)) {
-                throw 'The lookup service returned an empty response.'
+            Tries multiple public IP lookup services in sequence.
+            Returns the first valid IPv4 or IPv6 address.
+
+            Returns $null and writes a warning if all services fail.
+
+        .EXAMPLE
+            Get-PublicIP
+        #>
+
+        [CmdletBinding()]
+        param()
+
+        if ($false) {
+            'pwsh-config:04-functions:v3'
+        }
+
+        $Providers = @(
+            'https://api.ipify.org'
+            'https://icanhazip.com'
+            'https://checkip.amazonaws.com'
+        )
+
+        foreach ($Provider in $Providers) {
+            try {
+                $Response = Invoke-RestMethod `
+                    -Uri $Provider `
+                    -Method Get `
+                    -TimeoutSec 10 `
+                    -ErrorAction Stop
+
+                $Address = ([string]$Response).Trim()
+
+                if ([string]::IsNullOrWhiteSpace($Address)) {
+                    throw 'The lookup service returned an empty response.'
+                }
+
+                $ParsedAddress = $null
+
+                if (
+                    -not [System.Net.IPAddress]::TryParse(
+                        $Address,
+                        [ref]$ParsedAddress
+                    )
+                ) {
+                    throw 'The lookup service returned an invalid IP address.'
+                }
+
+                return $ParsedAddress.ToString()
             }
-
-            $ParsedAddress = $null
-
-            if (
-                -not [System.Net.IPAddress]::TryParse(
-                    $Address,
-                    [ref]$ParsedAddress
+            catch {
+                Write-Verbose (
+                    "Public IP provider '$Provider' failed: " +
+                    $_.Exception.Message
                 )
-            ) {
-                throw 'The lookup service returned an invalid IP address.'
             }
+        }
 
-            return $Address
-        }
-        catch {
-            Write-Verbose (
-                "Public IP provider '$Provider' failed: " +
-                $_.Exception.Message
-            )
-        }
+        __PwshConfig04V3_WriteDiagnostic `
+            -Status Warning `
+            -Message 'Could not retrieve a valid public IP address from the available providers.'
+
+        return $null
     }
-
-    Write-ProfileFunctionsDiagnostic `
-        -Status Warning `
-        -Message 'Could not retrieve a valid public IP address from the available providers.'
-
-    return $null
+}
+else {
+    __PwshConfig04V3_WriteDiagnostic `
+        -Status Skipped `
+        -Message 'Preserving the existing Get-PublicIP command.'
 }
 
 # ============================================================
 # Portable System Utilities
 # ============================================================
 
-function Get-PortableSystemInfo {
-    <#
-    .SYNOPSIS
-        Retrieves basic cross-platform system information.
+$ExistingCommand = Get-Command `
+    -Name Get-PortableSystemInfo `
+    -ErrorAction SilentlyContinue
 
-    .DESCRIPTION
-        Uses .NET runtime and environment information.
+$CanRegisterFunction = $null -eq $ExistingCommand
 
-        This shared function does not use operating-system-specific
-        management APIs. Platform-specific system information remains
-        the responsibility of the corresponding platform module.
+if (
+    $null -ne $ExistingCommand -and
+    $ExistingCommand.CommandType -eq [System.Management.Automation.CommandTypes]::Function
+) {
+    $CanRegisterFunction = $ExistingCommand.ScriptBlock.ToString().Contains(
+        $Module04Marker
+    )
+}
 
-    .OUTPUTS
-        System.Management.Automation.PSCustomObject
+if ($CanRegisterFunction) {
+    function Get-PortableSystemInfo {
+        <#
+        .SYNOPSIS
+            Retrieves basic cross-platform system information.
 
-    .EXAMPLE
-        Get-PortableSystemInfo
-    #>
+        .DESCRIPTION
+            Uses .NET runtime and environment information.
 
-    [CmdletBinding()]
-    param()
+            Does not use operating-system-specific management APIs.
 
-    try {
-        [PSCustomObject]@{
-            ComputerName    = [Environment]::MachineName
-            UserName        = [Environment]::UserName
-            OperatingSystem = [System.Runtime.InteropServices.RuntimeInformation]::OSDescription
-            OSVersion       = [Environment]::OSVersion.Version.ToString()
-            Architecture    = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
-            PowerShell      = $PSVersionTable.PSVersion.ToString()
-            DotNetVersion   = [System.Runtime.InteropServices.RuntimeInformation]::FrameworkDescription
+        .OUTPUTS
+            System.Management.Automation.PSCustomObject
+
+        .EXAMPLE
+            Get-PortableSystemInfo
+        #>
+
+        [CmdletBinding()]
+        param()
+
+        if ($false) {
+            'pwsh-config:04-functions:v3'
+        }
+
+        try {
+            [PSCustomObject]@{
+                ComputerName    = [Environment]::MachineName
+                UserName        = [Environment]::UserName
+                OperatingSystem = [System.Runtime.InteropServices.RuntimeInformation]::OSDescription
+                OSVersion       = [Environment]::OSVersion.Version.ToString()
+                Architecture    = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
+                PowerShell      = $PSVersionTable.PSVersion.ToString()
+                DotNetVersion   = [System.Runtime.InteropServices.RuntimeInformation]::FrameworkDescription
+            }
+        }
+        catch {
+            __PwshConfig04V3_WriteDiagnostic `
+                -Status Warning `
+                -Message "Could not retrieve portable system information: $($_.Exception.Message)"
+
+            return $null
         }
     }
-    catch {
-        Write-ProfileFunctionsDiagnostic `
-            -Status Warning `
-            -Message "Could not retrieve portable system information: $($_.Exception.Message)"
-
-        return $null
-    }
 }
+else {
+    __PwshConfig04V3_WriteDiagnostic `
+        -Status Skipped `
+        -Message 'Preserving the existing Get-PortableSystemInfo command.'
+}
+
+# ============================================================
+# Module completion
+# ============================================================
+
+__PwshConfig04V3_WriteDiagnostic `
+    -Status Loaded `
+    -Message 'General-purpose profile functions loaded.'
+
+Remove-Variable `
+    -Name Module04Marker, DiagnosticFunctionName, ExistingDiagnostic, CanRegisterDiagnostic, ExistingCommand, CanRegisterFunction, ClipboardSetter, ClipboardGetter `
+    -ErrorAction SilentlyContinue

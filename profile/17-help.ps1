@@ -2,70 +2,24 @@
 
 <#
 .SYNOPSIS
-    Provides profile help, command discovery, and local diagnostics.
+    Provides help, command discovery, and diagnostic status for pwsh-config.
 
 .DESCRIPTION
-    Maintains a documented command catalog and reports commands currently
-    available in the session.
+    This module exposes:
+      Get-ProfileHelp
+      Get-ProfileStatus
+      Show-ProfileStatus
+      Find-ProfileCommand
 
-    Get-ProfileStatus returns structured diagnostic data. Show-ProfileStatus
-    presents that data in a human-readable terminal format.
-
-    Module diagnostics consume state reported by the profile loader and
-    diagnostic messages recorded by 00-core.ps1. Loader lifecycle state,
-    module diagnostic history, filesystem observations, and command
-    availability are reported separately. Missing loader state is never
-    interpreted as successful loading.
-
-    This module is portable across Windows, Linux, and macOS.
-
-.NOTES
-    Project: https://github.com/hetfs/pwsh-config
-    Module:  profile/17-help.ps1
-    Requires: PowerShell 7.0+
-
-    Standard shared module order:
-        00-core       01-environment   02-editor       03-aliases
-        04-functions  05-navigation    06-git          07-psreadline
-        08-completions 09-prompt       10-docker       11-zoxide
-        12-fzf        13-eza           14-bat          15-ripgrep
-        16-delta      17-help
-
-    Keep the module inventory synchronized with
-    Microsoft.PowerShell_profile.ps1 and the installer's managed inventory.
-
-    The profile loader initializes:
-        PwshProfileDirectory
-        PwshProfileLoadedModules
-        PwshProfileSkippedModules
-        PwshProfileFailedModules
-        PwshProfilePlatform
-        PwshProfilePlatformStatus
-        PwshProfileCustomizationStatus
-        PwshProfileLoadErrors
-        PwshProfileLoadWarnings
-
-    The core module initializes:
-        PwshConfigDiagnostics
-
-    All state must be available in the script scope shared by the
-    dot-sourced profile modules. This file must be dot-sourced by the
-    profile loader.
-
-    Command availability checks consider aliases, functions, and cmdlets
-    only. Native executables do not satisfy profile command availability.
-
-    Reserved commands and helpers defined here are owned by pwsh-config.
-    Aliases ph, pf, and pss are registered only when their names are free
-    or already point to their intended commands.
+    It reads loader state initialized by the profile runtime. It does not
+    initialize or modify loader-owned state.
 #>
 
 # ---------------------------------------------------------------------------
 # Module inventory
 # ---------------------------------------------------------------------------
 
-$script:PwshProfileHelpModules = @(
-    # Base shell
+$PwshConfig17ModuleInventory = @(
     '00-core.ps1'
     '01-environment.ps1'
     '02-editor.ps1'
@@ -76,235 +30,119 @@ $script:PwshProfileHelpModules = @(
     '07-psreadline.ps1'
     '08-completions.ps1'
     '09-prompt.ps1'
-
-    # External tool integrations
     '10-docker.ps1'
-    '11-zoxide.ps1'
-    '12-fzf.ps1'
-    '13-eza.ps1'
-    '14-bat.ps1'
-    '15-ripgrep.ps1'
-    '16-delta.ps1'
-
-    # Help and diagnostics
+    '11-eza.ps1'
+    '12-bat.ps1'
+    '13-ripgrep.ps1'
+    '14-delta.ps1'
+    '15-fzf.ps1'
+    '16-zoxide.ps1'
     '17-help.ps1'
 )
 
 # ---------------------------------------------------------------------------
 # Command catalog
 #
-# The catalog is intentionally complete. Optional and platform-specific
-# commands remain listed even when unavailable in the current session.
+# Format:
+# Category|Name|Description|Example|Type
 #
-# Core commands are expected on every supported platform. Their absence
-# contributes to REVIEW.
-#
-# Windows and Linux/macOS commands are platform-specific. Their absence
-# on another platform is informational.
+# Do not use an unescaped pipe character in a catalog field.
 # ---------------------------------------------------------------------------
 
-$script:PwshProfileHelpCommands = [System.Collections.Generic.List[object]]::new()
-
-$PwshHelpBaseCatalog = @(
-    # Core utilities
-    [pscustomobject]@{ Name = 'Edit-Profile';        Description = 'Edit the PowerShell profile.';              Group = 'CORE & UTILITIES'; Availability = 'Core' }
-    [pscustomobject]@{ Name = 'touch';               Description = 'Create a file.';                            Group = 'CORE & UTILITIES'; Availability = 'Core' }
-    [pscustomobject]@{ Name = 'Find-File';           Description = 'Search for files.';                         Group = 'CORE & UTILITIES'; Availability = 'Core' }
-    [pscustomobject]@{ Name = 'Remove-ToRecycleBin'; Description = 'Move files to the Windows Recycle Bin.';    Group = 'CORE & UTILITIES'; Availability = 'Windows' }
-    [pscustomobject]@{ Name = 'Remove-ToTrash';      Description = 'Move files to the desktop Trash.';          Group = 'CORE & UTILITIES'; Availability = 'Linux/macOS' }
-    [pscustomobject]@{ Name = 'Get-PublicIP';        Description = 'Retrieve the public IP address.';           Group = 'CORE & UTILITIES'; Availability = 'Core' }
-    [pscustomobject]@{ Name = 'Get-Uptime';          Description = 'Display system uptime.';                    Group = 'CORE & UTILITIES'; Availability = 'Platform' }
-    [pscustomobject]@{ Name = 'Get-SystemInfo';      Description = 'Display system information.';               Group = 'CORE & UTILITIES'; Availability = 'Core' }
-    [pscustomobject]@{ Name = 'Clear-DnsCache';      Description = 'Clear the DNS cache.';                      Group = 'CORE & UTILITIES'; Availability = 'Platform' }
-    [pscustomobject]@{ Name = 'Start-AdminShell';    Description = 'Start an elevated shell.';                  Group = 'CORE & UTILITIES'; Availability = 'Platform' }
-
-    # Navigation functions
-    [pscustomobject]@{ Name = 'home';                Description = 'Navigate to the home directory.';           Group = 'NAVIGATION'; Availability = 'Core' }
-    [pscustomobject]@{ Name = 'desktop';             Description = 'Navigate to the Desktop directory.';        Group = 'NAVIGATION'; Availability = 'Core' }
-    [pscustomobject]@{ Name = 'documents';           Description = 'Navigate to the Documents directory.';      Group = 'NAVIGATION'; Availability = 'Core' }
-    [pscustomobject]@{ Name = 'downloads';           Description = 'Navigate to the Downloads directory.';      Group = 'NAVIGATION'; Availability = 'Core' }
-    [pscustomobject]@{ Name = 'temp';                Description = 'Navigate to the temporary directory.';      Group = 'NAVIGATION'; Availability = 'Core' }
-    [pscustomobject]@{ Name = 'up';                  Description = 'Navigate to a parent directory.';           Group = 'NAVIGATION'; Availability = 'Core' }
-    [pscustomobject]@{ Name = 'mkcd';                Description = 'Create a directory and navigate into it.';  Group = 'NAVIGATION'; Availability = 'Core' }
-    [pscustomobject]@{ Name = 'proot';               Description = 'Navigate to the pwsh-config runtime root.'; Group = 'NAVIGATION'; Availability = 'Core' }
-
-    # Navigation aliases
-    [pscustomobject]@{ Name = 'dtop';                Description = 'Alias for desktop.';                        Group = 'NAVIGATION'; Availability = 'Core' }
-    [pscustomobject]@{ Name = 'docs';                Description = 'Alias for documents.';                      Group = 'NAVIGATION'; Availability = 'Core' }
-    [pscustomobject]@{ Name = 'dl';                  Description = 'Alias for downloads.';                      Group = 'NAVIGATION'; Availability = 'Core' }
-    [pscustomobject]@{ Name = 'tmp';                 Description = 'Alias for temp.';                           Group = 'NAVIGATION'; Availability = 'Core' }
-    [pscustomobject]@{ Name = 'mcd';                 Description = 'Alias for mkcd.';                           Group = 'NAVIGATION'; Availability = 'Core' }
-
-    # Git
-    [pscustomobject]@{ Name = 'gst';                 Description = 'Show Git status.';                          Group = 'GIT'; Availability = 'Optional' }
-    [pscustomobject]@{ Name = 'gbr';                 Description = 'List Git branches.';                        Group = 'GIT'; Availability = 'Optional' }
-    [pscustomobject]@{ Name = 'glog';                Description = 'Show Git log.';                             Group = 'GIT'; Availability = 'Optional' }
-    [pscustomobject]@{ Name = 'gdiff';               Description = 'Show Git diff.';                            Group = 'GIT'; Availability = 'Optional' }
-    [pscustomobject]@{ Name = 'gds';                 Description = 'Show staged Git changes.';                  Group = 'GIT'; Availability = 'Optional' }
-    [pscustomobject]@{ Name = 'groot';               Description = 'Navigate to the Git root.';                 Group = 'GIT'; Availability = 'Optional' }
-    [pscustomobject]@{ Name = 'lg';                  Description = 'Launch Lazygit in the current repository.'; Group = 'GIT'; Availability = 'Optional' }
-
-    # Help and discovery
-    [pscustomobject]@{ Name = 'Get-ProfileHelp';     Description = 'Display this help.';                         Group = 'HELP & DISCOVERY'; Availability = 'Core' }
-    [pscustomobject]@{ Name = 'Find-ProfileCommand'; Description = 'Search available commands.';                 Group = 'HELP & DISCOVERY'; Availability = 'Core' }
-    [pscustomobject]@{ Name = 'Get-ProfileStatus';   Description = 'Return structured profile diagnostics.';     Group = 'HELP & DISCOVERY'; Availability = 'Core' }
-    [pscustomobject]@{ Name = 'Show-ProfileStatus';  Description = 'Display profile diagnostics.';               Group = 'HELP & DISCOVERY'; Availability = 'Core' }
-    [pscustomobject]@{ Name = 'Get-ProfileEditor';   Description = 'Show the configured editor.';               Group = 'HELP & DISCOVERY'; Availability = 'Core' }
-)
-
-foreach ($PwshHelpEntry in $PwshHelpBaseCatalog) {
-    [void]$script:PwshProfileHelpCommands.Add($PwshHelpEntry)
-}
+$PwshConfig17Catalog = @'
+Core|Get-ProfileHelp|Display pwsh-config command help|Get-ProfileHelp -Category Git|Function
+Core|Get-ProfileStatus|Inspect profile runtime and loader status|Get-ProfileStatus|Function
+Core|Show-ProfileStatus|Display a readable profile status summary|Show-ProfileStatus|Function
+Core|Find-ProfileCommand|Search the profile command catalog|Find-ProfileCommand docker|Function
+Environment|Get-ProfilePath|Display configured profile paths|Get-ProfilePath|Function
+Environment|Add-ProfilePath|Add a directory to the process PATH|Add-ProfilePath -Path "$HOME/bin"|Function
+Navigation|Set-Location|Change the current working directory|Set-Location $HOME|Cmdlet
+Navigation|Get-Location|Display the current working directory|Get-Location|Cmdlet
+Git|gs|Display Git status|gs|Alias
+Git|gl|Display Git log|gl|Alias
+Git|gd|Display Git diff|gd|Alias
+Git|gco|Switch Git branches|gco main|Alias
+Git|gcm|Create a Git commit|gcm "Update documentation"|Alias
+Git|lazygit|Launch the lazygit terminal interface|lazygit|Application
+Docker|docker|Run Docker commands|docker ps -a|Application
+Docker|dclean|Remove unused Docker resources|dclean|Function
+Docker|dps|Display running Docker containers|dps|Function
+Docker|dstop|Stop running Docker containers|dstop|Function
+Docker|dlogs|Follow container logs|dlogs container-name|Function
+Eza|eza|List files with eza|eza -la|Application
+Eza|ll|List detailed directory contents|ll|Alias
+Eza|lt|Display a directory tree|lt|Alias
+Bat|bat|Display files with syntax highlighting|bat README.md|Application
+Bat|bcat|Display a file with bat|bcat README.md|Function
+Ripgrep|rg|Search file contents recursively|rg "pattern" .|Application
+Ripgrep|rgi|Search case-insensitively|rgi "pattern" .|Function
+Delta|delta|Syntax-highlighted Git diffs|git diff|Application
+Delta|git-delta|Display Git diffs using delta|git-delta|Function
+Fzf|fzf|Interactive command-line fuzzy finder|fzf|Application
+Fzf|fcd|Fuzzy-select a directory|fcd|Function
+Fzf|fshow|Fuzzy-search Git history|fshow|Function
+Fzf|fkill|Interactively select a process to stop|fkill|Function
+Zoxide|z|Jump to a frequently used directory|z projects|Function
+Zoxide|zi|Interactively select a directory|zi|Function
+Help|Get-Help|Display PowerShell command help|Get-Help Get-ChildItem|Cmdlet
+Help|Get-Command|Discover available commands|Get-Command -Name Get-*|Cmdlet
+Help|Get-Member|Inspect object properties and methods|Get-Member -InputObject (Get-Process)|Cmdlet
+'@
 
 # ---------------------------------------------------------------------------
-# External tool command catalog
-#
-# Optional tool integrations are listed in shared module order.
+# Alias catalog
 # ---------------------------------------------------------------------------
 
-$PwshHelpToolCatalog = [ordered]@{
-    'DOCKER' = [ordered]@{
-        'd'        = 'Run Docker commands.'
-        'dc'       = 'Run Docker Compose.'
-        'dps'      = 'List running containers.'
-        'dpsa'     = 'List all containers.'
-        'dlog'     = 'Show container logs.'
-        'dexec'    = 'Run a command in a container.'
-        'dstart'   = 'Start containers.'
-        'dstop'    = 'Stop containers.'
-        'drestart' = 'Restart containers.'
-        'di'       = 'List images.'
-        'dclean'   = 'Remove unused Docker data (asks first).'
+$PwshConfig17AliasDefinitions = @(
+    @{
+        Name        = 'ph'
+        Target      = 'Get-ProfileHelp'
+        Description = 'Profile help'
     }
-    'ZOXIDE' = [ordered]@{
-        'z'  = 'Jump to a directory.'
-        'zi' = 'Jump interactively.'
-        'za' = 'Add a directory to the database.'
-        'zr' = 'Remove a directory from the database.'
-        'zq' = 'Query the database.'
-        'zl' = 'List the database.'
-        'zc' = 'Clear the database (asks first).'
+    @{
+        Name        = 'pf'
+        Target      = 'Find-ProfileCommand'
+        Description = 'Find profile commands'
     }
-    'FZF' = [ordered]@{
-        'Select-Fuzzy'        = 'Pick from piped strings.'
-        'Find-FileFuzzy'      = 'Pick a file.'
-        'Find-DirectoryFuzzy' = 'Pick a directory.'
-        'Search-ContentFuzzy' = 'Pick from ripgrep matches.'
-        'Find-HistoryFuzzy'   = 'Pick from command history.'
+    @{
+        Name        = 'pss'
+        Target      = 'Show-ProfileStatus'
+        Description = 'Profile status summary'
     }
-    'EZA' = [ordered]@{
-        'ls'          = 'List files with eza.'
-        'll'          = 'Long listing.'
-        'la'          = 'Long listing including hidden files.'
-        'lt'          = 'Tree, two levels.'
-        'treeg'       = 'Tree honoring .gitignore.'
-        'llt'         = 'Long tree.'
-        'lls'         = 'Long listing sorted by size.'
-        'lsd'         = 'Directories only.'
-        'Get-EzaInfo' = 'eza installation information.'
-        'Test-Eza'    = 'eza smoke test.'
-    }
-    'BAT' = [ordered]@{
-        'bathelp'     = 'PowerShell help through bat.'
-        'batdiff'     = 'Git diff through bat.'
-        'Get-BatInfo' = 'bat installation information.'
-        'Test-Bat'    = 'bat smoke test.'
-    }
-    'RIPGREP' = [ordered]@{
-        'Search-Text'      = 'Search file contents.'
-        'Search-TextFiles' = 'List files containing matches.'
-    }
-    'DELTA' = [ordered]@{
-        'Enable-DeltaGitPager'  = 'Use delta as the Git pager.'
-        'Disable-DeltaGitPager' = 'Restore the previous Git pager.'
-        'Get-DeltaStatus'       = 'Delta integration status.'
-    }
-}
-
-foreach ($PwshHelpGroup in $PwshHelpToolCatalog.Keys) {
-    foreach ($PwshHelpName in $PwshHelpToolCatalog[$PwshHelpGroup].Keys) {
-        [void]$script:PwshProfileHelpCommands.Add(
-            [pscustomobject]@{
-                Name         = $PwshHelpName
-                Description  = $PwshHelpToolCatalog[$PwshHelpGroup][$PwshHelpName]
-                Group        = $PwshHelpGroup
-                Availability = 'Optional'
-            }
-        )
-    }
-}
-
-# ---------------------------------------------------------------------------
-# Common aliases and external applications
-# ---------------------------------------------------------------------------
-
-$script:PwshProfileHelpAliases = @(
-    'g' 'lg' 'n' 'which'
-    'dtop' 'docs' 'dl' 'tmp' 'mcd'
-    'ph' 'pf' 'pss'
-    'z' 'zi' 'za' 'zr' 'zq' 'zl' 'zc'
-    'eza-info' 'eza-test'
-    'bat-info' 'bat-test'
-)
-
-# An entry can contain alternatives separated by '|'. The first available
-# application satisfies the entry. Debian and Ubuntu may expose bat as
-# batcat and fd as fdfind.
-$script:PwshProfileHelpTools = @(
-    'git'
-    'lazygit'
-    'nvim'
-    'eza'
-    'fzf'
-    'bat|batcat'
-    'fd|fdfind'
-    'rg'
-    'delta'
-    'zoxide'
-    'starship'
-    'gsudo'
-    'curl'
-    'wget2'
-    'node'
-    'npm'
-    'python'
-    'py'
-    'docker'
 )
 
 # ---------------------------------------------------------------------------
 # Internal helpers
-#
-# These functions are redefined on every profile load.
 # ---------------------------------------------------------------------------
 
 function Get-PwshProfileHelpDirectory {
-    <#
-    .SYNOPSIS
-        Resolves the profile module directory.
-    #>
     [CmdletBinding()]
-    [OutputType([string])]
     param()
 
-    $State = Get-Variable -Name 'PwshProfileDirectory' -Scope Script -ErrorAction SilentlyContinue
+    $PwshConfig17DirectoryVariable = Get-Variable `
+        -Name 'PwshProfileDirectory' `
+        -Scope Script `
+        -ErrorAction SilentlyContinue
 
     if (
-        $null -ne $State -and
-        $State.Value -is [string] -and
-        -not [string]::IsNullOrWhiteSpace($State.Value)
+        $null -ne $PwshConfig17DirectoryVariable -and
+        -not [string]::IsNullOrWhiteSpace(
+            [string]$PwshConfig17DirectoryVariable.Value
+        )
     ) {
-        return $State.Value
+        return [System.IO.Path]::GetFullPath(
+            [string]$PwshConfig17DirectoryVariable.Value
+        )
     }
 
-    return $PSScriptRoot
+    if (-not [string]::IsNullOrWhiteSpace($PSScriptRoot)) {
+        return [System.IO.Path]::GetFullPath($PSScriptRoot)
+    }
+
+    return $null
 }
 
 function Get-PwshProfileLoaderState {
-    <#
-    .SYNOPSIS
-        Reads a script-scope state variable without assuming it exists.
-    #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -312,9 +150,12 @@ function Get-PwshProfileLoaderState {
         [string]$Name
     )
 
-    $Variable = Get-Variable -Name $Name -Scope Script -ErrorAction SilentlyContinue
+    $PwshConfig17Variable = Get-Variable `
+        -Name $Name `
+        -Scope Script `
+        -ErrorAction SilentlyContinue
 
-    if ($null -eq $Variable) {
+    if ($null -eq $PwshConfig17Variable) {
         return [pscustomobject]@{
             Available = $false
             Value     = $null
@@ -323,140 +164,52 @@ function Get-PwshProfileLoaderState {
 
     return [pscustomobject]@{
         Available = $true
-        Value     = $Variable.Value
+        Value     = $PwshConfig17Variable.Value
     }
 }
 
 function Get-PwshProfilePlatformName {
-    <#
-    .SYNOPSIS
-        Identifies the current PowerShell platform.
-    #>
     [CmdletBinding()]
-    [OutputType([string])]
     param()
 
-    if ($IsWindows) { return 'Windows' }
-    if ($IsLinux)   { return 'Linux' }
-    if ($IsMacOS)   { return 'macOS' }
+    if ($IsWindows) {
+        return 'Windows'
+    }
+
+    if ($IsLinux) {
+        return 'Linux'
+    }
+
+    if ($IsMacOS) {
+        return 'macOS'
+    }
+
     return 'Unknown'
 }
 
-function Get-PwshProfileHelpCommand {
-    <#
-    .SYNOPSIS
-        Finds a profile command while ignoring native executables.
-
-    .DESCRIPTION
-        Only aliases, functions, and cmdlets count as profile commands.
-        Native applications cannot mask missing profile commands.
-    #>
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)]
-        [ValidateNotNullOrEmpty()]
-        [string]$Name
-    )
-
-    Get-Command -Name $Name -CommandType Alias, Function, Cmdlet -ErrorAction SilentlyContinue |
-        Select-Object -First 1
-}
-
-function Get-PwshProfileHelpTool {
-    <#
-    .SYNOPSIS
-        Resolves an external application from an alternatives entry.
-    #>
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)]
-        [ValidateNotNullOrEmpty()]
-        [string]$Entry
-    )
-
-    $Alternatives = @($Entry -split '\|')
-
-    $Found = $null
-    $Command = $null
-
-    foreach ($Alternative in $Alternatives) {
-        $Command = Get-Command -Name $Alternative -CommandType Application -ErrorAction SilentlyContinue |
-            Select-Object -First 1
-
-        if ($null -ne $Command) {
-            $Found = $Alternative
-            break
-        }
-    }
-
-    [pscustomobject]@{
-        Name    = $Alternatives[0]
-        Command = $Command
-        Found   = $Found
-    }
-}
-
-function Get-PwshProfileDiagnosticState {
-    <#
-    .SYNOPSIS
-        Reads accumulated diagnostics recorded by 00-core.ps1.
-    #>
-    [CmdletBinding()]
-    param()
-
-    $State = Get-PwshProfileLoaderState -Name 'PwshConfigDiagnostics'
-
-    if (-not $State.Available) {
-        return [pscustomobject]@{
-            Available = $false
-            Items     = @()
-            Errors    = @()
-            Warnings  = @()
-            Invalid   = @()
-        }
-    }
-
-    $Items = @(
-        if ($null -ne $State.Value) { $State.Value }
-    )
-
-    $ValidItems = @(
-        $Items | Where-Object { $null -ne $_ -and $null -ne $_.PSObject.Properties['Status'] }
-    )
-
-    $InvalidItems = @(
-        $Items | Where-Object { $null -eq $_ -or $null -eq $_.PSObject.Properties['Status'] }
-    )
-
-    [pscustomobject]@{
-        Available = $true
-        Items     = $ValidItems
-        Errors    = @($ValidItems | Where-Object Status -EQ 'Error')
-        Warnings  = @($ValidItems | Where-Object Status -EQ 'Warning')
-        Invalid   = $InvalidItems
-    }
-}
-
 function ConvertTo-PwshProfileStateArray {
-    <#
-    .SYNOPSIS
-        Normalizes a nullable loader value to an array.
-    #>
     [CmdletBinding()]
     param(
         [AllowNull()]
         [object]$Value
     )
 
-    if ($null -eq $Value) { return @() }
+    if ($null -eq $Value) {
+        return @()
+    }
+
+    if ($Value -is [string]) {
+        if ([string]::IsNullOrWhiteSpace($Value)) {
+            return @()
+        }
+
+        return @($Value)
+    }
+
     return @($Value)
 }
 
 function Get-PwshProfileRecordMessage {
-    <#
-    .SYNOPSIS
-        Reads a diagnostic message safely.
-    #>
     [CmdletBinding()]
     param(
         [AllowNull()]
@@ -464,395 +217,874 @@ function Get-PwshProfileRecordMessage {
     )
 
     if ($null -eq $Record) {
-        return 'No diagnostic details were supplied.'
+        return ''
     }
 
     if ($Record -is [string]) {
         return $Record
     }
 
-    if (
-        $null -ne $Record.PSObject.Properties['Message'] -and
-        -not [string]::IsNullOrWhiteSpace([string]$Record.Message)
-    ) {
-        return [string]$Record.Message
+    foreach ($PwshConfig17PropertyName in @(
+        'Message'
+        'Exception'
+        'Error'
+        'Path'
+        'Name'
+    )) {
+        $PwshConfig17Property = $Record.PSObject.Properties[
+            $PwshConfig17PropertyName
+        ]
+
+        if (
+            $null -ne $PwshConfig17Property -and
+            $null -ne $PwshConfig17Property.Value
+        ) {
+            return [string]$PwshConfig17Property.Value
+        }
     }
 
-    return 'No diagnostic message was supplied.'
-}
-
-function Get-PwshProfileRecordProperty {
-    <#
-    .SYNOPSIS
-        Reads an optional diagnostic property safely.
-    #>
-    [CmdletBinding()]
-    param(
-        [AllowNull()]
-        [object]$Record,
-
-        [Parameter(Mandatory)]
-        [string]$Name,
-
-        [string]$Default = 'Not reported'
-    )
-
-    if (
-        $null -ne $Record -and
-        $null -ne $Record.PSObject.Properties[$Name] -and
-        -not [string]::IsNullOrWhiteSpace([string]$Record.$Name)
-    ) {
-        return [string]$Record.$Name
-    }
-
-    return $Default
+    return [string]$Record
 }
 
 function ConvertTo-PwshProfileModuleName {
-    <#
-    .SYNOPSIS
-        Normalizes a loader module entry to its file name.
-    #>
     [CmdletBinding()]
     param(
         [AllowNull()]
-        [object]$Value
+        [object]$Module
     )
 
-    if ($Value -isnot [string] -or [string]::IsNullOrWhiteSpace($Value)) {
-        return $null
+    if ($null -eq $Module) {
+        return ''
     }
 
-    return [System.IO.Path]::GetFileName($Value)
+    if ($Module -is [string]) {
+        return [System.IO.Path]::GetFileName($Module)
+    }
+
+    foreach ($PwshConfig17PropertyName in @(
+        'Name'
+        'Module'
+        'Path'
+        'File'
+    )) {
+        $PwshConfig17Property = $Module.PSObject.Properties[
+            $PwshConfig17PropertyName
+        ]
+
+        if (
+            $null -ne $PwshConfig17Property -and
+            -not [string]::IsNullOrWhiteSpace(
+                [string]$PwshConfig17Property.Value
+            )
+        ) {
+            return [System.IO.Path]::GetFileName(
+                [string]$PwshConfig17Property.Value
+            )
+        }
+    }
+
+    return [string]$Module
+}
+
+function Get-PwshProfileHelpCatalog {
+    [CmdletBinding()]
+    param()
+
+    foreach ($PwshConfig17Line in $PwshConfig17Catalog -split '\r?\n') {
+        if ([string]::IsNullOrWhiteSpace($PwshConfig17Line)) {
+            continue
+        }
+
+        $PwshConfig17Parts = $PwshConfig17Line -split '\|', 5
+
+        if ($PwshConfig17Parts.Count -ne 5) {
+            continue
+        }
+
+        [pscustomobject]@{
+            Category    = $PwshConfig17Parts[0]
+            Name        = $PwshConfig17Parts[1]
+            Description = $PwshConfig17Parts[2]
+            Example     = $PwshConfig17Parts[3]
+            Type        = $PwshConfig17Parts[4]
+        }
+    }
+}
+
+function Get-PwshProfileDiagnosticState {
+    [CmdletBinding()]
+    param()
+
+    $PwshConfig17LoadedState = Get-PwshProfileLoaderState `
+        -Name 'PwshProfileLoadedModules'
+
+    $PwshConfig17SkippedState = Get-PwshProfileLoaderState `
+        -Name 'PwshProfileSkippedModules'
+
+    $PwshConfig17FailedState = Get-PwshProfileLoaderState `
+        -Name 'PwshProfileFailedModules'
+
+    $PwshConfig17PlatformState = Get-PwshProfileLoaderState `
+        -Name 'PwshProfilePlatform'
+
+    $PwshConfig17PlatformStatusState = Get-PwshProfileLoaderState `
+        -Name 'PwshProfilePlatformStatus'
+
+    $PwshConfig17CustomizationState = Get-PwshProfileLoaderState `
+        -Name 'PwshProfileCustomizationStatus'
+
+    $PwshConfig17LoadErrorsState = Get-PwshProfileLoaderState `
+        -Name 'PwshProfileLoadErrors'
+
+    $PwshConfig17LoadWarningsState = Get-PwshProfileLoaderState `
+        -Name 'PwshProfileLoadWarnings'
+
+    $PwshConfig17LoaderStates = @(
+        $PwshConfig17LoadedState
+        $PwshConfig17SkippedState
+        $PwshConfig17FailedState
+        $PwshConfig17PlatformState
+        $PwshConfig17PlatformStatusState
+        $PwshConfig17CustomizationState
+        $PwshConfig17LoadErrorsState
+        $PwshConfig17LoadWarningsState
+    )
+
+    $PwshConfig17StateProperties = [pscustomobject]@{
+        LoadedModules       = [bool]$PwshConfig17LoadedState.Available
+        SkippedModules      = [bool]$PwshConfig17SkippedState.Available
+        FailedModules       = [bool]$PwshConfig17FailedState.Available
+        Platform            = [bool]$PwshConfig17PlatformState.Available
+        PlatformStatus      = [bool]$PwshConfig17PlatformStatusState.Available
+        CustomizationStatus = [bool]$PwshConfig17CustomizationState.Available
+        LoadErrors          = [bool]$PwshConfig17LoadErrorsState.Available
+        LoadWarnings        = [bool]$PwshConfig17LoadWarningsState.Available
+    }
+
+    $PwshConfig17StateAvailable = (
+        @(
+            $PwshConfig17LoaderStates | Where-Object {
+                -not $_.Available
+            }
+        ).Count -eq 0
+    )
+
+    [pscustomobject]@{
+        StateAvailable  = [bool]$PwshConfig17StateAvailable
+        StateProperties = $PwshConfig17StateProperties
+
+        LoadedModules = @(
+            ConvertTo-PwshProfileStateArray `
+                -Value $PwshConfig17LoadedState.Value
+        )
+
+        SkippedModules = @(
+            ConvertTo-PwshProfileStateArray `
+                -Value $PwshConfig17SkippedState.Value
+        )
+
+        FailedModules = @(
+            ConvertTo-PwshProfileStateArray `
+                -Value $PwshConfig17FailedState.Value
+        )
+
+        Platform = if ($PwshConfig17PlatformState.Available) {
+            [string]$PwshConfig17PlatformState.Value
+        }
+        else {
+            Get-PwshProfilePlatformName
+        }
+
+        PlatformStatus = if ($PwshConfig17PlatformStatusState.Available) {
+            [string]$PwshConfig17PlatformStatusState.Value
+        }
+        else {
+            'Unknown'
+        }
+
+        CustomizationStatus = if (
+            $PwshConfig17CustomizationState.Available
+        ) {
+            [string]$PwshConfig17CustomizationState.Value
+        }
+        else {
+            'Unknown'
+        }
+
+        LoadErrors = @(
+            ConvertTo-PwshProfileStateArray `
+                -Value $PwshConfig17LoadErrorsState.Value
+        )
+
+        LoadWarnings = @(
+            ConvertTo-PwshProfileStateArray `
+                -Value $PwshConfig17LoadWarningsState.Value
+        )
+    }
 }
 
 # ---------------------------------------------------------------------------
-# Help
+# Get-ProfileHelp
 # ---------------------------------------------------------------------------
 
 function Get-ProfileHelp {
-    <#
-    .SYNOPSIS
-        Displays profile help and the command inventory.
-
-    .DESCRIPTION
-        Displays quick commands, expected profile modules, the documented
-        command catalog, available aliases, and detected optional tools.
-
-        Availability describes the current session. It does not
-        independently verify whether a command was loaded by this profile.
-
-    .EXAMPLE
-        Get-ProfileHelp
-    #>
     [CmdletBinding()]
-    param()
+    param(
+        [Parameter(Position = 0)]
+        [ValidateNotNullOrEmpty()]
+        [string]$Name,
 
-    $ProfileDirectory = Get-PwshProfileHelpDirectory
+        [Parameter()]
+        [ValidateNotNullOrEmpty()]
+        [string]$Category,
 
-    Write-Host ''
-    Write-Host 'PowerShell Profile Help' -ForegroundColor Cyan
-    Write-Host '=======================' -ForegroundColor Cyan
-
-    Write-Host "`nQuick commands" -ForegroundColor Yellow
-    $QuickCommands = @(
-        $script:PwshProfileHelpCommands | Where-Object Group -EQ 'HELP & DISCOVERY'
+        [Parameter()]
+        [switch]$Detailed
     )
-    foreach ($Item in $QuickCommands) {
-        $AliasName = switch ($Item.Name) {
-            'Get-ProfileHelp'     { 'ph' }
-            'Find-ProfileCommand' { 'pf' }
-            'Show-ProfileStatus'  { 'pss' }
-            default               { $null }
-        }
-        if ($AliasName) {
-            Write-Host ('  {0,-8} {1}' -f $AliasName, $Item.Description)
-        }
-    }
-    Write-Host '  pf <name> -All                  Include duplicate or shadowed commands'
-    Write-Host '  pf nvim -CommandType Application Search for an external application'
 
-    Write-Host "`nProfile modules (expected load order)" -ForegroundColor Yellow
-    foreach ($Module in $script:PwshProfileHelpModules) {
-        $ModulePath = Join-Path -Path $ProfileDirectory -ChildPath $Module
-        $Exists = Test-Path -LiteralPath $ModulePath -PathType Leaf
-        $ModuleStatus = if ($Exists) { 'Present' } else { 'Missing' }
-        $Color = if ($Exists) { 'Green' } else { 'Red' }
-        Write-Host ('  {0,-24} {1}' -f $Module, $ModuleStatus) -ForegroundColor $Color
-    }
+    $PwshConfig17Results = @(Get-PwshProfileHelpCatalog)
 
-    Write-Host "`nProfile command inventory" -ForegroundColor Yellow
-    $Groups = @(
-        $script:PwshProfileHelpCommands.Group | Select-Object -Unique
-    )
-    foreach ($GroupName in $Groups) {
-        Write-Host ('  {0}' -f $GroupName) -ForegroundColor Cyan
-        $GroupItems = @(
-            $script:PwshProfileHelpCommands | Where-Object Group -EQ $GroupName
-        )
-        foreach ($Item in $GroupItems) {
-            $CommandAvailable = $null -ne (Get-PwshProfileHelpCommand -Name $Item.Name)
-            $DisplayStatus = if ($CommandAvailable) { 'Available' } else { 'Not currently available' }
-            $Color = if ($CommandAvailable) { 'Green' } elseif ($Item.Availability -eq 'Core') { 'Yellow' } else { 'DarkGray' }
-            Write-Host ('    {0,-24} {1,-24} {2}' -f $Item.Name, $DisplayStatus, $Item.Description) -ForegroundColor $Color
-        }
-    }
-
-    Write-Host "`nCommon aliases" -ForegroundColor Yellow
-    foreach ($AliasName in $script:PwshProfileHelpAliases) {
-        $AliasCommand = Get-Command -Name $AliasName -CommandType Alias -ErrorAction SilentlyContinue |
-            Select-Object -First 1
-        if ($AliasCommand) {
-            Write-Host ('  {0,-12} {1}' -f $AliasName, $AliasCommand.Definition)
-        }
-    }
-
-    Write-Host "`nAvailable optional external tools" -ForegroundColor Yellow
-    foreach ($ToolEntry in $script:PwshProfileHelpTools) {
-        $Tool = Get-PwshProfileHelpTool -Entry $ToolEntry
-        if ($Tool.Command) {
-            $FoundNote = if ($Tool.Found -and $Tool.Found -ne $Tool.Name) {
-                ' (as {0})' -f $Tool.Found
-            } else {
-                ''
+    if (-not [string]::IsNullOrWhiteSpace($Category)) {
+        $PwshConfig17Results = @(
+            $PwshConfig17Results | Where-Object {
+                $_.Category -like $Category
             }
-            Write-Host ('  {0}{1}' -f $Tool.Name, $FoundNote) -ForegroundColor Green
-        }
+        )
     }
-    Write-Host ''
+
+    if (-not [string]::IsNullOrWhiteSpace($Name)) {
+        $PwshConfig17Results = @(
+            $PwshConfig17Results | Where-Object {
+                $_.Name -like "*$Name*" -or
+                $_.Description -like "*$Name*" -or
+                $_.Category -like "*$Name*"
+            }
+        )
+    }
+
+    if ($PwshConfig17Results.Count -eq 0) {
+        Write-Warning 'No matching profile commands were found.'
+        return
+    }
+
+    if ($Detailed) {
+        $PwshConfig17Results | Format-List *
+        return
+    }
+
+    $PwshConfig17Results |
+        Sort-Object Category, Name |
+        Format-Table Category, Name, Description -AutoSize
 }
 
 # ---------------------------------------------------------------------------
-# Structured diagnostics
+# Get-ProfileStatus
 # ---------------------------------------------------------------------------
 
 function Get-ProfileStatus {
-    <#
-    .SYNOPSIS
-        Returns structured profile status and diagnostic information.
-
-    .DESCRIPTION
-        Performs local-only diagnostics and returns a structured object.
-
-        Loader-reported state, module diagnostic history, filesystem
-        observations, and command availability are reported separately.
-        Missing loader state is represented explicitly and never
-        interpreted as successful loading.
-
-        Summary status:
-            REVIEW  A confirmed required problem was found.
-            UNKNOWN No confirmed problem was found, but loader state is
-                    incomplete or unavailable.
-            OK      All required state is available and healthy.
-
-        Optional tools and platform-specific commands are informational.
-        Their absence does not alone make the status REVIEW.
-
-    .OUTPUTS
-        System.Management.Automation.PSCustomObject
-
-    .EXAMPLE
-        Get-ProfileStatus
-
-    .EXAMPLE
-        Get-ProfileStatus | ConvertTo-Json -Depth 8
-    #>
     [CmdletBinding()]
     param()
 
-    $ProfileDirectory = Get-PwshProfileHelpDirectory
-    $DirectoryExists = Test-Path -LiteralPath $ProfileDirectory -PathType Container
+    $PwshConfig17ProfileDirectory = Get-PwshProfileHelpDirectory
 
-    # Resolve runtime root from the profile module directory.
-    $RuntimeRoot = if ($ProfileDirectory) {
-        Split-Path -Path $ProfileDirectory -Parent
-    } else {
+    if ([string]::IsNullOrWhiteSpace($PwshConfig17ProfileDirectory)) {
+        $PwshConfig17RuntimeRoot = $null
+    }
+    else {
+        $PwshConfig17RuntimeRoot = Split-Path `
+            -Path $PwshConfig17ProfileDirectory `
+            -Parent
+    }
+
+    $PwshConfig17ModuleDirectory = if ($null -ne $PwshConfig17RuntimeRoot) {
+        Join-Path $PwshConfig17RuntimeRoot 'profile'
+    }
+    else {
         $null
     }
 
-    # Read loader lifecycle state.
-    $LoadedState          = Get-PwshProfileLoaderState -Name 'PwshProfileLoadedModules'
-    $SkippedState         = Get-PwshProfileLoaderState -Name 'PwshProfileSkippedModules'
-    $FailedState          = Get-PwshProfileLoaderState -Name 'PwshProfileFailedModules'
-    $PlatformState        = Get-PwshProfileLoaderState -Name 'PwshProfilePlatform'
-    $PlatformStatusState  = Get-PwshProfileLoaderState -Name 'PwshProfilePlatformStatus'
-    $CustomizationState   = Get-PwshProfileLoaderState -Name 'PwshProfileCustomizationStatus'
-    $LoadErrorsState      = Get-PwshProfileLoaderState -Name 'PwshProfileLoadErrors'
-    $LoadWarningsState    = Get-PwshProfileLoaderState -Name 'PwshProfileLoadWarnings'
+    $PwshConfig17DiagnosticState = Get-PwshProfileDiagnosticState
 
-    # Diagnostic history is independent of loader lifecycle state.
-    $DiagnosticState = Get-PwshProfileDiagnosticState
-
-    $LoaderStates = @(
-        $LoadedState
-        $SkippedState
-        $FailedState
-        $PlatformState
-        $PlatformStatusState
-        $CustomizationState
-        $LoadErrorsState
-        $LoadWarningsState
-    )
-
-    $LoaderStateAvailable = @($LoaderStates | Where-Object { -not $_.Available }).Count -eq 0
-
-    $LoaderStateProperties = [pscustomobject]@{
-        LoadedModules       = $LoadedState.Available
-        SkippedModules      = $SkippedState.Available
-        FailedModules       = $FailedState.Available
-        Platform            = $PlatformState.Available
-        PlatformStatus      = $PlatformStatusState.Available
-        CustomizationStatus = $CustomizationState.Available
-        LoadErrors          = $LoadErrorsState.Available
-        LoadWarnings        = $LoadWarningsState.Available
-    }
-
-    # Normalize loader collections.
-    $LoadedModules = ConvertTo-PwshProfileStateArray -Value $LoadedState.Value
-    $SkippedModules = ConvertTo-PwshProfileStateArray -Value $SkippedState.Value
-    $FailedModules = ConvertTo-PwshProfileStateArray -Value $FailedState.Value
-
-    $LoadErrors = @(
-        ConvertTo-PwshProfileStateArray -Value $LoadErrorsState.Value |
-            Where-Object { $null -ne $_ -and -not [string]::IsNullOrWhiteSpace([string]$_) }
-    )
-    $LoadWarnings = @(
-        ConvertTo-PwshProfileStateArray -Value $LoadWarningsState.Value |
-            Where-Object { $null -ne $_ -and -not [string]::IsNullOrWhiteSpace([string]$_) }
-    )
-
-    # Normalize module entries so loader paths and file names can be compared.
-    $LoadedModuleNames  = @($LoadedModules  | ForEach-Object { ConvertTo-PwshProfileModuleName -Value $_ } | Where-Object { $null -ne $_ })
-    $SkippedModuleNames = @($SkippedModules | ForEach-Object { ConvertTo-PwshProfileModuleName -Value $_ } | Where-Object { $null -ne $_ })
-    $FailedModuleNames  = @($FailedModules  | ForEach-Object { ConvertTo-PwshProfileModuleName -Value $_ } | Where-Object { $null -ne $_ })
-
-    # Detect module reports that contradict one another.
-    $LoadedFailedConflicts  = @($LoadedModuleNames  | Where-Object { $_ -in $FailedModuleNames  } | Select-Object -Unique)
-    $LoadedSkippedConflicts = @($LoadedModuleNames  | Where-Object { $_ -in $SkippedModuleNames } | Select-Object -Unique)
-    $FailedSkippedConflicts = @($FailedModuleNames  | Where-Object { $_ -in $SkippedModuleNames } | Select-Object -Unique)
-
-    $KnownModuleNames = @($script:PwshProfileHelpModules)
-    $UnknownLoadedModules  = @($LoadedModuleNames  | Where-Object { $_ -notin $KnownModuleNames } | Select-Object -Unique)
-    $UnknownSkippedModules = @($SkippedModuleNames | Where-Object { $_ -notin $KnownModuleNames } | Select-Object -Unique)
-    $UnknownFailedModules  = @($FailedModuleNames  | Where-Object { $_ -notin $KnownModuleNames } | Select-Object -Unique)
-
-    # Filesystem observations and loader reports remain separate.
-    $ModuleResults = @(
-        foreach ($Module in $script:PwshProfileHelpModules) {
-            $ModulePath = Join-Path -Path $ProfileDirectory -ChildPath $Module
-            $Exists = Test-Path -LiteralPath $ModulePath -PathType Leaf
-            $Loaded = $Module -in $LoadedModuleNames
-            $Skipped = $Module -in $SkippedModuleNames
-            $Failed = $Module -in $FailedModuleNames
-
-            $ModuleStatus = if ($Failed) {
-                'Failed'
-            } elseif ($Loaded) {
-                'Loaded'
-            } elseif ($Skipped) {
-                'Skipped'
-            } elseif (-not $Exists) {
-                'Missing'
-            } elseif (-not $LoaderStateAvailable) {
-                'Present; loader state unavailable'
-            } else {
-                'Present; not reported loaded'
+    $PwshConfig17LoadedModules = @(
+        $PwshConfig17DiagnosticState.LoadedModules |
+            ForEach-Object {
+                ConvertTo-PwshProfileModuleName $_
             }
+    )
 
-            [pscustomobject]@{
-                Name    = $Module
-                Path    = $ModulePath
-                Exists  = $Exists
-                Loaded  = $Loaded
-                Skipped = $Skipped
-                Failed  = $Failed
-                Status  = $ModuleStatus
+    $PwshConfig17SkippedModules = @(
+        $PwshConfig17DiagnosticState.SkippedModules |
+            ForEach-Object {
+                ConvertTo-PwshProfileModuleName $_
             }
-        }
     )
 
-    $MissingModules = @($ModuleResults | Where-Object { -not $_.Exists })
-    $UnreportedModules = @(
-        $ModuleResults | Where-Object {
-            $_.Exists -and -not $_.Loaded -and -not $_.Skipped -and -not $_.Failed
-        }
+    $PwshConfig17FailedModules = @(
+        $PwshConfig17DiagnosticState.FailedModules |
+            ForEach-Object {
+                ConvertTo-PwshProfileModuleName $_
+            }
     )
 
-    # Platform information.
-    $DetectedPlatform = if (
-        $PlatformState.Available -and -not [string]::IsNullOrWhiteSpace([string]$PlatformState.Value)
+    $PwshConfig17ExpectedModules = @($PwshConfig17ModuleInventory)
+
+    $PwshConfig17ExistingModules = @()
+    $PwshConfig17MissingModules = @()
+
+    if (
+        -not [string]::IsNullOrWhiteSpace($PwshConfig17ModuleDirectory) -and
+        (Test-Path -LiteralPath $PwshConfig17ModuleDirectory -PathType Container)
     ) {
-        [string]$PlatformState.Value
-    } else {
-        Get-PwshProfilePlatformName
+        foreach ($PwshConfig17Module in $PwshConfig17ExpectedModules) {
+            $PwshConfig17ModulePath = Join-Path `
+                $PwshConfig17ModuleDirectory `
+                $PwshConfig17Module
+
+            if (Test-Path -LiteralPath $PwshConfig17ModulePath -PathType Leaf) {
+                $PwshConfig17ExistingModules += $PwshConfig17Module
+            }
+            else {
+                $PwshConfig17MissingModules += $PwshConfig17Module
+            }
+        }
+    }
+    else {
+        $PwshConfig17MissingModules = @($PwshConfig17ExpectedModules)
     }
 
-    $PlatformStatus = if ($PlatformStatusState.Available) {
-        [string]$PlatformStatusState.Value
-    } else {
-        'Not reported by loader'
-    }
+    $PwshConfig17PlatformName = $PwshConfig17DiagnosticState.Platform
 
-    $PlatformFileName = switch ($DetectedPlatform.ToLowerInvariant()) {
-        'windows' { 'windows.ps1' }
-        'linux'   { 'linux.ps1' }
-        'macos'   { 'macos.ps1' }
+    $PwshConfig17PlatformFile = switch ($PwshConfig17PlatformName) {
+        'Windows' { 'windows.ps1' }
+        'Linux'   { 'linux.ps1' }
+        'macOS'   { 'macos.ps1' }
         default   { $null }
     }
 
-    $PlatformDirectory = if ($RuntimeRoot) {
-        Join-Path -Path $RuntimeRoot -ChildPath 'profile.d'
-    } else {
+    $PwshConfig17PlatformPath = if (
+        $null -ne $PwshConfig17PlatformFile -and
+        $null -ne $PwshConfig17RuntimeRoot
+    ) {
+        Join-Path $PwshConfig17RuntimeRoot "profile.d\$PwshConfig17PlatformFile"
+    }
+    else {
         $null
     }
 
-    $PlatformFilePath = if ($PlatformDirectory -and $PlatformFileName) {
-        Join-Path -Path $PlatformDirectory -ChildPath $PlatformFileName
-    } else {
-        $null
-    }
-
-    $PlatformFileExists = if ($PlatformFilePath) {
-        Test-Path -LiteralPath $PlatformFilePath -PathType Leaf
-    } else {
-        $false
-    }
-
-    # Customization is user-owned and is not required to exist.
-    $CustomizationStatus = if ($CustomizationState.Available) {
-        [string]$CustomizationState.Value
-    } else {
-        'Not reported by loader'
-    }
-
-    $CustomizationPath = if ($RuntimeRoot) {
-        Join-Path -Path $RuntimeRoot -ChildPath 'HETFSCustom.ps1'
-    } else {
-        $null
-    }
-
-    $CustomizationFileExists = if ($CustomizationPath) {
-        Test-Path -LiteralPath $CustomizationPath -PathType Leaf
-    } else {
-        $false
-    }
-
-    # Command availability is a session observation, not proof of ownership.
-    $CommandResults = @(
-        foreach ($Item in $script:PwshProfileHelpCommands) {
-            $Command = Get-PwshProfileHelpCommand -Name $Item.Name
-
-            [pscustomobject]@{
-                Name         = $Item.Name
-                Description  = $Item.Description
-                Group        = $Item.Group
-                Availability = $Item.Availability
-                Available    = ($null -ne $Command)
-                CommandType  = if ($Command) { [string]$Command.CommandType } else { $null }
-                Source       = if ($Command) { $Command.Source } else { $null }
-            }
-        }
+    $PwshConfig17PlatformFileExists = (
+        $null -ne $PwshConfig17PlatformPath -and
+        (Test-Path -LiteralPath $PwshConfig17PlatformPath -PathType Leaf)
     )
 
-    $MissingCoreCommands = @(
-        $CommandResults | Where-Object { -not $
+    $PwshConfig17CustomizationPath = if (
+        $null -ne $PwshConfig17RuntimeRoot
+    ) {
+        Join-Path (Split-Path $PwshConfig17RuntimeRoot -Parent) 'HETFSCustom.ps1'
+    }
+    else {
+        $null
+    }
+
+    $PwshConfig17CustomizationExists = (
+        $null -ne $PwshConfig17CustomizationPath -and
+        (Test-Path -LiteralPath $PwshConfig17CustomizationPath -PathType Leaf)
+    )
+
+    $PwshConfig17LoadErrors = @(
+        $PwshConfig17DiagnosticState.LoadErrors
+    )
+
+    $PwshConfig17LoadWarnings = @(
+        $PwshConfig17DiagnosticState.LoadWarnings
+    )
+
+    $PwshConfig17SummaryStatus = 'OK'
+    $PwshConfig17SummaryReasons = [System.Collections.Generic.List[string]]::new()
+
+    if (-not $PwshConfig17DiagnosticState.StateAvailable) {
+        $PwshConfig17SummaryStatus = 'UNKNOWN'
+        $PwshConfig17SummaryReasons.Add(
+            'One or more loader diagnostic variables are unavailable.'
+        )
+    }
+
+    if (
+        $PwshConfig17MissingModules.Count -gt 0 -or
+        $PwshConfig17FailedModules.Count -gt 0 -or
+        $PwshConfig17LoadErrors.Count -gt 0
+    ) {
+        $PwshConfig17SummaryStatus = 'REVIEW'
+        $PwshConfig17SummaryReasons.Add(
+            'The runtime has missing modules, failed modules, or loader errors.'
+        )
+    }
+
+    if ($PwshConfig17DiagnosticState.PlatformStatus -eq 'Failed') {
+        $PwshConfig17SummaryStatus = 'REVIEW'
+        $PwshConfig17SummaryReasons.Add(
+            'The platform-specific profile extension failed to load.'
+        )
+    }
+
+    if (
+        $null -ne $PwshConfig17PlatformFile -and
+        -not $PwshConfig17PlatformFileExists
+    ) {
+        $PwshConfig17SummaryStatus = 'REVIEW'
+        $PwshConfig17SummaryReasons.Add(
+            'The platform-specific profile extension file is missing.'
+        )
+    }
+
+    if ($PwshConfig17SummaryReasons.Count -eq 0) {
+        $PwshConfig17SummaryReasons.Add(
+            'The profile runtime passed the available checks.'
+        )
+    }
+
+    $PwshConfig17CustomizationStatus = if (
+        $PwshConfig17CustomizationExists
+    ) {
+        $PwshConfig17DiagnosticState.CustomizationStatus
+    }
+    else {
+        'NotFound'
+    }
+
+    $PwshConfig17ModuleStatus = [pscustomobject]@{
+        Expected = @($PwshConfig17ExpectedModules)
+        Existing = @($PwshConfig17ExistingModules)
+        Missing  = @($PwshConfig17MissingModules)
+        Loaded   = @($PwshConfig17LoadedModules)
+        Skipped  = @($PwshConfig17SkippedModules)
+        Failed   = @($PwshConfig17FailedModules)
+
+        Count = [pscustomobject]@{
+            Expected = $PwshConfig17ExpectedModules.Count
+            Existing = $PwshConfig17ExistingModules.Count
+            Loaded   = $PwshConfig17LoadedModules.Count
+            Skipped  = $PwshConfig17SkippedModules.Count
+            Failed   = $PwshConfig17FailedModules.Count
+            Missing  = $PwshConfig17MissingModules.Count
+        }
+    }
+
+    $PwshConfig17PlatformStatus = [pscustomobject]@{
+        Name       = $PwshConfig17PlatformName
+        Status     = $PwshConfig17DiagnosticState.PlatformStatus
+        File       = $PwshConfig17PlatformFile
+        Path       = $PwshConfig17PlatformPath
+        FileExists = [bool]$PwshConfig17PlatformFileExists
+    }
+
+    $PwshConfig17Customization = [pscustomobject]@{
+        Status   = $PwshConfig17CustomizationStatus
+        Path     = $PwshConfig17CustomizationPath
+        Exists   = [bool]$PwshConfig17CustomizationExists
+        Required = $false
+    }
+
+    $PwshConfig17Loader = [pscustomobject]@{
+        StateAvailable  = [bool]$PwshConfig17DiagnosticState.StateAvailable
+        StateProperties = $PwshConfig17DiagnosticState.StateProperties
+        Platform        = $PwshConfig17DiagnosticState.Platform
+        PlatformStatus  = $PwshConfig17DiagnosticState.PlatformStatus
+        LoadedModules   = @($PwshConfig17LoadedModules)
+        SkippedModules  = @($PwshConfig17SkippedModules)
+        FailedModules   = @($PwshConfig17FailedModules)
+        LoadErrors      = @($PwshConfig17LoadErrors)
+        LoadWarnings    = @($PwshConfig17LoadWarnings)
+    }
+
+    [pscustomobject]@{
+        Summary = [pscustomobject]@{
+            Status  = $PwshConfig17SummaryStatus
+            Message = @($PwshConfig17SummaryReasons)
+        }
+
+        Runtime = [pscustomobject]@{
+            Root             = $PwshConfig17RuntimeRoot
+            ProfileDirectory = $PwshConfig17ProfileDirectory
+            Exists           = (
+                $null -ne $PwshConfig17RuntimeRoot -and
+                (Test-Path -LiteralPath $PwshConfig17RuntimeRoot -PathType Container)
+            )
+        }
+
+        Loader        = $PwshConfig17Loader
+        Modules       = $PwshConfig17ModuleStatus
+        Platform      = $PwshConfig17PlatformStatus
+        Customization = $PwshConfig17Customization
+
+        Diagnostics = [pscustomobject]@{
+            Available   = [bool]$PwshConfig17DiagnosticState.StateAvailable
+            Errors      = @($PwshConfig17LoadErrors)
+            Warnings    = @($PwshConfig17LoadWarnings)
+            HasErrors   = ($PwshConfig17LoadErrors.Count -gt 0)
+            HasWarnings = ($PwshConfig17LoadWarnings.Count -gt 0)
+        }
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Show-ProfileStatus
+# ---------------------------------------------------------------------------
+
+function Show-ProfileStatus {
+    <#
+    .SYNOPSIS
+        Displays profile runtime status.
+
+    .DESCRIPTION
+        Displays the runtime summary, loader state, module inventory,
+        platform extension, customization status, and diagnostics.
+
+    .PARAMETER Detailed
+        Displays individual module states and diagnostic details.
+
+    .EXAMPLE
+        Show-ProfileStatus
+
+    .EXAMPLE
+        Show-ProfileStatus -Detailed
+    #>
+
+    [CmdletBinding()]
+    param(
+        [switch]$Detailed
+    )
+
+    $PwshConfig17Status = Get-ProfileStatus
+
+    if ($null -eq $PwshConfig17Status) {
+        Write-Warning 'Profile status information is unavailable.'
+        return
+    }
+
+    $PwshConfig17SummaryColor = switch (
+        $PwshConfig17Status.Summary.Status
+    ) {
+        'OK'      { 'Green' }
+        'REVIEW'  { 'Red' }
+        'UNKNOWN' { 'Yellow' }
+        default   { 'Yellow' }
+    }
+
+    Write-Host ''
+    Write-Host 'PowerShell Profile Status' -ForegroundColor Cyan
+    Write-Host '=========================' -ForegroundColor Cyan
+
+    Write-Host (
+        'Overall status: {0}' -f $PwshConfig17Status.Summary.Status
+    ) -ForegroundColor $PwshConfig17SummaryColor
+
+    Write-Host (
+        'Runtime: {0}' -f $PwshConfig17Status.Runtime.Root
+    )
+
+    Write-Host (
+        'Platform: {0}' -f $PwshConfig17Status.Platform.Name
+    )
+
+    Write-Host (
+        'Platform profile: {0}' -f $PwshConfig17Status.Platform.Status
+    )
+
+    Write-Host (
+        'Customization: {0}' -f $PwshConfig17Status.Customization.Status
+    )
+
+    Write-Host (
+        'Loader state available: {0}' -f
+        $PwshConfig17Status.Loader.StateAvailable
+    )
+
+    Write-Host "`nModule summary" -ForegroundColor Yellow
+
+    Write-Host (
+        '  Expected: {0}' -f $PwshConfig17Status.Modules.Count.Expected
+    )
+
+    Write-Host (
+        '  Existing: {0}' -f $PwshConfig17Status.Modules.Count.Existing
+    )
+
+    Write-Host (
+        '  Loaded:   {0}' -f $PwshConfig17Status.Modules.Count.Loaded
+    )
+
+    Write-Host (
+        '  Skipped:  {0}' -f $PwshConfig17Status.Modules.Count.Skipped
+    )
+
+    Write-Host (
+        '  Failed:   {0}' -f $PwshConfig17Status.Modules.Count.Failed
+    )
+
+    Write-Host (
+        '  Missing:  {0}' -f $PwshConfig17Status.Modules.Count.Missing
+    )
+
+    foreach ($PwshConfig17Message in $PwshConfig17Status.Summary.Message) {
+        if (-not [string]::IsNullOrWhiteSpace([string]$PwshConfig17Message)) {
+            Write-Host (
+                '  - {0}' -f $PwshConfig17Message
+            ) -ForegroundColor $PwshConfig17SummaryColor
+        }
+    }
+
+    if ($PwshConfig17Status.Modules.Missing.Count -gt 0) {
+        Write-Host "`nMissing profile modules" -ForegroundColor Red
+
+        foreach ($PwshConfig17Module in $PwshConfig17Status.Modules.Missing) {
+            Write-Host "  - $PwshConfig17Module" -ForegroundColor Red
+        }
+    }
+
+    if ($PwshConfig17Status.Modules.Failed.Count -gt 0) {
+        Write-Host "`nFailed profile modules" -ForegroundColor Red
+
+        foreach ($PwshConfig17Module in $PwshConfig17Status.Modules.Failed) {
+            Write-Host "  - $PwshConfig17Module" -ForegroundColor Red
+        }
+    }
+
+    if ($PwshConfig17Status.Loader.LoadErrors.Count -gt 0) {
+        Write-Host "`nLoader errors" -ForegroundColor Red
+
+        foreach ($PwshConfig17Record in $PwshConfig17Status.Loader.LoadErrors) {
+            $PwshConfig17Message = Get-PwshProfileRecordMessage `
+                -Record $PwshConfig17Record
+
+            Write-Host "  - $PwshConfig17Message" -ForegroundColor Red
+        }
+    }
+
+    if ($PwshConfig17Status.Loader.LoadWarnings.Count -gt 0) {
+        Write-Host "`nLoader warnings" -ForegroundColor Yellow
+
+        foreach ($PwshConfig17Record in $PwshConfig17Status.Loader.LoadWarnings) {
+            $PwshConfig17Message = Get-PwshProfileRecordMessage `
+                -Record $PwshConfig17Record
+
+            Write-Host "  - $PwshConfig17Message" -ForegroundColor Yellow
+        }
+    }
+
+    if ($Detailed) {
+        Write-Host "`nRuntime details" -ForegroundColor Yellow
+
+        Write-Host (
+            '  Profile directory: {0}' -f
+            $PwshConfig17Status.Runtime.ProfileDirectory
+        )
+
+        Write-Host (
+            '  Runtime exists:    {0}' -f
+            $PwshConfig17Status.Runtime.Exists
+        )
+
+        Write-Host (
+            '  Platform file:     {0}' -f
+            $PwshConfig17Status.Platform.File
+        )
+
+        Write-Host (
+            '  Platform path:     {0}' -f
+            $PwshConfig17Status.Platform.Path
+        )
+
+        Write-Host (
+            '  Platform file exists: {0}' -f
+            $PwshConfig17Status.Platform.FileExists
+        )
+
+        Write-Host (
+            '  Customization path: {0}' -f
+            $PwshConfig17Status.Customization.Path
+        )
+
+        Write-Host (
+            '  Customization exists: {0}' -f
+            $PwshConfig17Status.Customization.Exists
+        )
+
+        Write-Host "`nModule details" -ForegroundColor Yellow
+
+        $PwshConfig17ModuleStates = @{}
+
+        foreach ($PwshConfig17Module in $PwshConfig17Status.Modules.Loaded) {
+            $PwshConfig17ModuleStates[$PwshConfig17Module] = 'Loaded'
+        }
+
+        foreach ($PwshConfig17Module in $PwshConfig17Status.Modules.Skipped) {
+            $PwshConfig17ModuleStates[$PwshConfig17Module] = 'Skipped'
+        }
+
+        foreach ($PwshConfig17Module in $PwshConfig17Status.Modules.Failed) {
+            $PwshConfig17ModuleStates[$PwshConfig17Module] = 'Failed'
+        }
+
+        foreach ($PwshConfig17Module in $PwshConfig17Status.Modules.Missing) {
+            $PwshConfig17ModuleStates[$PwshConfig17Module] = 'Missing'
+        }
+
+        foreach ($PwshConfig17Module in $PwshConfig17Status.Modules.Expected) {
+            $PwshConfig17ModuleState = if (
+                $PwshConfig17ModuleStates.ContainsKey($PwshConfig17Module)
+            ) {
+                $PwshConfig17ModuleStates[$PwshConfig17Module]
+            }
+            elseif ($PwshConfig17Status.Modules.Existing -contains $PwshConfig17Module) {
+                'Existing'
+            }
+            else {
+                'Unknown'
+            }
+
+            $PwshConfig17ModuleColor = switch ($PwshConfig17ModuleState) {
+                'Loaded'   { 'Green' }
+                'Failed'   { 'Red' }
+                'Missing'  { 'Red' }
+                'Skipped'  { 'Yellow' }
+                'Existing' { 'DarkGray' }
+                default    { 'Yellow' }
+            }
+
+            Write-Host (
+                '  {0,-24} {1}' -f
+                $PwshConfig17Module,
+                $PwshConfig17ModuleState
+            ) -ForegroundColor $PwshConfig17ModuleColor
+        }
+
+        Write-Host "`nDiagnostic availability" -ForegroundColor Yellow
+
+        Write-Host (
+            '  Loader state: {0}' -f
+            $PwshConfig17Status.Loader.StateAvailable
+        )
+
+        Write-Host (
+            '  Diagnostics:  {0}' -f
+            $PwshConfig17Status.Diagnostics.Available
+        )
+
+        Write-Host (
+            '  Errors:       {0}' -f
+            $PwshConfig17Status.Diagnostics.Errors.Count
+        )
+
+        Write-Host (
+            '  Warnings:     {0}' -f
+            $PwshConfig17Status.Diagnostics.Warnings.Count
+        )
+
+        if ($PwshConfig17Status.Loader.StateProperties) {
+            Write-Host "`nLoader state properties" -ForegroundColor Yellow
+
+            $PwshConfig17Status.Loader.StateProperties |
+                Format-List
+        }
+    }
+
+    Write-Host ''
+
+    return $PwshConfig17Status
+}
+
+# ---------------------------------------------------------------------------
+# Find-ProfileCommand
+# ---------------------------------------------------------------------------
+
+function Find-ProfileCommand {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory, Position = 0, ValueFromPipeline)]
+        [ValidateNotNullOrEmpty()]
+        [string]$Name
+    )
+
+    process {
+        $PwshConfig17Results = @(
+            Get-PwshProfileHelpCatalog | Where-Object {
+                $_.Name -like "*$Name*" -or
+                $_.Description -like "*$Name*" -or
+                $_.Category -like "*$Name*"
+            }
+        )
+
+        if ($PwshConfig17Results.Count -eq 0) {
+            Write-Verbose "No catalog entries matched '$Name'."
+
+            $PwshConfig17Commands = @(
+                Get-Command -Name "*$Name*" -ErrorAction SilentlyContinue
+            )
+
+            if ($PwshConfig17Commands.Count -gt 0) {
+                $PwshConfig17Commands |
+                    Select-Object Name, CommandType, Source, Definition
+            }
+            else {
+                Write-Warning "No commands found matching '$Name'."
+            }
+
+            return
+        }
+
+        $PwshConfig17Results |
+            Sort-Object Category, Name |
+            Format-Table Category, Name, Description, Type -AutoSize
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Alias registration
+# ---------------------------------------------------------------------------
+
+foreach ($PwshConfig17AliasDefinition in $PwshConfig17AliasDefinitions) {
+    $PwshConfig17ExistingCommand = Get-Command `
+        -Name $PwshConfig17AliasDefinition.Name `
+        -ErrorAction SilentlyContinue
+
+    if ($null -ne $PwshConfig17ExistingCommand) {
+        if (
+            $PwshConfig17ExistingCommand.CommandType -eq 'Alias' -and
+            $PwshConfig17ExistingCommand.Definition -eq
+                $PwshConfig17AliasDefinition.Target
+        ) {
+            continue
+        }
+
+        # Do not replace commands or aliases owned by PowerShell or the user.
+        continue
+    }
+
+    Set-Alias `
+        -Name $PwshConfig17AliasDefinition.Name `
+        -Value $PwshConfig17AliasDefinition.Target `
+        -Scope Script `
+        -Force
+}
+
+# ---------------------------------------------------------------------------
+# Cleanup temporary variables
+#
+# Keep the catalog and module inventory in script scope. Public functions
+# depend on both variables after this file has finished loading.
+# ---------------------------------------------------------------------------
+
+$PwshConfig17TemporaryVariables = @(
+    'PwshConfig17AliasDefinitions'
+    'PwshConfig17AliasDefinition'
+    'PwshConfig17ExistingCommand'
+    'PwshConfig17TemporaryVariables'
+)
+
+foreach ($PwshConfig17TemporaryVariable in $PwshConfig17TemporaryVariables) {
+    Remove-Variable `
+        -Name $PwshConfig17TemporaryVariable `
+        -Scope Script `
+        -Force `
+        -ErrorAction SilentlyContinue
+}

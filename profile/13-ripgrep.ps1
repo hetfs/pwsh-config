@@ -1,27 +1,24 @@
+
 #Requires -Version 7.0
 
 <#
 .SYNOPSIS
-    Provides optional ripgrep integration and search helpers.
+    Provides optional ripgrep search functions.
 
 .DESCRIPTION
-    Adds PowerShell-friendly functions for searching text with ripgrep (rg).
+    Integrates ripgrep with the PowerShell profile through two commands:
 
-    Commands:
-      Search-Text       Searches file contents.
-      Search-TextFiles  Lists files containing matching text.
-
-    Ripgrep availability is checked at invocation time. The commands remain
-    available when rg is not installed, allowing installation during the
-    current session without reloading the profile.
+      Search-Text
+      Search-TextFiles
 
     This module:
-      - Resolves rg as an external application.
+      - Registers its commands even when ripgrep is unavailable.
+      - Checks dependencies when commands are invoked.
       - Preserves existing user commands, aliases, and cmdlets.
+      - Replaces its own function definitions when the profile is re-sourced.
       - Supports Windows, Linux, and macOS.
-      - Does not install, update, or configure external tools.
+      - Does not install or update external tools.
       - Does not modify persistent environment variables.
-      - Replaces its own definitions when the profile is re-sourced.
 
 .EXAMPLE
     Search-Text 'TODO'
@@ -75,51 +72,17 @@
 #>
 
 # ---------------------------------------------------------------------------
-# Module identity
-# ---------------------------------------------------------------------------
-
-$PwshConfigRipgrepModule = '13-ripgrep'
-$PwshConfigRipgrepMarker = 'pwsh-config:13-ripgrep'
-$PwshConfigRipgrepDiagnosticShimCreated = $false
-
-# ---------------------------------------------------------------------------
 # Diagnostics integration
 #
-# Prefer the shared diagnostics helper supplied by 00-core.ps1.
-# Create a temporary fallback only when the command name is completely free.
+# Use the shared diagnostics function when available.
+# Do not create global diagnostic functions or temporary shims.
 # ---------------------------------------------------------------------------
 
 $PwshConfigRipgrepDiagnosticCommand = Get-Command `
     -Name 'Write-PwshConfigDiagnostic' `
-    -ErrorAction SilentlyContinue
-
-if ($null -eq $PwshConfigRipgrepDiagnosticCommand) {
-    function Write-PwshConfigDiagnostic {
-        [CmdletBinding()]
-        param(
-            [Parameter(Mandatory)]
-            [string]$Module,
-
-            [Parameter(Mandatory)]
-            [ValidateSet('Loaded', 'Skipped', 'Warning', 'Error', 'Info')]
-            [string]$Status,
-
-            [Parameter()]
-            [string]$Message
-        )
-
-        $Prefix = "pwsh-config [$Module] $Status"
-
-        if ([string]::IsNullOrWhiteSpace($Message)) {
-            Write-Verbose $Prefix
-        }
-        else {
-            Write-Verbose "$Prefix : $Message"
-        }
-    }
-
-    $PwshConfigRipgrepDiagnosticShimCreated = $true
-}
+    -CommandType Function `
+    -ErrorAction SilentlyContinue |
+    Select-Object -First 1
 
 # ---------------------------------------------------------------------------
 # Diagnostic wrapper
@@ -127,16 +90,14 @@ if ($null -eq $PwshConfigRipgrepDiagnosticCommand) {
 
 $PwshConfigRipgrepWriteDiagnostic = {
     param(
+        [Parameter(Mandatory)]
         [string]$Status,
+
+        [Parameter()]
         [string]$Message
     )
 
-    $DiagnosticFunction = Get-Command `
-        -Name 'Write-PwshConfigDiagnostic' `
-        -CommandType Function `
-        -ErrorAction SilentlyContinue
-
-    if ($null -ne $DiagnosticFunction) {
+    if ($null -ne $PwshConfigRipgrepDiagnosticCommand) {
         Write-PwshConfigDiagnostic `
             -Module '13-ripgrep' `
             -Status $Status `
@@ -157,8 +118,9 @@ $PwshConfigRipgrepWriteDiagnostic = {
 # ---------------------------------------------------------------------------
 # Command ownership checks
 #
-# Existing aliases, functions, cmdlets, scripts, and filters are preserved.
-# Only a function carrying this module's ownership marker may be replaced.
+# Preserve existing aliases, functions, cmdlets, scripts, and filters.
+# Replace only functions carrying this module's ownership marker.
+#
 # External applications do not block PowerShell function registration.
 # ---------------------------------------------------------------------------
 
@@ -169,9 +131,12 @@ $PwshConfigRipgrepCanRegister = {
     )
 
     $ExistingCommands = @(
-        Get-Command -Name $Name -All -ErrorAction SilentlyContinue |
+        Get-Command `
+            -Name $Name `
+            -All `
+            -ErrorAction SilentlyContinue |
             Where-Object {
-                $_.CommandType -in @(
+                $_.CommandType.ToString() -in @(
                     'Alias',
                     'Function',
                     'Cmdlet',
@@ -262,8 +227,11 @@ if (& $PwshConfigRipgrepCanRegister -Name 'Search-Text') {
 
         .PARAMETER RipgrepArgument
             Additional native arguments passed to ripgrep. These arguments
-            are appended after the generated options and before the pattern.
+            are appended after generated options and before the pattern.
         #>
+
+        # pwsh-config:13-ripgrep
+
         [CmdletBinding()]
         param(
             [Parameter(Mandatory, Position = 0)]
@@ -318,8 +286,6 @@ if (& $PwshConfigRipgrepCanRegister -Name 'Search-Text') {
             [string[]]$RipgrepArgument
         )
 
-        # pwsh-config:13-ripgrep
-
         if ($IgnoreCase -and $CaseSensitive) {
             throw 'Use either -IgnoreCase or -CaseSensitive, not both.'
         }
@@ -335,6 +301,10 @@ if (& $PwshConfigRipgrepCanRegister -Name 'Search-Text') {
         }
 
         $ExecutablePath = $Executable.Source
+
+        if ([string]::IsNullOrWhiteSpace($ExecutablePath)) {
+            $ExecutablePath = $Executable.Definition
+        }
 
         if ([string]::IsNullOrWhiteSpace($ExecutablePath)) {
             throw 'ripgrep was found, but its executable path could not be resolved.'
@@ -360,23 +330,29 @@ if (& $PwshConfigRipgrepCanRegister -Name 'Search-Text') {
 
         if ($PSBoundParameters.ContainsKey('Context')) {
             $Arguments.Add('--context')
-            $Arguments.Add($Context.ToString(
-                [Globalization.CultureInfo]::InvariantCulture
-            ))
+            $Arguments.Add(
+                $Context.ToString(
+                    [Globalization.CultureInfo]::InvariantCulture
+                )
+            )
         }
 
         if ($PSBoundParameters.ContainsKey('BeforeContext')) {
             $Arguments.Add('--before-context')
-            $Arguments.Add($BeforeContext.ToString(
-                [Globalization.CultureInfo]::InvariantCulture
-            ))
+            $Arguments.Add(
+                $BeforeContext.ToString(
+                    [Globalization.CultureInfo]::InvariantCulture
+                )
+            )
         }
 
         if ($PSBoundParameters.ContainsKey('AfterContext')) {
             $Arguments.Add('--after-context')
-            $Arguments.Add($AfterContext.ToString(
-                [Globalization.CultureInfo]::InvariantCulture
-            ))
+            $Arguments.Add(
+                $AfterContext.ToString(
+                    [Globalization.CultureInfo]::InvariantCulture
+                )
+            )
         }
 
         if ($Hidden) {
@@ -440,6 +416,7 @@ if (& $PwshConfigRipgrepCanRegister -Name 'Search-Text') {
             }
         }
 
+        # End option parsing before the pattern and paths.
         $Arguments.Add('--')
         $Arguments.Add($Pattern)
 
@@ -447,10 +424,14 @@ if (& $PwshConfigRipgrepCanRegister -Name 'Search-Text') {
             $Arguments.Add($ResolvedPath)
         }
 
-        # Do not convert rg's normal exit codes into PowerShell exceptions.
+        # Preserve ripgrep's normal exit codes instead of converting them
+        # into PowerShell exceptions through ErrorActionPreference.
         $PSNativeCommandUseErrorActionPreference = $false
 
-        & $ExecutablePath @Arguments.ToArray()
+        # Native-command splatting requires a variable, not a method call.
+        $NativeArguments = $Arguments.ToArray()
+
+        & $ExecutablePath @NativeArguments
     }
 
     & $PwshConfigRipgrepWriteDiagnostic `
@@ -515,8 +496,11 @@ if (& $PwshConfigRipgrepCanRegister -Name 'Search-TextFiles') {
 
         .PARAMETER RipgrepArgument
             Additional native arguments passed to ripgrep. These arguments
-            are appended after the generated options and before the pattern.
+            are appended after generated options and before the pattern.
         #>
+
+        # pwsh-config:13-ripgrep
+
         [CmdletBinding()]
         param(
             [Parameter(Mandatory, Position = 0)]
@@ -559,8 +543,6 @@ if (& $PwshConfigRipgrepCanRegister -Name 'Search-TextFiles') {
             [string[]]$RipgrepArgument
         )
 
-        # pwsh-config:13-ripgrep
-
         if ($IgnoreCase -and $CaseSensitive) {
             throw 'Use either -IgnoreCase or -CaseSensitive, not both.'
         }
@@ -576,6 +558,10 @@ if (& $PwshConfigRipgrepCanRegister -Name 'Search-TextFiles') {
         }
 
         $ExecutablePath = $Executable.Source
+
+        if ([string]::IsNullOrWhiteSpace($ExecutablePath)) {
+            $ExecutablePath = $Executable.Definition
+        }
 
         if ([string]::IsNullOrWhiteSpace($ExecutablePath)) {
             throw 'ripgrep was found, but its executable path could not be resolved.'
@@ -662,6 +648,7 @@ if (& $PwshConfigRipgrepCanRegister -Name 'Search-TextFiles') {
             }
         }
 
+        # End option parsing before the pattern and paths.
         $Arguments.Add('--')
         $Arguments.Add($Pattern)
 
@@ -671,7 +658,9 @@ if (& $PwshConfigRipgrepCanRegister -Name 'Search-TextFiles') {
 
         $PSNativeCommandUseErrorActionPreference = $false
 
-        & $ExecutablePath @Arguments.ToArray()
+        $NativeArguments = $Arguments.ToArray()
+
+        & $ExecutablePath @NativeArguments
     }
 
     & $PwshConfigRipgrepWriteDiagnostic `
@@ -688,19 +677,8 @@ else {
 # Cleanup
 # ---------------------------------------------------------------------------
 
-if ($PwshConfigRipgrepDiagnosticShimCreated) {
-    Remove-Item `
-        -Path Function:\Write-PwshConfigDiagnostic `
-        -ErrorAction SilentlyContinue
-}
-
-Remove-Variable `
-    -Name @(
-        'PwshConfigRipgrepModule',
-        'PwshConfigRipgrepMarker',
-        'PwshConfigRipgrepDiagnosticShimCreated',
-        'PwshConfigRipgrepDiagnosticCommand',
-        'PwshConfigRipgrepWriteDiagnostic',
-        'PwshConfigRipgrepCanRegister'
-    ) `
-    -ErrorAction SilentlyContinue
+Remove-Variable -Name @(
+    'PwshConfigRipgrepDiagnosticCommand',
+    'PwshConfigRipgrepWriteDiagnostic',
+    'PwshConfigRipgrepCanRegister'
+) -ErrorAction SilentlyContinue

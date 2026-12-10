@@ -1,4 +1,3 @@
-
 #Requires -Version 7.0
 
 <#
@@ -25,7 +24,7 @@
 
         PWSH_CONFIG_SKIP_USER_PATHS=1
 
-    The Add-ProfileUserPaths function remains available when automatic
+    Add-ProfileUserPaths remains available when automatic
     initialization is disabled.
 
 .NOTES
@@ -35,589 +34,777 @@
       when the core function is unavailable.
 
     PATH changes affect only the current PowerShell process.
+
+    Module ownership marker:
+      pwsh-config:01-environment:v2
 #>
 
-# ============================================================
-# Diagnostics
-# ============================================================
+& {
+    $ModuleMarker = 'pwsh-config:01-environment:v2'
 
-function Write-ProfileEnvironmentDiagnostic {
-    <#
-    .SYNOPSIS
-        Writes an environment-module diagnostic.
+    # ========================================================
+    # Internal Function Definitions
+    # ========================================================
 
-    .DESCRIPTION
-        Delegates to the core diagnostic implementation when available.
-        Provides a standalone fallback for isolated module testing.
-    #>
+    $FunctionDefinitions = [ordered]@{
 
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)]
-        [ValidateSet('Loaded', 'Skipped', 'Warning', 'Error', 'Info')]
-        [string]$Status,
+        '__PwshConfig01V2_WriteDiagnostic' = {
 
-        [Parameter(Mandatory)]
-        [AllowEmptyString()]
-        [string]$Message
-    )
+            [CmdletBinding()]
+            param(
+                [Parameter(Mandatory)]
+                [ValidateSet('Loaded', 'Skipped', 'Warning', 'Error', 'Info')]
+                [string]$Status,
 
-    $DiagnosticCommand = Get-Command `
-        -Name 'Write-PwshConfigDiagnostic' `
-        -CommandType Function `
-        -ErrorAction SilentlyContinue
-
-    if ($null -ne $DiagnosticCommand) {
-        Write-PwshConfigDiagnostic `
-            -Module '01-environment' `
-            -Status $Status `
-            -Message $Message
-
-        return
-    }
-
-    $FullMessage = 'pwsh-config [01-environment] {0}: {1}' -f
-        $Status,
-        $Message
-
-    switch ($Status) {
-        'Warning' {
-            Write-Warning -Message $FullMessage -WarningAction Continue
-        }
-
-        'Error' {
-            Write-Error -Message $FullMessage -ErrorAction Continue
-        }
-
-        default {
-            Write-Verbose -Message $FullMessage
-        }
-    }
-}
-
-# ============================================================
-# PATH Management
-# ============================================================
-
-function Add-ProfilePath {
-    <#
-    .SYNOPSIS
-        Adds an existing directory to the current process PATH.
-
-    .DESCRIPTION
-        Adds a directory to PATH without adding a duplicate normalized
-        path entry.
-
-        Environment variables in the supplied path are expanded before
-        validation. Surrounding quotes are removed to support paths
-        supplied by installers and configuration files.
-
-        Existing PATH entries are preserved except for empty entries,
-        which are removed when PATH is rebuilt.
-
-        Duplicate detection compares normalized full paths. Symbolic
-        links are not resolved, so different paths to the same physical
-        directory may still be treated as separate entries.
-
-        Path comparisons are case-insensitive on Windows and
-        case-sensitive on Unix-like platforms.
-
-    .PARAMETER Path
-        Directory to add to PATH.
-
-    .PARAMETER Position
-        Where to place the directory.
-
-        Prepend (default) places the directory first, allowing it to
-        take precedence over existing entries.
-
-        Append places it last, allowing existing entries to take
-        precedence.
-
-    .OUTPUTS
-        System.Boolean
-        True when PATH was changed; otherwise, False.
-    #>
-
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)]
-        [ValidateNotNullOrEmpty()]
-        [string]$Path,
-
-        [ValidateSet('Prepend', 'Append')]
-        [string]$Position = 'Prepend'
-    )
-
-    $ExpandedPath = [Environment]::ExpandEnvironmentVariables(
-        $Path.Trim()
-    )
-
-    if ([string]::IsNullOrWhiteSpace($ExpandedPath)) {
-        Write-ProfileEnvironmentDiagnostic `
-            -Status 'Warning' `
-            -Message 'The supplied PATH directory is empty.'
-
-        return $false
-    }
-
-    # Remove surrounding quotes from paths supplied by configuration.
-    $ExpandedPath = $ExpandedPath.Trim('"').Trim("'")
-
-    if ([string]::IsNullOrWhiteSpace($ExpandedPath)) {
-        Write-ProfileEnvironmentDiagnostic `
-            -Status 'Warning' `
-            -Message 'The supplied PATH directory is empty after quote removal.'
-
-        return $false
-    }
-
-    if (-not (Test-Path `
-        -LiteralPath $ExpandedPath `
-        -PathType Container `
-        -ErrorAction SilentlyContinue)) {
-
-        Write-ProfileEnvironmentDiagnostic `
-            -Status 'Skipped' `
-            -Message "PATH directory does not exist: $ExpandedPath"
-
-        return $false
-    }
-
-    try {
-        $ResolvedPath = [System.IO.Path]::GetFullPath($ExpandedPath)
-    }
-    catch {
-        Write-ProfileEnvironmentDiagnostic `
-            -Status 'Warning' `
-            -Message (
-                "Invalid PATH directory '{0}': {1}" -f
-                $ExpandedPath,
-                $_.Exception.Message
+                [Parameter(Mandatory)]
+                [AllowEmptyString()]
+                [string]$Message
             )
 
-        return $false
-    }
+            if ($false) {
+                'pwsh-config:01-environment:v2'
+            }
 
-    $PathSeparator = [string][System.IO.Path]::PathSeparator
+            $CoreDiagnostic = Get-Command `
+                -Name 'Write-PwshConfigDiagnostic' `
+                -CommandType Function `
+                -ErrorAction SilentlyContinue
 
-    $PathComparison = if ($IsWindows) {
-        [System.StringComparison]::OrdinalIgnoreCase
-    }
-    else {
-        [System.StringComparison]::Ordinal
-    }
+            if ($null -ne $CoreDiagnostic) {
+                Write-PwshConfigDiagnostic `
+                    -Module '01-environment' `
+                    -Status $Status `
+                    -Message $Message
 
-    $CurrentEntries = @()
+                return
+            }
 
-    if (-not [string]::IsNullOrWhiteSpace($env:PATH)) {
-        $CurrentEntries = @(
-            $env:PATH -split [regex]::Escape($PathSeparator) |
-                Where-Object {
-                    -not [string]::IsNullOrWhiteSpace($_)
+            $FullMessage = 'pwsh-config [01-environment] {0}: {1}' -f
+                $Status,
+                $Message
+
+            switch ($Status) {
+                'Warning' {
+                    Write-Warning -Message $FullMessage
                 }
-        )
-    }
 
-    foreach ($Entry in $CurrentEntries) {
-        $NormalizedEntry = $Entry.Trim().Trim('"').Trim("'")
+                'Error' {
+                    Write-Error `
+                        -Message $FullMessage `
+                        -ErrorAction Continue
+                }
 
-        if ([string]::IsNullOrWhiteSpace($NormalizedEntry)) {
-            continue
+                default {
+                    Write-Verbose -Message $FullMessage
+                }
+            }
         }
 
-        try {
-            $ExistingPath = [System.IO.Path]::GetFullPath(
-                [Environment]::ExpandEnvironmentVariables(
-                    $NormalizedEntry
-                )
+        '__PwshConfig01V2_NormalizePath' = {
+
+            [CmdletBinding()]
+            param(
+                [Parameter(Mandatory)]
+                [AllowEmptyString()]
+                [string]$Path
             )
-        }
-        catch {
-            # Preserve existing entries that cannot be normalized.
-            continue
+
+            if ($false) {
+                'pwsh-config:01-environment:v2'
+            }
+
+            $Candidate = $Path.Trim()
+
+            if ([string]::IsNullOrWhiteSpace($Candidate)) {
+                throw 'The supplied path is empty.'
+            }
+
+            # Remove matching surrounding quotes. Reject unmatched quotes.
+            $StartsWithQuote = (
+                $Candidate.StartsWith('"') -or
+                $Candidate.StartsWith("'")
+            )
+
+            $EndsWithQuote = (
+                $Candidate.EndsWith('"') -or
+                $Candidate.EndsWith("'")
+            )
+
+            if ($StartsWithQuote -or $EndsWithQuote) {
+                if (
+                    $Candidate.Length -lt 2 -or
+                    $Candidate[0] -ne $Candidate[$Candidate.Length - 1]
+                ) {
+                    throw 'The supplied path contains unmatched surrounding quotes.'
+                }
+
+                $Candidate = $Candidate.Substring(
+                    1,
+                    $Candidate.Length - 2
+                )
+            }
+
+            if ([string]::IsNullOrWhiteSpace($Candidate)) {
+                throw 'The supplied path is empty after quote removal.'
+            }
+
+            $Candidate = [Environment]::ExpandEnvironmentVariables(
+                $Candidate
+            )
+
+            return [System.IO.Path]::GetFullPath($Candidate)
         }
 
-        if ([string]::Equals(
-            $ExistingPath,
-            $ResolvedPath,
-            $PathComparison
-        )) {
-            Write-ProfileEnvironmentDiagnostic `
+        # ====================================================
+        # Public Function: Add-ProfilePath
+        # ====================================================
+
+        'Add-ProfilePath' = {
+
+            <#
+            .SYNOPSIS
+                Adds or repositions a directory in the current process PATH.
+
+            .DESCRIPTION
+                Adds a directory to PATH without creating duplicate
+                normalized entries.
+
+                Existing matching entries are repositioned when necessary.
+                Unrelated entries retain their original relative order.
+
+                Path comparisons are case-insensitive on Windows and
+                case-sensitive on Unix-like platforms.
+
+                Changes affect only the current PowerShell process.
+
+            .PARAMETER Path
+                Directory to add to PATH.
+
+            .PARAMETER Position
+                Prepend places the directory first.
+                Append places the directory last.
+
+            .OUTPUTS
+                System.Boolean
+                True when PATH was changed; otherwise, False.
+            #>
+
+            [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'Low')]
+            param(
+                [Parameter(Mandatory)]
+                [ValidateNotNullOrEmpty()]
+                [string]$Path,
+
+                [ValidateSet('Prepend', 'Append')]
+                [string]$Position = 'Prepend'
+            )
+
+            if ($false) {
+                'pwsh-config:01-environment:v2'
+            }
+
+            try {
+                $ResolvedPath = __PwshConfig01V2_NormalizePath -Path $Path
+            }
+            catch {
+                __PwshConfig01V2_WriteDiagnostic `
+                    -Status 'Warning' `
+                    -Message (
+                        "Invalid PATH directory '{0}': {1}" -f
+                        $Path,
+                        $_.Exception.Message
+                    )
+
+                return $false
+            }
+
+            if (-not (Test-Path `
+                -LiteralPath $ResolvedPath `
+                -PathType Container `
+                -ErrorAction SilentlyContinue)) {
+
+                __PwshConfig01V2_WriteDiagnostic `
+                    -Status 'Skipped' `
+                    -Message "PATH directory does not exist: $ResolvedPath"
+
+                return $false
+            }
+
+            $PathSeparator = [string][System.IO.Path]::PathSeparator
+
+            $PathComparison = if ($IsWindows) {
+                [System.StringComparison]::OrdinalIgnoreCase
+            }
+            else {
+                [System.StringComparison]::Ordinal
+            }
+
+            $CurrentPath = [string]$env:PATH
+            $CurrentEntries = @()
+
+            if (-not [string]::IsNullOrWhiteSpace($CurrentPath)) {
+                $CurrentEntries = @(
+                    $CurrentPath -split [regex]::Escape($PathSeparator) |
+                        Where-Object {
+                            -not [string]::IsNullOrWhiteSpace($_)
+                        }
+                )
+            }
+
+            # Remove all normalized occurrences of the target directory.
+            # Preserve unrelated entries in their original order.
+            $RemainingEntries = [System.Collections.Generic.List[string]]::new()
+
+            foreach ($Entry in $CurrentEntries) {
+                $NormalizedEntry = $null
+
+                try {
+                    $NormalizedEntry = __PwshConfig01V2_NormalizePath `
+                        -Path $Entry
+                }
+                catch {
+                    # Preserve entries that cannot be normalized.
+                }
+
+                if (
+                    $null -ne $NormalizedEntry -and
+                    [string]::Equals(
+                        $NormalizedEntry,
+                        $ResolvedPath,
+                        $PathComparison
+                    )
+                ) {
+                    continue
+                }
+
+                $RemainingEntries.Add($Entry)
+            }
+
+            if ($Position -eq 'Prepend') {
+                $UpdatedEntries = @($ResolvedPath) + @($RemainingEntries.ToArray())
+            }
+            else {
+                $UpdatedEntries = @($RemainingEntries.ToArray()) + @($ResolvedPath)
+            }
+
+            $UpdatedPath = $UpdatedEntries -join $PathSeparator
+
+            if ([string]::Equals(
+                $CurrentPath,
+                $UpdatedPath,
+                [System.StringComparison]::Ordinal
+            )) {
+                __PwshConfig01V2_WriteDiagnostic `
+                    -Status 'Info' `
+                    -Message "PATH already contains '$ResolvedPath' in the requested position."
+
+                return $false
+            }
+
+            if (-not $PSCmdlet.ShouldProcess(
+                'Current process PATH',
+                "Add or reposition '$ResolvedPath' ($Position)"
+            )) {
+                return $false
+            }
+
+            $env:PATH = $UpdatedPath
+
+            __PwshConfig01V2_WriteDiagnostic `
+                -Status 'Info' `
+                -Message "Configured PATH ($Position): $ResolvedPath"
+
+            return $true
+        }
+
+        # ====================================================
+        # Public Function: Add-ProfileUserPaths
+        # ====================================================
+
+        'Add-ProfileUserPaths' = {
+
+            <#
+            .SYNOPSIS
+                Adds existing user-level tool directories to PATH.
+
+            .DESCRIPTION
+                Configures these directories when they exist:
+
+                  - ~/.local/bin
+                  - ~/.cargo/bin
+
+                Existing matching entries are repositioned to enforce
+                the declared order. Duplicate matching entries are removed.
+
+                Unrelated PATH entries retain their original relative order.
+                Entries that cannot be normalized are preserved.
+
+                Empty PATH entries are removed when PATH is rebuilt.
+
+                Changes affect only the current PowerShell process.
+
+            .PARAMETER Position
+                Prepend places the configured directories first.
+                Append places them last.
+
+            .OUTPUTS
+                PSCustomObject[]
+                One result per configured user directory.
+            #>
+
+            [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'Low')]
+            param(
+                [ValidateSet('Prepend', 'Append')]
+                [string]$Position = 'Prepend'
+            )
+
+            if ($false) {
+                'pwsh-config:01-environment:v2'
+            }
+
+            $Results = [System.Collections.Generic.List[object]]::new()
+
+            if ([string]::IsNullOrWhiteSpace($HOME)) {
+                __PwshConfig01V2_WriteDiagnostic `
+                    -Status 'Warning' `
+                    -Message 'HOME is not set; skipping user tool directory configuration.'
+
+                $Results.Add(
+                    [PSCustomObject]@{
+                        Path          = $null
+                        Exists        = $false
+                        WasPresent    = $false
+                        Added         = $false
+                        ExistingCount = 0
+                        Position      = $Position
+                        WouldChange   = $false
+                        Status        = 'Skipped'
+                    }
+                )
+
+                return $Results.ToArray()
+            }
+
+            $UserPathEntries = @(
+                (Join-Path -Path $HOME -ChildPath '.local/bin')
+                (Join-Path -Path $HOME -ChildPath '.cargo/bin')
+            )
+
+            $ValidEntries = [System.Collections.Generic.List[object]]::new()
+
+            foreach ($Entry in $UserPathEntries) {
+                if (-not (Test-Path `
+                    -LiteralPath $Entry `
+                    -PathType Container `
+                    -ErrorAction SilentlyContinue)) {
+
+                    $Results.Add(
+                        [PSCustomObject]@{
+                            Path          = $Entry
+                            Exists        = $false
+                            WasPresent    = $false
+                            Added         = $false
+                            ExistingCount = 0
+                            Position      = $Position
+                            WouldChange   = $false
+                            Status        = 'Skipped'
+                        }
+                    )
+
+                    __PwshConfig01V2_WriteDiagnostic `
+                        -Status 'Skipped' `
+                        -Message "User tool directory does not exist: $Entry"
+
+                    continue
+                }
+
+                try {
+                    $ResolvedPath = __PwshConfig01V2_NormalizePath `
+                        -Path $Entry
+                }
+                catch {
+                    $Results.Add(
+                        [PSCustomObject]@{
+                            Path          = $Entry
+                            Exists        = $false
+                            WasPresent    = $false
+                            Added         = $false
+                            ExistingCount = 0
+                            Position      = $Position
+                            WouldChange   = $false
+                            Status        = 'Warning'
+                        }
+                    )
+
+                    __PwshConfig01V2_WriteDiagnostic `
+                        -Status 'Warning' `
+                        -Message (
+                            "Invalid user tool directory '{0}': {1}" -f
+                            $Entry,
+                            $_.Exception.Message
+                        )
+
+                    continue
+                }
+
+                $ValidEntries.Add(
+                    [PSCustomObject]@{
+                        Path          = $ResolvedPath
+                        ExistingCount = 0
+                        ExistingIndex = -1
+                    }
+                )
+            }
+
+            if ($ValidEntries.Count -eq 0) {
+                return $Results.ToArray()
+            }
+
+            $PathSeparator = [string][System.IO.Path]::PathSeparator
+
+            $PathComparison = if ($IsWindows) {
+                [System.StringComparison]::OrdinalIgnoreCase
+            }
+            else {
+                [System.StringComparison]::Ordinal
+            }
+
+            $CurrentPath = [string]$env:PATH
+            $CurrentEntries = @()
+
+            if (-not [string]::IsNullOrWhiteSpace($CurrentPath)) {
+                $CurrentEntries = @(
+                    $CurrentPath -split [regex]::Escape($PathSeparator) |
+                        Where-Object {
+                            -not [string]::IsNullOrWhiteSpace($_)
+                        }
+                )
+            }
+
+            # Record the existing count and first position for each
+            # configured directory.
+            for ($Index = 0; $Index -lt $CurrentEntries.Count; $Index++) {
+                $Entry = $CurrentEntries[$Index]
+                $NormalizedEntry = $null
+
+                try {
+                    $NormalizedEntry = __PwshConfig01V2_NormalizePath `
+                        -Path $Entry
+                }
+                catch {
+                    continue
+                }
+
+                foreach ($UserEntry in $ValidEntries) {
+                    if ([string]::Equals(
+                        $NormalizedEntry,
+                        $UserEntry.Path,
+                        $PathComparison
+                    )) {
+                        $UserEntry.ExistingCount++
+
+                        if ($UserEntry.ExistingIndex -eq -1) {
+                            $UserEntry.ExistingIndex = $Index
+                        }
+
+                        break
+                    }
+                }
+            }
+
+            # Remove configured directories before reinserting them.
+            $RemainingEntries = [System.Collections.Generic.List[string]]::new()
+
+            foreach ($Entry in $CurrentEntries) {
+                $NormalizedEntry = $null
+                $IsManagedEntry = $false
+
+                try {
+                    $NormalizedEntry = __PwshConfig01V2_NormalizePath `
+                        -Path $Entry
+                }
+                catch {
+                    # Preserve entries that cannot be normalized.
+                }
+
+                if ($null -ne $NormalizedEntry) {
+                    foreach ($UserEntry in $ValidEntries) {
+                        if ([string]::Equals(
+                            $NormalizedEntry,
+                            $UserEntry.Path,
+                            $PathComparison
+                        )) {
+                            $IsManagedEntry = $true
+                            break
+                        }
+                    }
+                }
+
+                if (-not $IsManagedEntry) {
+                    $RemainingEntries.Add($Entry)
+                }
+            }
+
+            $ManagedPaths = @(
+                $ValidEntries | ForEach-Object {
+                    $_.Path
+                }
+            )
+
+            if ($Position -eq 'Prepend') {
+                $UpdatedEntries = @($ManagedPaths) + @($RemainingEntries.ToArray())
+            }
+            else {
+                $UpdatedEntries = @($RemainingEntries.ToArray()) + @($ManagedPaths)
+            }
+
+            $UpdatedPath = $UpdatedEntries -join $PathSeparator
+
+            $PathChanged = -not [string]::Equals(
+                $CurrentPath,
+                $UpdatedPath,
+                [System.StringComparison]::Ordinal
+            )
+
+            $Applied = $false
+
+            if ($PathChanged) {
+                if ($PSCmdlet.ShouldProcess(
+                    'Current process PATH',
+                    "Configure user tool directories ($Position)"
+                )) {
+                    $env:PATH = $UpdatedPath
+                    $Applied = $true
+                }
+            }
+
+            # Determine each directory's actual placement independently.
+            for ($Index = 0; $Index -lt $ValidEntries.Count; $Index++) {
+                $UserEntry = $ValidEntries[$Index]
+
+                $ExpectedIndex = if ($Position -eq 'Prepend') {
+                    $Index
+                }
+                else {
+                    $UpdatedEntries.Count - $ValidEntries.Count + $Index
+                }
+
+                $NeedsConfiguration = (
+                    $UserEntry.ExistingCount -ne 1 -or
+                    $UserEntry.ExistingIndex -ne $ExpectedIndex
+                )
+
+                $WouldChange = $NeedsConfiguration -and -not $Applied
+
+                if (-not $NeedsConfiguration) {
+                    $Status = 'AlreadyPresent'
+                }
+                elseif (-not $Applied) {
+                    if ($UserEntry.ExistingCount -eq 0) {
+                        $Status = 'WouldAdd'
+                    }
+                    else {
+                        $Status = 'WouldConfigure'
+                    }
+                }
+                elseif ($UserEntry.ExistingCount -eq 0) {
+                    $Status = 'Added'
+                }
+                else {
+                    $Status = 'Configured'
+                }
+
+                $Added = (
+                    $UserEntry.ExistingCount -eq 0 -and
+                    $Applied
+                )
+
+                $Results.Add(
+                    [PSCustomObject]@{
+                        Path          = $UserEntry.Path
+                        Exists        = $true
+                        WasPresent    = ($UserEntry.ExistingCount -gt 0)
+                        Added         = $Added
+                        ExistingCount = $UserEntry.ExistingCount
+                        Position      = $Position
+                        WouldChange   = $WouldChange
+                        Status        = $Status
+                    }
+                )
+
+                $Message = switch ($Status) {
+                    'Added' {
+                        "Added user tool directory ($Position): $($UserEntry.Path)"
+                    }
+
+                    'Configured' {
+                        "Configured user tool directory ($Position): $($UserEntry.Path)"
+                    }
+
+                    'WouldAdd' {
+                        "Would add user tool directory ($Position): $($UserEntry.Path)"
+                    }
+
+                    'WouldConfigure' {
+                        "Would configure user tool directory ($Position): $($UserEntry.Path)"
+                    }
+
+                    default {
+                        "User tool directory already configured: $($UserEntry.Path)"
+                    }
+                }
+
+                __PwshConfig01V2_WriteDiagnostic `
+                    -Status 'Info' `
+                    -Message $Message
+            }
+
+            $AvailableCount = $ValidEntries.Count
+
+            $AddedCount = @(
+                $Results | Where-Object {
+                    $_.Exists -and $_.Added
+                }
+            ).Count
+
+            $PresentCount = @(
+                $Results | Where-Object {
+                    $_.Exists -and $_.WasPresent
+                }
+            ).Count
+
+            __PwshConfig01V2_WriteDiagnostic `
                 -Status 'Info' `
                 -Message (
-                    "PATH already contains '{0}' (existing entry: '{1}')." -f
-                    $ResolvedPath,
-                    $Entry
+                    'User tool directories: {0} available, {1} newly added, {2} previously present.' -f
+                    $AvailableCount,
+                    $AddedCount,
+                    $PresentCount
                 )
 
-            return $false
+            return $Results.ToArray()
         }
     }
 
-    if ($Position -eq 'Prepend') {
-        $UpdatedEntries = @($ResolvedPath) + $CurrentEntries
-    }
-    else {
-        $UpdatedEntries = $CurrentEntries + @($ResolvedPath)
-    }
+    # ========================================================
+    # Function Registration
+    # ========================================================
 
-    $env:PATH = $UpdatedEntries -join $PathSeparator
-
-    Write-ProfileEnvironmentDiagnostic `
-        -Status 'Info' `
-        -Message "Added to PATH ($Position): $ResolvedPath"
-
-    return $true
-}
-
-# ============================================================
-# User Tool Directories
-# ============================================================
-
-function Add-ProfileUserPaths {
-    <#
-    .SYNOPSIS
-        Adds existing user-level tool directories to PATH.
-
-    .DESCRIPTION
-        Configures the following directories when they exist:
-
-          - ~/.local/bin
-          - ~/.cargo/bin
-
-        Existing matching entries are repositioned to enforce the
-        declared order. Duplicate matching entries are removed.
-
-        Unrelated PATH entries retain their original relative order.
-        Entries that cannot be normalized are preserved.
-
-        Prepend places the configured directories before existing
-        entries. Append places them after existing entries.
-
-        The function returns one structured result for each configured
-        directory.
-
-        PATH modifications are limited to the current PowerShell process.
-
-    .PARAMETER Position
-        Where to place the user directories.
-
-        Prepend (default) places them at the beginning of PATH.
-        Append places them at the end of PATH.
-
-    .OUTPUTS
-        PSCustomObject[]
-        One result per configured user directory. Each result includes
-        Path, Exists, WasPresent, Added, Position, and Status.
-    #>
-
-    [CmdletBinding()]
-    param(
-        [ValidateSet('Prepend', 'Append')]
-        [string]$Position = 'Prepend'
+    $InternalFunctionNames = @(
+        '__PwshConfig01V2_WriteDiagnostic'
+        '__PwshConfig01V2_NormalizePath'
     )
 
-    $Results = [System.Collections.Generic.List[object]]::new()
+    $RegistrationFailed = $false
 
-    if ([string]::IsNullOrWhiteSpace($HOME)) {
-        Write-ProfileEnvironmentDiagnostic `
-            -Status 'Warning' `
-            -Message 'HOME is not set; skipping user tool directory configuration.'
+    foreach ($FunctionName in $InternalFunctionNames) {
+        $ExistingCommand = Get-Command `
+            -Name $FunctionName `
+            -CommandType Function `
+            -ErrorAction SilentlyContinue
 
-        $Results.Add(
-            [PSCustomObject]@{
-                Path       = $null
-                Exists     = $false
-                WasPresent = $false
-                Added      = $false
-                Position   = $Position
-                Status     = 'Skipped'
-            }
-        )
-
-        return $Results.ToArray()
-    }
-
-    $UserPathEntries = @(
-        (Join-Path -Path $HOME -ChildPath '.local/bin')
-        (Join-Path -Path $HOME -ChildPath '.cargo/bin')
-    )
-
-    $PathSeparator = [string][System.IO.Path]::PathSeparator
-
-    $PathComparison = if ($IsWindows) {
-        [System.StringComparison]::OrdinalIgnoreCase
-    }
-    else {
-        [System.StringComparison]::Ordinal
-    }
-
-    # Resolve existing user directories in their declared order.
-    $ValidEntries = [System.Collections.Generic.List[object]]::new()
-
-    foreach ($Entry in $UserPathEntries) {
-        if (-not (Test-Path `
-            -LiteralPath $Entry `
-            -PathType Container `
-            -ErrorAction SilentlyContinue)) {
-
-            $Results.Add(
-                [PSCustomObject]@{
-                    Path       = $Entry
-                    Exists     = $false
-                    WasPresent = $false
-                    Added      = $false
-                    Position   = $Position
-                    Status     = 'Skipped'
-                }
+        if ($null -ne $ExistingCommand) {
+            $IsOwned = $ExistingCommand.ScriptBlock.ToString().Contains(
+                $ModuleMarker
             )
 
-            Write-ProfileEnvironmentDiagnostic `
-                -Status 'Skipped' `
-                -Message "User tool directory does not exist: $Entry"
-
-            continue
-        }
-
-        try {
-            $ResolvedPath = [System.IO.Path]::GetFullPath($Entry)
-        }
-        catch {
-            $Results.Add(
-                [PSCustomObject]@{
-                    Path       = $Entry
-                    Exists     = $false
-                    WasPresent = $false
-                    Added      = $false
-                    Position   = $Position
-                    Status     = 'Warning'
-                }
-            )
-
-            Write-ProfileEnvironmentDiagnostic `
-                -Status 'Warning' `
-                -Message (
-                    "Invalid user tool directory '{0}': {1}" -f
-                    $Entry,
-                    $_.Exception.Message
+            if (-not $IsOwned) {
+                Write-Warning (
+                    "pwsh-config [01-environment]: Internal function '{0}' is already defined and is not owned by this module. Environment module registration was skipped." -f
+                    $FunctionName
                 )
 
-            continue
-        }
-
-        $ValidEntries.Add(
-            [PSCustomObject]@{
-                Path         = $Entry
-                ResolvedPath = $ResolvedPath
-                WasPresent   = $false
-                ExistingCount = 0
-            }
-        )
-    }
-
-    # Nothing to configure when no user directories exist.
-    if ($ValidEntries.Count -eq 0) {
-        return $Results.ToArray()
-    }
-
-    $CurrentEntries = @()
-
-    if (-not [string]::IsNullOrWhiteSpace($env:PATH)) {
-        $CurrentEntries = @(
-            $env:PATH -split [regex]::Escape($PathSeparator)
-        )
-    }
-
-    # Identify existing occurrences of configured directories.
-    foreach ($CurrentEntry in $CurrentEntries) {
-        $NormalizedEntry = $CurrentEntry.Trim().Trim('"').Trim("'")
-
-        if ([string]::IsNullOrWhiteSpace($NormalizedEntry)) {
-            continue
-        }
-
-        try {
-            $ExistingPath = [System.IO.Path]::GetFullPath(
-                [Environment]::ExpandEnvironmentVariables(
-                    $NormalizedEntry
-                )
-            )
-        }
-        catch {
-            # Entries that cannot be normalized remain untouched.
-            continue
-        }
-
-        foreach ($UserEntry in $ValidEntries) {
-            if ([string]::Equals(
-                $ExistingPath,
-                $UserEntry.ResolvedPath,
-                $PathComparison
-            )) {
-                $UserEntry.WasPresent = $true
-                $UserEntry.ExistingCount++
+                $RegistrationFailed = $true
                 break
             }
         }
     }
 
-    # Remove matching entries before reinserting them. This enforces
-    # deterministic ordering and removes duplicate user-directory entries.
-    $RemainingEntries = [System.Collections.Generic.List[string]]::new()
+    if (-not $RegistrationFailed) {
+        foreach ($FunctionName in $FunctionDefinitions.Keys) {
+            $ExistingCommand = Get-Command `
+                -Name $FunctionName `
+                -CommandType Function `
+                -ErrorAction SilentlyContinue
 
-    foreach ($CurrentEntry in $CurrentEntries) {
-        if ([string]::IsNullOrWhiteSpace($CurrentEntry)) {
-            continue
-        }
+            $FunctionBody = $FunctionDefinitions[$FunctionName]
 
-        $NormalizedEntry = $CurrentEntry.Trim().Trim('"').Trim("'")
-        $IsManagedEntry = $false
-
-        if (-not [string]::IsNullOrWhiteSpace($NormalizedEntry)) {
-            try {
-                $ExistingPath = [System.IO.Path]::GetFullPath(
-                    [Environment]::ExpandEnvironmentVariables(
-                        $NormalizedEntry
-                    )
+            if ($null -ne $ExistingCommand) {
+                $IsOwned = $ExistingCommand.ScriptBlock.ToString().Contains(
+                    $ModuleMarker
                 )
 
-                foreach ($UserEntry in $ValidEntries) {
-                    if ([string]::Equals(
-                        $ExistingPath,
-                        $UserEntry.ResolvedPath,
-                        $PathComparison
-                    )) {
-                        $IsManagedEntry = $true
+                if (-not $IsOwned) {
+                    if ($FunctionName -in $InternalFunctionNames) {
+                        Write-Warning (
+                            "pwsh-config [01-environment]: Internal function '{0}' is already defined and is not owned by this module. Registration was skipped." -f
+                            $FunctionName
+                        )
+
+                        $RegistrationFailed = $true
                         break
                     }
+
+                    Write-Warning (
+                        "pwsh-config [01-environment]: Preserving existing function '{0}'. It is not owned by this module." -f
+                        $FunctionName
+                    )
+
+                    continue
                 }
             }
-            catch {
-                # Preserve entries that cannot be normalized.
-            }
-        }
 
-        if (-not $IsManagedEntry) {
-            $RemainingEntries.Add($CurrentEntry)
+            Set-Item `
+                -Path "Function:\global:$FunctionName" `
+                -Value $FunctionBody `
+                -Force
         }
     }
 
-    $ManagedPaths = @(
-        $ValidEntries | ForEach-Object {
-            $_.ResolvedPath
-        }
-    )
+    # ========================================================
+    # Environment Initialization
+    # ========================================================
 
-    if ($Position -eq 'Prepend') {
-        $UpdatedEntries = @($ManagedPaths) + @($RemainingEntries.ToArray())
+    if ($RegistrationFailed) {
+        Write-Warning (
+            'pwsh-config [01-environment]: Environment initialization skipped because an internal function name is already in use.'
+        )
+
+        return
     }
-    else {
-        $UpdatedEntries = @($RemainingEntries.ToArray()) + @($ManagedPaths)
-    }
 
-    $UpdatedPath = $UpdatedEntries -join $PathSeparator
-
-    $PathChanged = -not [string]::Equals(
-        $env:PATH,
-        $UpdatedPath,
+    $SkipAutomaticUserPaths = [string]::Equals(
+        $env:PWSH_CONFIG_SKIP_USER_PATHS,
+        '1',
         [System.StringComparison]::Ordinal
     )
 
-    if ($PathChanged) {
-        $env:PATH = $UpdatedPath
+    $UserPathCommand = Get-Command `
+        -Name 'Add-ProfileUserPaths' `
+        -CommandType Function `
+        -ErrorAction SilentlyContinue
+
+    $UserPathIsOwned = (
+        $null -ne $UserPathCommand -and
+        $UserPathCommand.ScriptBlock.ToString().Contains($ModuleMarker)
+    )
+
+    if ($SkipAutomaticUserPaths) {
+        __PwshConfig01V2_WriteDiagnostic `
+            -Status 'Skipped' `
+            -Message 'Automatic user PATH initialization disabled by PWSH_CONFIG_SKIP_USER_PATHS.'
+    }
+    elseif ($UserPathIsOwned) {
+        # Suppress function output during profile initialization.
+        $null = Add-ProfileUserPaths -Position Prepend
+    }
+    else {
+        __PwshConfig01V2_WriteDiagnostic `
+            -Status 'Skipped' `
+            -Message 'Automatic user PATH initialization skipped because Add-ProfileUserPaths is not owned by this module.'
     }
 
-    # Return one result for each existing user directory.
-    foreach ($UserEntry in $ValidEntries) {
-        $Added = -not $UserEntry.WasPresent
-
-        $Status = if ($Added) {
-            'Added'
-        }
-        elseif ($PathChanged) {
-            'Configured'
-        }
-        else {
-            'AlreadyPresent'
-        }
-
-        $Results.Add(
-            [PSCustomObject]@{
-                Path          = $UserEntry.ResolvedPath
-                Exists        = $true
-                WasPresent    = $UserEntry.WasPresent
-                Added         = $Added
-                ExistingCount = $UserEntry.ExistingCount
-                Position      = $Position
-                Status        = $Status
-            }
-        )
-
-        $Message = switch ($Status) {
-            'Added' {
-                "Added user tool directory ($Position): $($UserEntry.ResolvedPath)"
-            }
-
-            'Configured' {
-                "Ensured user tool directory ordering ($Position): $($UserEntry.ResolvedPath)"
-            }
-
-            default {
-                "User tool directory already configured: $($UserEntry.ResolvedPath)"
-            }
-        }
-
-        Write-ProfileEnvironmentDiagnostic `
-            -Status 'Info' `
-            -Message $Message
-    }
-
-    $AddedCount = @(
-        $Results | Where-Object {
-            $_.Exists -and $_.Added
-        }
-    ).Count
-
-    $ExistingCount = @(
-        $Results | Where-Object {
-            $_.Exists -and $_.WasPresent
-        }
-    ).Count
-
-    Write-ProfileEnvironmentDiagnostic `
-        -Status 'Info' `
-        -Message (
-            'User tool directories: {0} available, {1} newly added, {2} already present.' -f
-            $ValidEntries.Count,
-            $AddedCount,
-            $ExistingCount
-        )
-
-    return $Results.ToArray()
+    __PwshConfig01V2_WriteDiagnostic `
+        -Status 'Loaded' `
+        -Message 'Environment configuration initialized.'
 }
-
-# ============================================================
-# Environment Initialization
-# ============================================================
-
-$SkipAutomaticUserPaths = [string]::Equals(
-    $env:PWSH_CONFIG_SKIP_USER_PATHS,
-    '1',
-    [System.StringComparison]::Ordinal
-)
-
-if ($SkipAutomaticUserPaths) {
-    Write-ProfileEnvironmentDiagnostic `
-        -Status 'Skipped' `
-        -Message 'Automatic user PATH initialization disabled by PWSH_CONFIG_SKIP_USER_PATHS.'
-}
-else {
-    # Suppress function output during profile initialization.
-    # Manual calls to Add-ProfileUserPaths still return structured results.
-    $null = Add-ProfileUserPaths -Position Prepend
-}
-
-Write-ProfileEnvironmentDiagnostic `
-    -Status 'Loaded' `
-    -Message 'Environment configuration initialized.'
