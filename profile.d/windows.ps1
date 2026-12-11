@@ -14,29 +14,15 @@
     Design principles:
       - Register no functions on non-Windows hosts.
       - Keep diagnostic functions pipeline-friendly.
-      - Use CIM instead of legacy WMI.
       - Support -WhatIf and -Confirm for destructive operations.
-      - Prefer PowerShell cmdlets over external executables.
-      - Capture native process exit codes immediately.
-      - Preserve existing user-defined commands and aliases.
-      - Avoid persistent user or machine configuration changes.
-
-.NOTES
-    Project: https://github.com/hetfs/pwsh-config
-    Module:  profile.d/windows.ps1
-    Requires: PowerShell 7.0+
+      - Validate paths and native command results.
+      - Preserve existing commands and aliases.
 #>
 
-# Do not enable strict mode in a dot-sourced interactive profile module.
-
 if (-not $IsWindows) {
-    Write-Verbose 'Skipping Windows-specific profile functions on non-Windows host.'
+    Write-Verbose 'Windows profile extension skipped: the current platform is not Windows.'
     return
 }
-
-# ---------------------------------------------------------------------------
-# File Utilities
-# ---------------------------------------------------------------------------
 
 function Remove-ToRecycleBin {
     <#
@@ -44,27 +30,18 @@ function Remove-ToRecycleBin {
         Moves files and directories to the Windows Recycle Bin.
 
     .DESCRIPTION
-        Uses Microsoft.VisualBasic.FileIO instead of permanently
-        deleting filesystem items.
-
-        Supports pipeline input and per-item error handling.
-        Duplicate paths within the same pipeline invocation are
-        processed only once.
+        Accepts filesystem paths from parameters or the pipeline.
+        Supports -WhatIf and -Confirm.
 
     .PARAMETER Path
-        One or more filesystem paths to recycle.
-        Accepts pipeline input by value or through the FullName property.
+        One or more filesystem paths to move to the Recycle Bin.
 
     .EXAMPLE
-        Remove-ToRecycleBin .\old-file.txt
+        Remove-ToRecycleBin -Path '.\temporary.txt'
 
     .EXAMPLE
-        Remove-ToRecycleBin .\old-folder -Confirm
-
-    .EXAMPLE
-        Get-ChildItem .\old-logs | Remove-ToRecycleBin -WhatIf
+        Get-ChildItem -File | Remove-ToRecycleBin -WhatIf
     #>
-
     [CmdletBinding(
         SupportsShouldProcess = $true,
         ConfirmImpact = 'Medium'
@@ -72,11 +49,11 @@ function Remove-ToRecycleBin {
     param(
         [Parameter(
             Mandatory = $true,
+            Position = 0,
             ValueFromPipeline = $true,
             ValueFromPipelineByPropertyName = $true
         )]
         [Alias('FullName')]
-        [ValidateNotNullOrEmpty()]
         [string[]]$Path
     )
 
@@ -85,127 +62,84 @@ function Remove-ToRecycleBin {
             Add-Type -AssemblyName Microsoft.VisualBasic -ErrorAction Stop
         }
         catch {
-            throw "Could not load Microsoft.VisualBasic: $($_.Exception.Message)"
+            throw "Unable to load the Microsoft.VisualBasic assembly: $($_.Exception.Message)"
         }
 
-        $processedPaths = [System.Collections.Generic.HashSet[string]]::new(
-            [StringComparer]::OrdinalIgnoreCase
+        $seenPaths = [System.Collections.Generic.HashSet[string]]::new(
+            [System.StringComparer]::OrdinalIgnoreCase
         )
     }
 
     process {
-        foreach ($itemPath in $Path) {
-            if ([string]::IsNullOrWhiteSpace($itemPath)) {
-                continue
-            }
-
+        foreach ($candidatePath in $Path) {
             try {
-                $resolvedPaths = @(
-                    Resolve-Path -LiteralPath $itemPath -ErrorAction Stop
-                )
-            }
-            catch {
-                Write-Error -Message (
-                    "Could not resolve path '$itemPath': $($_.Exception.Message)"
-                ) -ErrorAction Continue
+                if ([string]::IsNullOrWhiteSpace($candidatePath)) {
+                    throw 'The supplied path is empty or contains only whitespace.'
+                }
 
-                continue
-            }
+                $resolvedPath = Resolve-Path `
+                    -LiteralPath $candidatePath `
+                    -ErrorAction Stop
 
-            foreach ($resolvedPath in $resolvedPaths) {
                 if ($resolvedPath.Provider.Name -ne 'FileSystem') {
-                    Write-Warning "Only filesystem paths are supported: $itemPath"
+                    throw "The path '$candidatePath' is not a filesystem path."
+                }
+
+                $item = Get-Item `
+                    -LiteralPath $resolvedPath.ProviderPath `
+                    -Force `
+                    -ErrorAction Stop
+
+                if (-not $seenPaths.Add($item.FullName)) {
+                    Write-Verbose "Skipping duplicate path: $($item.FullName)"
                     continue
                 }
 
-                $fullPath = $resolvedPath.ProviderPath
-
-                if (-not $processedPaths.Add($fullPath)) {
-                    Write-Verbose "Skipping duplicate path: $fullPath"
+                if (-not $PSCmdlet.ShouldProcess(
+                    $item.FullName,
+                    'Move to the Recycle Bin'
+                )) {
                     continue
                 }
 
-                try {
-                    $item = Get-Item `
-                        -LiteralPath $fullPath `
-                        -Force `
-                        -ErrorAction Stop
-                }
-                catch {
-                    Write-Error -Message (
-                        "Could not inspect '$fullPath': $($_.Exception.Message)"
-                    ) -ErrorAction Continue
-
-                    continue
-                }
-
-                $operation = if ($item.PSIsContainer) {
-                    'Move directory to Recycle Bin'
+                if ($item.PSIsContainer) {
+                    [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory(
+                        $item.FullName,
+                        [Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs,
+                        [Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin
+                    )
                 }
                 else {
-                    'Move file to Recycle Bin'
+                    [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile(
+                        $item.FullName,
+                        [Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs,
+                        [Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin
+                    )
                 }
 
-                if (-not $PSCmdlet.ShouldProcess($item.FullName, $operation)) {
-                    continue
-                }
-
-                try {
-                    if ($item.PSIsContainer) {
-                        [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory(
-                            $item.FullName,
-                            [Microsoft.VisualBasic.FileIO.UIOption]::DoNothing,
-                            [Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin
-                        )
-                    }
-                    else {
-                        [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile(
-                            $item.FullName,
-                            [Microsoft.VisualBasic.FileIO.UIOption]::DoNothing,
-                            [Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin
-                        )
-                    }
-
-                    Write-Verbose "Moved to Recycle Bin: $($item.FullName)"
-                }
-                catch {
-                    Write-Error -Message (
-                        "Could not recycle '$($item.FullName)': $($_.Exception.Message)"
-                    ) -ErrorAction Continue
-                }
+                Write-Verbose "Moved to Recycle Bin: $($item.FullName)"
+            }
+            catch {
+                Write-Error `
+                    -Message "Unable to move '$candidatePath' to the Recycle Bin: $($_.Exception.Message)" `
+                    -Category WriteError `
+                    -TargetObject $candidatePath `
+                    -ErrorAction Continue
             }
         }
     }
 }
 
-# ---------------------------------------------------------------------------
-# Windows System Utilities
-# ---------------------------------------------------------------------------
-
 function Get-Uptime {
     <#
     .SYNOPSIS
-        Returns Windows system uptime.
-
-    .DESCRIPTION
-        Retrieves the last boot time through Win32_OperatingSystem
-        and calculates the elapsed time.
-
-        Returns $null with a warning when CIM retrieval fails.
+        Gets the Windows system uptime.
 
     .OUTPUTS
-        PSCustomObject with ComputerName, LastBoot, Days, Hours,
-        Minutes, and TotalHours.
-
-    .EXAMPLE
-        Get-Uptime
-
-    .EXAMPLE
-        Get-Uptime | Format-List
+        PSCustomObject containing the computer name, last boot time,
+        uptime components, and total uptime in hours.
     #>
-
     [CmdletBinding()]
-    [OutputType([PSCustomObject])]
     param()
 
     try {
@@ -213,15 +147,10 @@ function Get-Uptime {
             -ClassName Win32_OperatingSystem `
             -ErrorAction Stop
 
-        if ($null -eq $operatingSystem.LastBootUpTime) {
-            Write-Warning 'Win32_OperatingSystem did not return LastBootUpTime.'
-            return $null
-        }
-
-        $lastBoot = $operatingSystem.LastBootUpTime
+        $lastBoot = [datetime]$operatingSystem.LastBootUpTime
         $uptime = (Get-Date) - $lastBoot
 
-        [PSCustomObject]@{
+        [pscustomobject]@{
             ComputerName = $env:COMPUTERNAME
             LastBoot     = $lastBoot
             Days         = [int][math]::Floor($uptime.TotalDays)
@@ -231,35 +160,20 @@ function Get-Uptime {
         }
     }
     catch {
-        Write-Warning "Could not retrieve system uptime: $($_.Exception.Message)"
-        return $null
+        Write-Warning "Unable to retrieve system uptime: $($_.Exception.Message)"
     }
 }
 
 function Get-SystemInfo {
     <#
     .SYNOPSIS
-        Returns detailed Windows system information.
-
-    .DESCRIPTION
-        Uses CIM to retrieve computer manufacturer, model,
-        operating system details, and architecture.
-
-        Returns $null with a warning when retrieval fails.
+        Gets basic Windows system information.
 
     .OUTPUTS
-        PSCustomObject containing computer, operating system,
-        PowerShell, and user information.
-
-    .EXAMPLE
-        Get-SystemInfo
-
-    .EXAMPLE
-        Get-SystemInfo | Format-List
+        PSCustomObject containing operating system, hardware,
+        architecture, PowerShell, and user information.
     #>
-
     [CmdletBinding()]
-    [OutputType([PSCustomObject])]
     param()
 
     try {
@@ -273,7 +187,7 @@ function Get-SystemInfo {
 
         $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
 
-        [PSCustomObject]@{
+        [pscustomobject]@{
             ComputerName    = $env:COMPUTERNAME
             Manufacturer    = $computerSystem.Manufacturer
             Model           = $computerSystem.Model
@@ -286,34 +200,21 @@ function Get-SystemInfo {
         }
     }
     catch {
-        Write-Warning "Could not retrieve system information: $($_.Exception.Message)"
-        return $null
+        Write-Warning "Unable to retrieve system information: $($_.Exception.Message)"
     }
 }
-
-# ---------------------------------------------------------------------------
-# Network Utilities
-# ---------------------------------------------------------------------------
 
 function Clear-DnsCache {
     <#
     .SYNOPSIS
-        Clears the Windows DNS resolver cache.
+        Clears the local Windows DNS resolver cache.
 
     .DESCRIPTION
         Uses Clear-DnsClientCache when available.
-        Falls back to ipconfig.exe /flushdns when the cmdlet
-        is unavailable.
+        Falls back to ipconfig.exe /flushdns.
 
         Supports -WhatIf and -Confirm.
-
-    .EXAMPLE
-        Clear-DnsCache
-
-    .EXAMPLE
-        Clear-DnsCache -WhatIf
     #>
-
     [CmdletBinding(
         SupportsShouldProcess = $true,
         ConfirmImpact = 'Medium'
@@ -322,7 +223,7 @@ function Clear-DnsCache {
 
     if (-not $PSCmdlet.ShouldProcess(
         $env:COMPUTERNAME,
-        'Clear Windows DNS resolver cache'
+        'Clear the Windows DNS resolver cache'
     )) {
         return
     }
@@ -331,42 +232,40 @@ function Clear-DnsCache {
         $dnsCommand = Get-Command `
             -Name Clear-DnsClientCache `
             -CommandType Cmdlet `
-            -ErrorAction SilentlyContinue
+            -ErrorAction SilentlyContinue |
+            Select-Object -First 1
 
         if ($null -ne $dnsCommand) {
-            Clear-DnsClientCache -ErrorAction Stop
-        }
-        else {
-            $ipConfig = Get-Command `
-                -Name ipconfig.exe `
-                -CommandType Application `
-                -ErrorAction Stop
-
-            # Keep native process error handling explicit.
-            $PSNativeCommandUseErrorActionPreference = $false
-
-            & $ipConfig.Source /flushdns
-
-            # Capture the native exit code immediately.
-            $exitCode = $LASTEXITCODE
-
-            if ($null -eq $exitCode -or $exitCode -ne 0) {
-                throw "ipconfig.exe failed with exit code '$exitCode'."
-            }
+            & $dnsCommand -ErrorAction Stop
+            Write-Verbose 'Windows DNS resolver cache cleared using Clear-DnsClientCache.'
+            return
         }
 
-        Write-Verbose 'Windows DNS resolver cache cleared.'
+        $ipconfig = Get-Command `
+            -Name ipconfig.exe `
+            -CommandType Application `
+            -ErrorAction Stop
+
+        $PSNativeCommandUseErrorActionPreference = $false
+
+        $nativeOutput = & $ipconfig.Source /flushdns 2>&1
+        $exitCode = $LASTEXITCODE
+
+        if ($exitCode -ne 0) {
+            $outputText = ($nativeOutput | Out-String).Trim()
+
+            throw "ipconfig.exe /flushdns failed with exit code $exitCode. $outputText"
+        }
+
+        Write-Verbose 'Windows DNS resolver cache cleared using ipconfig.exe.'
     }
     catch {
-        Write-Error -Message (
-            "Could not clear the DNS cache: $($_.Exception.Message)"
-        ) -ErrorAction Continue
+        Write-Error `
+            -Message "Unable to clear the Windows DNS resolver cache: $($_.Exception.Message)" `
+            -Category OperationStopped `
+            -TargetObject $env:COMPUTERNAME
     }
 }
-
-# ---------------------------------------------------------------------------
-# Administrative Utilities
-# ---------------------------------------------------------------------------
 
 function Start-AdminPowerShell {
     <#
@@ -374,14 +273,11 @@ function Start-AdminPowerShell {
         Opens an elevated PowerShell 7 session.
 
     .DESCRIPTION
-        Starts a new PowerShell 7 process with administrator privileges
-        in the current filesystem working directory.
+        Starts pwsh.exe with Windows administrator privileges.
+        Preserves the current filesystem working directory.
 
-        When -Command is supplied, the command runs in the elevated
-        session. The command is encoded as UTF-16LE Base64 to preserve
-        quoting and prevent argument-boundary problems.
-
-        When -Command is omitted, an interactive elevated session opens.
+        When -Command is supplied, the command is encoded before
+        being passed to the elevated PowerShell process.
 
     .PARAMETER Command
         Optional PowerShell command to execute in the elevated session.
@@ -390,86 +286,75 @@ function Start-AdminPowerShell {
         Start-AdminPowerShell
 
     .EXAMPLE
-        Start-AdminPowerShell -Command 'Get-Service | Where-Object Status -eq "Stopped"'
+        Start-AdminPowerShell -Command 'Get-Service'
     #>
-
     [CmdletBinding()]
     param(
-        [Parameter()]
-        [AllowEmptyString()]
+        [Parameter(Position = 0)]
         [string]$Command
     )
 
-    $powerShell = Get-Command `
-        -Name pwsh.exe `
-        -CommandType Application `
-        -ErrorAction SilentlyContinue |
-        Select-Object -First 1
+    try {
+        $pwsh = Get-Command `
+            -Name pwsh.exe `
+            -CommandType Application `
+            -ErrorAction Stop
 
-    if ($null -eq $powerShell) {
-        throw 'PowerShell 7 (pwsh.exe) was not found.'
+        $currentLocation = Get-Location
+
+        if ($currentLocation.Provider.Name -ne 'FileSystem') {
+            throw 'The current location must be a filesystem directory.'
+        }
+
+        $arguments = @('-NoExit')
+
+        if (-not [string]::IsNullOrWhiteSpace($Command)) {
+            $encodedCommand = [Convert]::ToBase64String(
+                [System.Text.Encoding]::Unicode.GetBytes($Command)
+            )
+
+            $arguments += @(
+                '-EncodedCommand'
+                $encodedCommand
+            )
+        }
+
+        Start-Process `
+            -FilePath $pwsh.Source `
+            -Verb RunAs `
+            -WorkingDirectory $currentLocation.Path `
+            -ArgumentList $arguments `
+            -ErrorAction Stop
     }
-
-    $currentLocation = Get-Location
-
-    if ($currentLocation.Provider.Name -ne 'FileSystem') {
-        throw 'Start-AdminPowerShell requires a filesystem working directory.'
+    catch {
+        Write-Error `
+            -Message "Unable to start an elevated PowerShell session: $($_.Exception.Message)" `
+            -Category OperationStopped `
+            -TargetObject 'Start-AdminPowerShell'
     }
-
-    $workingDirectory = $currentLocation.ProviderPath
-
-    $startProcessParameters = @{
-        FilePath         = $powerShell.Source
-        WorkingDirectory = $workingDirectory
-        Verb             = 'RunAs'
-        ErrorAction      = 'Stop'
-    }
-
-    if (-not [string]::IsNullOrWhiteSpace($Command)) {
-        $encodedCommand = [Convert]::ToBase64String(
-            [Text.Encoding]::Unicode.GetBytes($Command)
-        )
-
-        $startProcessParameters.ArgumentList = @(
-            '-NoExit'
-            '-EncodedCommand'
-            $encodedCommand
-        )
-    }
-
-    Start-Process @startProcessParameters
 }
 
-# ---------------------------------------------------------------------------
-# Backward Compatibility
-# ---------------------------------------------------------------------------
+# Register the compatibility alias only when its name is available.
+# Existing functions, aliases, and other commands are preserved.
 
-# Preserve an existing command named Start-AdminShell.
-$existingAdminShellCommand = Get-Command `
+$existingAdminCommand = Get-Command `
     -Name Start-AdminShell `
     -ErrorAction SilentlyContinue
 
-if ($null -eq $existingAdminShellCommand) {
+if ($null -eq $existingAdminCommand) {
     Set-Alias `
         -Name Start-AdminShell `
         -Value Start-AdminPowerShell `
-        -Scope Global `
-        -ErrorAction Stop
-
-    Write-Verbose 'Registered backward-compatible alias: Start-AdminShell'
+        -Scope Global
 }
 elseif (
-    $existingAdminShellCommand.CommandType -eq 'Alias' -and
-    $existingAdminShellCommand.Definition -eq 'Start-AdminPowerShell'
+    $existingAdminCommand.CommandType -eq 'Alias' -and
+    $existingAdminCommand.Definition -eq 'Start-AdminPowerShell'
 ) {
-    Write-Verbose 'Backward-compatible alias Start-AdminShell is already registered.'
+    Write-Verbose 'Start-AdminShell compatibility alias is already registered.'
 }
 else {
-    Write-Warning (
-        'Start-AdminShell already belongs to another command. ' +
-        'The existing command was preserved.'
-    )
+    Write-Verbose 'Start-AdminShell already exists and was preserved.'
 }
 
-Write-Verbose 'Windows-specific profile functions loaded.'
-
+Write-Verbose 'Windows profile extension loaded.'

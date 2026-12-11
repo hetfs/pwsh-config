@@ -1,153 +1,333 @@
-Uninstalling pwsh-config
+# Uninstalling pwsh-config
 
-This guide explains how to disable the "pwsh-config" profile loader safely and what remains on the system after uninstalling it.
+This guide explains how to remove the `pwsh-config` PowerShell profile loader safely and what remains on the system after uninstalling it.
 
-1. Uninstall scope
+The uninstaller targets only the current user's current-host PowerShell profile referenced by `$PROFILE`. It creates and verifies a backup before removing the profile.
 
-The uninstaller removes only the managed PowerShell profile loader installed by "setprofile.ps1".
+It does not uninstall the runtime, repository, developer tools, PowerShell modules, or personal configuration.
 
-It targets the current user's current-host profile, identified by "$PROFILE".
+## 1. Uninstall scope
+
+The uninstaller removes the current-host profile file only when its contents match the canonical managed loader or when `-Force` is explicitly specified.
 
 The following resources are preserved:
 
-- The installed "pwsh-config" runtime directory.
-- The "pwsh-config" Git repository and its files.
-- "HETFSCustom.ps1".
+- The installed `pwsh-config` runtime directory.
+- The `pwsh-config` Git repository and its files.
+- `HETFSCustom.ps1`.
 - Existing PowerShell profile backups.
 - Other PowerShell profile files.
 - Installed developer tools.
-- PowerShell modules, including "Terminal-Icons".
+- PowerShell modules, including `Terminal-Icons`.
 - Scripts and other user data.
 
-Uninstalling the loader does not uninstall PowerShell or remove the tools configured by the project.
+The uninstaller does not uninstall PowerShell or remove the tools configured by the project.
 
-2. Run the uninstaller
+**Important:** `-Force` allows removal of the entire current-host profile, including personal commands and configuration. A verified backup is created before removal.
 
-From the repository directory, run:
+## 2. Run the uninstaller
 
+Run the script from the `pwsh-config` repository:
+
+```powershell
 .\uninstall.ps1
+```
 
-The script requires PowerShell 7.0 or later.
+The script requires PowerShell 7.0 or later and PowerShell Core.
 
-It checks the current-host profile and removes it only if its contents match the expected managed loader.
+Before removing anything, it:
 
-If no profile file exists, the script reports that no loader was found and exits without making changes.
+1. Resolves the repository root.
+2. Resolves the current-host profile path from `$PROFILE`.
+3. Locates the canonical loader template.
+4. Reads the existing profile into a byte snapshot.
+5. Classifies the profile by comparing its content with the canonical loader.
 
-3. Preview the operation
+The canonical loader template must exist at:
 
-Use "-WhatIf" to preview the removal:
+```text
+scripts/shared/pwsh-config-loader.ps1
+```
 
+Run the uninstaller from a complete repository checkout so that it can access this file.
+
+If no current-host profile filesystem entry is found, the script reports that no profile was found and exits without making changes.
+
+## 3. Preview and confirmation
+
+### Preview removal
+
+Use `-WhatIf` to preview the operation:
+
+```powershell
 .\uninstall.ps1 -WhatIf
+```
 
-The script supports PowerShell's "ShouldProcess" behavior, including "-Confirm":
+The preview does not remove files or create a backup.
 
+### Request confirmation
+
+Use `-Confirm` to request confirmation before removal:
+
+```powershell
 .\uninstall.ps1 -Confirm
+```
 
-These options apply to removal of the profile loader. They do not remove the runtime directory or other project files.
+The uninstaller uses PowerShell's `ShouldProcess` behavior. If the operation is declined, the script returns without creating a backup or removing the profile.
 
-4. Profile ownership and safety checks
+### Preview force removal
 
-Before removing the profile, the script:
+You can also preview the removal of a modified profile:
 
-1. Resolves the current-host profile path from "$PROFILE".
-2. Reads the existing profile content.
-3. Generates the expected managed loader content.
-4. Normalizes Windows and Unix line endings.
-5. Compares the existing content with the expected content.
-6. Removes the profile only when the comparison succeeds.
-7. Verifies that the profile file no longer exists.
+```powershell
+.\uninstall.ps1 -Force -WhatIf
+```
 
-The comparison ignores line-ending differences and trailing newline characters. Other content must match exactly.
+This previews the force-removal operation without creating a backup or changing files.
 
-Modified profiles
+## 4. Profile ownership and safety checks
 
-If the profile contains additional commands, personal configuration, or other differences, the uninstaller refuses to remove it.
+The uninstaller compares the existing profile with the canonical loader template:
 
-For example, a profile containing the managed loader followed by personal commands will not pass the exact-content check.
+```text
+scripts/shared/pwsh-config-loader.ps1
+```
 
-The script reports the mismatch and leaves the file unchanged.
+The comparison:
 
-Do not remove the profile manually without first reviewing and preserving any user-owned content.
+- Treats CRLF and LF line endings as equivalent.
+- Ignores trailing line-feed characters.
+- Requires all other content to match exactly.
+- Uses ordinal string comparison.
 
-5. What happens to the runtime?
+The script classifies the profile into one of three categories:
+
+| Classification | Meaning | Default behavior |
+|---|---|---|
+| Unmodified managed loader | Matches the canonical loader after normalization. | Eligible for removal. |
+| Modified or unrecognized profile | Contains differences from the canonical loader. | Preserved. |
+| Empty profile | Contains no meaningful content. | Preserved. |
+
+### Unmodified managed profile
+
+When the profile matches the canonical managed loader, the uninstaller can remove it without `-Force`.
+
+A verified backup is created before removal.
+
+### Modified or unrecognized profile
+
+If the profile contains personal commands, custom configuration, or other differences, the uninstaller refuses to remove it by default.
+
+For example, a profile containing the managed loader followed by personal commands does not pass the exact-content comparison.
+
+The script reports the mismatch and leaves the profile unchanged.
+
+### Empty profile
+
+An empty or whitespace-only profile is also treated as a non-managed profile.
+
+The uninstaller preserves it by default.
+
+### Force removal
+
+Use `-Force` only when you intentionally want to remove the entire current-host profile:
+
+```powershell
+.\uninstall.ps1 -Force -Confirm
+```
+
+With `-Force`, the script:
+
+1. Captures the complete profile content.
+2. Calculates its SHA-256 hash.
+3. Creates a backup from the captured byte snapshot.
+4. Verifies the backup against the original hash.
+5. Checks that the original profile has not changed.
+6. Requests confirmation through `ShouldProcess`.
+7. Removes the profile.
+8. Verifies that the profile filesystem entry no longer exists.
+
+`-Force` does not bypass `-Confirm` or `-WhatIf`.
+
+**Warning:** Force removal does not preserve individual personal commands in the original profile. The complete profile content is retained in the verified backup.
+
+## 5. Backup behavior
+
+The uninstaller creates a backup beside the current-host profile.
+
+The filename follows this pattern:
+
+```text
+Microsoft.PowerShell_profile.ps1.uninstalled.YYYYMMDD-HHMMSS.<unique-id>.bak
+```
+
+The actual filename uses the current profile filename, timestamp, and a unique GUID.
+
+For example:
+
+```text
+Microsoft.PowerShell_profile.ps1.uninstalled.20261211-060000.a1b2c3d4e5f6478890abcdef12345678.bak
+```
+
+The backup process:
+
+1. Captures the original profile as a byte array.
+2. Calculates the original SHA-256 hash.
+3. Writes those exact bytes to a new backup file.
+4. Flushes and closes the backup file.
+5. Calculates the backup SHA-256 hash.
+6. Verifies that the backup hash matches the original snapshot.
+
+The backup is created using `CreateNew`, preventing an existing filesystem entry from being overwritten.
+
+The script also verifies the original profile against its captured hash before creating the backup and again after backup creation.
+
+If backup creation or verification fails, removal stops. An incomplete backup may remain for manual inspection.
+
+If the original profile changes during the operation, removal is cancelled and the verified backup is retained.
+
+The backup is not automatically deleted after successful removal.
+
+## 6. Symbolic-link handling
+
+The uninstaller supports symbolic links that resolve to existing files.
+
+When the current-host profile is a symbolic link:
+
+- The script reads the target file's content.
+- The backup contains the target file's original bytes.
+- SHA-256 verification uses the captured content.
+- Removal deletes the symbolic link itself.
+- The target file is preserved.
+
+The script rejects dangling symbolic links and links that resolve to directories because their contents cannot be backed up and verified as a profile file.
+
+Do not assume that removing a symbolic-link profile deletes its target. The uninstaller is designed to remove the link while preserving the target.
+
+## 7. What happens to the runtime?
 
 The runtime remains installed after the loader is removed.
 
 For example:
 
-PowerShell profile directory/
-├── Microsoft.PowerShell_profile.ps1
+```text
+PowerShell/
+├── Microsoft.PowerShell_profile.ps1.uninstalled.<timestamp>.<unique-id>.bak
 ├── HETFSCustom.ps1
-├── pwsh-config/
-│   ├── Microsoft.PowerShell_profile.ps1
-│   ├── profile/
-│   ├── profile.d/
-│   └── .pwsh-config-manifest.json
-└── other user files/
+└── pwsh-config/
+    ├── profile/
+    ├── profile.d/
+    └── .pwsh-config-manifest.json
+```
 
-After a successful uninstall, "Microsoft.PowerShell_profile.ps1" is removed if it contains only the managed loader.
+After successful removal:
 
-The "pwsh-config/" directory and its contents remain in place. The manifest is also preserved.
+- The current-host profile file or symbolic link is removed.
+- A verified backup remains beside the profile.
+- The `pwsh-config/` directory remains in place if it existed.
+- The installation manifest remains in place.
+- `HETFSCustom.ps1` remains untouched.
+- Other profile files and existing backups remain untouched.
 
-This separation is intentional: disabling automatic profile loading should not automatically delete the installed runtime or personal data.
+The uninstaller checks whether the runtime directory exists and reports its status. It does not create or remove that directory.
 
-6. Complete manual cleanup
+This separation is intentional. Disabling automatic profile loading should not automatically delete the installed runtime or personal data.
 
-If you also want to remove the installed runtime, repository, or personal configuration, treat that as a separate operation.
+## 8. Complete manual cleanup
+
+Removing the profile loader and removing the complete project installation are separate operations.
+
+If you also want to remove the installed runtime, repository, or personal configuration, perform a separate cleanup.
 
 Before deleting anything:
 
 1. Confirm that the profile loader has been removed.
 2. Identify the actual installed runtime directory.
-3. Review "HETFSCustom.ps1" and preserve any personal configuration you need.
+3. Review `HETFSCustom.ps1` and preserve any personal configuration you need.
 4. Check whether the repository contains uncommitted work.
 5. Preserve any files, scripts, modules, or configuration that you still use.
-6. Remove only the directories and files you have explicitly identified.
+6. Keep the verified profile backup until you no longer need it.
+7. Remove only the directories and files you have explicitly identified.
 
-The uninstaller does not perform this cleanup and does not create a new backup before removing the loader.
+The uninstaller does not perform this cleanup.
 
 Avoid broad recursive deletion commands against the PowerShell profile directory. That directory can contain unrelated user configuration.
 
-7. Verify the result
+## 9. Verify the result
 
 Check whether the current-host profile still exists:
 
+```powershell
 Test-Path -LiteralPath $PROFILE
+```
 
 Check whether the runtime remains:
 
+```powershell
 $RuntimePath = Join-Path `
     -Path (Split-Path -Path $PROFILE -Parent) `
     -ChildPath 'pwsh-config'
 
 Test-Path -LiteralPath $RuntimePath
+```
 
-The expected result after a successful loader removal is:
+List matching profile backups:
 
-- The profile file no longer exists, if it contained only the managed loader.
-- The runtime directory still exists.
+```powershell
+$ProfileDirectory = Split-Path -Path $PROFILE -Parent
+$ProfileName = Split-Path -Path $PROFILE -Leaf
+
+Get-ChildItem `
+    -LiteralPath $ProfileDirectory `
+    -Filter "$ProfileName.uninstalled.*.bak"
+```
+
+After successful removal, the expected result is:
+
+- The current-host profile filesystem entry no longer exists.
+- A verified backup remains.
+- The runtime directory remains if it existed before uninstalling.
 - Personal customization and unrelated files remain untouched.
 
-8. Important boundaries
+If the profile still exists, review the uninstaller output and error message. Do not assume that removal succeeded without checking the filesystem.
 
-Resource| Uninstaller behavior
-Current-host managed loader| Removed when exact content matches
-Modified profile| Preserved; removal is refused
-Runtime directory| Preserved
-Git repository| Preserved
-"HETFSCustom.ps1"| Preserved
-Manifest| Preserved
-PowerShell modules| Preserved
-Developer tools| Preserved
-Other profile files| Preserved
-Existing backups| Preserved
+## 10. Important boundaries
 
-The uninstaller is a profile-loader removal tool, not a complete project or dependency uninstaller.
+| Resource | Uninstaller behavior |
+|---|---|
+| Current-host profile matching the managed loader | Backed up and removed |
+| Modified or unrecognized profile | Preserved unless `-Force` is specified |
+| Empty profile | Preserved unless `-Force` is specified |
+| Profile backup | Created and SHA-256 verified before removal |
+| Symbolic-link profile | Link removed; target preserved |
+| Dangling symbolic link | Rejected; no removal |
+| Symbolic link to a directory | Rejected; no removal |
+| Runtime directory | Preserved |
+| Git repository | Preserved |
+| `HETFSCustom.ps1` | Preserved |
+| Runtime manifest | Preserved |
+| PowerShell modules | Preserved |
+| Developer tools | Preserved |
+| Other profile files | Preserved |
+| Existing backups | Preserved |
 
-Related documentation
+The uninstaller is a current-host profile removal tool, not a complete project or dependency uninstaller.
 
-- "Installation" (install.md)
-- "Updating" (update.md)
-- "Profile runtime architecture" (../architecture/profile-runtime.md)
-- "Deployment architecture" (../architecture/deployment.md)
-- "Personalization" (../architecture/personalization.md)
+## 11. Restoring the managed loader
+
+To restore automatic profile loading, return to the repository root and run:
+
+```powershell
+.\setprofile.ps1
+```
+
+Review the deployment output before starting a new PowerShell session.
+
+The current session may still have profile functions and aliases loaded in memory. Restart PowerShell to apply the removal or restoration consistently.
+
+## 12. Related Documentation
+
+- [Updating](./update.md)
+- [Profile Runtime](../architecture/profile-runtime.md)
+- [Deployment Architecture](../architecture/deployment.md)
+- [Personalization Architecture](../architecture/personalization.md)

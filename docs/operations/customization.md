@@ -1,30 +1,32 @@
-Customization Guide
+# Customization Guide
 
-1. Overview
+## 1. Overview
 
-"pwsh-config" separates the shared PowerShell runtime from personal configuration.
+`pwsh-config` separates the shared PowerShell runtime from personal configuration.
 
-Use the dedicated "HETFSCustom.ps1" file for personal functions, aliases, environment variables, PATH entries, and optional module initialization.
+Use `HETFSCustom.ps1` for personal functions, aliases, environment variables, PATH entries, and optional module initialization.
 
-This separation keeps personal changes independent of the managed runtime. It also reduces the risk of losing customizations during updates.
+This separation keeps personal changes independent of the managed runtime and reduces the risk of losing customizations during updates.
 
 The recommended ownership model is:
 
-Component| Responsibility
-"pwsh-config/profile/"| Shared profile modules
-"pwsh-config/profile.d/"| Platform-specific profile modules
-"HETFSCustom.ps1"| Personal customization
-"Microsoft.PowerShell_profile.ps1"| Generated profile loader
-"pwsh-config/"| Installed runtime files
+| Component | Responsibility |
+|---|---|
+| `pwsh-config/profile/` | Shared profile modules |
+| `pwsh-config/profile.d/` | Platform-specific profile modules |
+| `HETFSCustom.ps1` | Personal customization |
+| `Microsoft.PowerShell_profile.ps1` | Profile loader |
+| `pwsh-config/` | Installed runtime files |
 
-Do not edit managed runtime files to introduce personal behavior.
+Do not modify managed runtime files to introduce personal behavior.
 
-2. Personal customization file
+## 2. Personal customization file
 
-The profile loader looks for "HETFSCustom.ps1" in the parent directory of the installed runtime directory.
+The profile loader looks for `HETFSCustom.ps1` in the parent directory of the installed runtime directory.
 
 A typical installation looks like this:
 
+```text
 PowerShell/
 ├── Microsoft.PowerShell_profile.ps1
 ├── HETFSCustom.ps1
@@ -32,65 +34,86 @@ PowerShell/
     ├── .pwsh-config-manifest.json
     ├── profile/
     └── profile.d/
+```
 
-The repository also contains an "HETFSCustom.ps1" reference file. The deployment process does not manage or automatically deploy this file.
+The repository provides `New-HETFSCustom.ps1` to create the personal customization file.
 
-Create or maintain your own copy in the expected location.
+Run the generator from the repository root:
 
+```powershell
+.\New-HETFSCustom.ps1
+```
+
+The generator creates `HETFSCustom.ps1` in the expected PowerShell profile directory without overwriting an existing file.
+
+You can also create the file manually:
+
+```powershell
 $customProfile = Join-Path (Split-Path $PROFILE -Parent) 'HETFSCustom.ps1'
 
-if (-not (Test-Path $customProfile)) {
-    New-Item -Path $customProfile -ItemType File
+if (-not (Test-Path -LiteralPath $customProfile)) {
+    New-Item -Path $customProfile -ItemType File | Out-Null
 }
+```
 
-3. Loading behavior
+The repository's reference file is not part of the managed runtime deployment. Maintain your personal copy separately.
 
-The customization file is loaded after the shared profile modules and the platform-specific extension.
+## 3. Loading behavior
 
-This provides an appropriate place to override or extend shared behavior.
+The customization file is loaded after the shared profile modules and platform-specific extensions.
 
-The file is optional. If it does not exist, the loader continues without it.
+This provides a suitable place to extend or override shared behavior.
 
-If loading the file fails, the loader records the error in its diagnostic state. The failure does not change the ownership of the managed runtime.
+The file is optional. If it does not exist, the loader continues without loading personal customizations.
 
-Personal customization is also attempted when core profile initialization fails.
+If loading the file fails, the loader records the error in its diagnostic state. Personal customization remains separate from the managed runtime.
 
-4. Recommended customization patterns
+## 4. Recommended customization patterns
 
-4.1 Environment variables
+### 4.1 Environment variables
 
 Use the customization file for user-specific environment variables.
 
+```powershell
 $env:EDITOR = 'nvim'
 $env:VISUAL = 'nvim'
 $env:MY_PROJECTS = Join-Path $HOME 'Projects'
+```
 
-Avoid hardcoding machine-specific paths when an environment variable or a path derived from "$HOME" is more appropriate.
+Avoid hardcoding machine-specific paths when an environment variable or a path derived from `$HOME` is more appropriate.
 
-4.2 PATH entries
+### 4.2 PATH entries
 
 Add personal executable directories without replacing the existing PATH.
 
+```powershell
 $customPaths = @(
     (Join-Path $HOME 'bin')
     (Join-Path $HOME '.local/bin')
 )
 
+$currentPaths = $env:PATH -split [regex]::Escape([IO.Path]::PathSeparator)
+
 foreach ($path in $customPaths) {
-    if ((Test-Path $path) -and
-        (($env:PATH -split [IO.Path]::PathSeparator) -notcontains $path)) {
+    if (
+        (Test-Path -LiteralPath $path -PathType Container) -and
+        $currentPaths -notcontains $path
+    ) {
         $env:PATH = "$path$([IO.Path]::PathSeparator)$env:PATH"
+        $currentPaths = $env:PATH -split [regex]::Escape([IO.Path]::PathSeparator)
     }
 }
+```
 
 This example checks that each directory exists and avoids adding an exact duplicate entry.
 
 PATH conventions and available directories vary by operating system. Verify the paths on each platform where you use the configuration.
 
-4.3 Personal functions
+### 4.3 Personal functions
 
 Define functions that support your individual workflow.
 
+```powershell
 function Set-ProjectLocation {
     [CmdletBinding()]
     param(
@@ -104,33 +127,37 @@ function Set-ProjectLocation {
 
     Set-Location -LiteralPath $Path
 }
+```
 
 Keep reusable personal functions in this file rather than adding them to shared runtime modules.
 
-4.4 Personal aliases
+### 4.4 Personal aliases
 
 Define aliases for commands you use frequently.
 
+```powershell
 Set-Alias -Name croot -Value Set-ProjectLocation
-Set-Alias -Name which -Value Get-Command
+```
 
 Avoid redefining aliases or commands supplied by PowerShell or shared profile modules unless you intentionally want to override them.
 
-4.5 Optional module initialization
+### 4.5 Optional module initialization
 
-You can import modules that are part of your personal environment.
+Import modules that are part of your personal environment.
 
+```powershell
 if (Get-Module -ListAvailable -Name Terminal-Icons) {
     Import-Module Terminal-Icons
 }
+```
 
 Check module availability before importing optional dependencies. This prevents a missing module from unnecessarily interrupting profile initialization.
 
-5. Startup safety
+## 5. Startup safety
 
-PowerShell executes top-level statements in "HETFSCustom.ps1" when the profile loads.
+PowerShell executes top-level statements in `HETFSCustom.ps1` when the profile loads.
 
-Keep startup work predictable.
+Keep startup work predictable and lightweight.
 
 Recommended:
 
@@ -151,10 +178,11 @@ Avoid:
 
 Place expensive or interactive operations inside functions so they run only when explicitly invoked.
 
-6. Platform-specific customization
+## 6. Platform-specific customization
 
 Use PowerShell's platform variables when personal behavior differs between operating systems.
 
+```powershell
 if ($IsWindows) {
     # Windows-specific customization
 }
@@ -164,75 +192,80 @@ elseif ($IsLinux) {
 elseif ($IsMacOS) {
     # macOS-specific customization
 }
+```
 
-These variables are available in PowerShell 7 and later. Avoid relying on them in Windows PowerShell 5.1.
+These variables are available in PowerShell 7 and later, which is the minimum supported version for this project.
 
 Prefer shared PowerShell commands where possible. Isolate platform-specific executable paths, commands, and filesystem assumptions.
 
-See "Cross-platform support" (cross-platform.md) for the project's platform contract and known platform dependencies.
+## 7. Updating the runtime safely
 
-7. Updating the runtime safely
+The deployment process manages the profile loader and runtime files tracked by the installation manifest.
 
-The deployment process manages the generated profile loader and the runtime files listed in its installation manifest.
+It does not manage your personal `HETFSCustom.ps1` file.
 
-It does not manage your personal "HETFSCustom.ps1" file.
+Keep these ownership boundaries in mind:
 
-As a result:
-
-- Runtime updates do not intentionally replace your personal customization file.
-- Personal functions and aliases should remain outside managed runtime modules.
+- Runtime updates should not replace your personal customization file.
+- Personal functions and aliases belong outside managed runtime modules.
 - Changes to managed files can cause deployment validation to reject an update.
 - Keep a separate backup or version-controlled copy of important personal configuration.
 
-Do not place personal customizations inside "pwsh-config/profile/" or "pwsh-config/profile.d/".
+Do not place personal customizations inside `pwsh-config/profile/` or `pwsh-config/profile.d/`.
 
-8. Troubleshooting
+## 8. Troubleshooting
 
-Customizations are not loading
+### Customizations are not loading
 
 Check the expected file location:
 
+```powershell
 $customProfile = Join-Path (Split-Path $PROFILE -Parent) 'HETFSCustom.ps1'
 
-Test-Path $customProfile
+Test-Path -LiteralPath $customProfile
+```
 
-Inspect the file for syntax errors:
+If the file exists, inspect it for syntax errors:
 
-$tokens = $null
-$errors = $null
+```powershell
+if (Test-Path -LiteralPath $customProfile -PathType Leaf) {
+    $tokens = $null
+    $errors = $null
 
-[System.Management.Automation.Language.Parser]::ParseFile(
-    $customProfile,
-    [ref]$tokens,
-    [ref]$errors
-) | Out-Null
+    [System.Management.Automation.Language.Parser]::ParseFile(
+        $customProfile,
+        [ref]$tokens,
+        [ref]$errors
+    ) | Out-Null
 
-$errors
+    $errors
+}
+```
 
-An empty "$errors" collection indicates that the parser did not report syntax errors.
+An empty error collection indicates that the PowerShell parser did not report syntax errors.
 
-Inspect profile status
+### Inspect profile status
 
 If the shared help module loaded successfully, run:
 
+```powershell
 Get-ProfileStatus
+```
 
-The status output includes profile loading information and recorded errors or warnings.
+Use the output to inspect available profile status information and recorded diagnostics.
 
-Test without loading the profile
+### Test without loading the profile
 
 Start a clean PowerShell session:
 
+```powershell
 pwsh -NoProfile
+```
 
-This helps distinguish problems caused by profile initialization from problems in PowerShell itself.
+This bypasses profile initialization and helps distinguish profile-related problems from problems in PowerShell itself.
 
-9. Related documentation
+## 9. Related documentation
 
-- "Architecture overview" (../architecture/overview.md)
-- "Profile runtime" (../architecture/profile-runtime.md)
-- "Personalization architecture" (../architecture/personalization.md)
-- "Deployment architecture" (../architecture/deployment.md)
-- "Cross-platform support" (cross-platform.md)
-- "Installation" (../operations/install.md)
-- "Updating" (../operations/update.md)
+- [Personalization Architecture](../architecture/personalization.md)
+- [Cross-Platform Operations](./cross-platform.md)
+- [Updating the Runtime](./update.md)

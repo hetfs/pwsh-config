@@ -1,4 +1,5 @@
 #Requires -Version 7.0
+#Requires -PSEdition Core
 
 <#
 .SYNOPSIS
@@ -8,17 +9,30 @@
     Removes only the current user's current-host PowerShell profile
     loader installed by setprofile.ps1.
 
-    The expected stable loader is read from the canonical project
+    The expected managed loader is read from the canonical project
     template at scripts/shared/pwsh-config-loader.ps1.
 
     By default, removal is permitted only when the current profile
     exactly matches the canonical managed loader.
 
-    If the profile has been modified, removal is refused unless
-    -Force is specified. When -Force is used, the complete existing
-    profile is backed up and verified before removal.
+    If the profile is modified, empty, or unrecognized, removal is
+    refused unless -Force is specified.
 
-    The backup is retained even if removal subsequently fails.
+    The profile is read into a byte snapshot before classification.
+    That same snapshot is used to calculate the original SHA-256 hash
+    and create the backup.
+
+    Before removal, the script verifies that the profile on disk still
+    matches the original snapshot. It verifies again after creating
+    the backup. The backup is retained if removal fails or verification
+    detects a change.
+
+    Symbolic links to existing files are supported. The backup contains
+    the target file's content, while removal deletes only the symbolic
+    link. The target file is preserved.
+
+    Dangling symbolic links and links that do not resolve to files are
+    rejected because their contents cannot be backed up and verified.
 
     The following are deliberately preserved:
       - The installed pwsh-config runtime directory
@@ -33,15 +47,11 @@
     This script does not uninstall developer tools, remove modules,
     delete the repository, or remove the installed runtime.
 
-    If the current-host profile is a symbolic link, the link itself
-    is removed. Its target is not deleted.
-
 .PARAMETER Force
-    Allows removal of a modified or empty profile after creating
-    and verifying a complete backup.
+    Allows removal of a modified, empty, or unrecognized profile
+    after creating and verifying a complete content backup.
 
-    This option does not bypass ShouldProcess. Use -Confirm when
-    explicit confirmation is required.
+    This option does not bypass ShouldProcess.
 
 .PARAMETER WhatIf
     Shows what would happen without making changes.
@@ -74,22 +84,17 @@
     Project: https://github.com/hetfs/pwsh-config
     Requires: PowerShell 7.0 or later
 
-    The canonical loader template is:
+    Canonical loader template:
       scripts/shared/pwsh-config-loader.ps1
 
-    Backup files are written beside the current-host profile and are
-    retained even if removal fails. This ensures a recovery path if
-    the removal is interrupted or errors.
+    Backups are written beside the current-host profile.
 
     Removal is limited to the current-host profile referenced by
     $PROFILE. Other profile scopes are not modified.
 
-    $PROFILE is a PowerShell automatic variable. This script trusts
-    that $PROFILE has been set by the PowerShell host to a valid
-    current-host profile path.
-
-    Filesystem changes made concurrently by another process cannot
-    be eliminated completely.
+    The profile is backed up from a single captured byte snapshot.
+    Concurrent filesystem changes cannot be eliminated completely,
+    particularly between the final verification and file removal.
 #>
 
 [CmdletBinding(
@@ -111,12 +116,7 @@ $ErrorActionPreference = 'Stop'
 function New-ScriptException {
     <#
     .SYNOPSIS
-        Creates a terminating exception with context.
-
-    .DESCRIPTION
-        Wraps an optional inner exception so the original stack trace
-        and error details are preserved while presenting a clear,
-        contextual message to the user.
+        Creates a contextual terminating exception.
     #>
     [CmdletBinding()]
     [OutputType([System.InvalidOperationException])]
@@ -130,7 +130,10 @@ function New-ScriptException {
         [System.Exception]$InnerException
     )
 
-    return [System.InvalidOperationException]::new($Message, $InnerException)
+    return [System.InvalidOperationException]::new(
+        $Message,
+        $InnerException
+    )
 }
 
 function ConvertTo-ComparableProfileContent {
@@ -157,10 +160,136 @@ function ConvertTo-ComparableProfileContent {
     return ($Content -replace "`r`n?", "`n").TrimEnd([char]10)
 }
 
+function ConvertFrom-ProfileBytes {
+    <#
+    .SYNOPSIS
+        Decodes a captured profile byte array.
+
+    .DESCRIPTION
+        Detects a supported byte-order mark when present. UTF-8 is
+        used as the default encoding when no byte-order mark exists.
+
+        The original byte array remains unchanged and is used for
+        backup and SHA-256 verification.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [byte[]]$Bytes
+    )
+
+    $MemoryStream = $null
+    $Reader = $null
+
+    try {
+        $MemoryStream = [System.IO.MemoryStream]::new(
+            $Bytes,
+            $false
+        )
+
+        $Reader = [System.IO.StreamReader]::new(
+            $MemoryStream,
+            [System.Text.Encoding]::UTF8,
+            $true
+        )
+
+        return $Reader.ReadToEnd()
+    }
+    finally {
+        if ($null -ne $Reader) {
+            $Reader.Dispose()
+        }
+        elseif ($null -ne $MemoryStream) {
+            $MemoryStream.Dispose()
+        }
+    }
+}
+
+function Get-BytesSha256 {
+    <#
+    .SYNOPSIS
+        Calculates the SHA-256 hash of a byte array.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [byte[]]$Bytes
+    )
+
+    $Sha256 = [System.Security.Cryptography.SHA256]::Create()
+
+    try {
+        $HashBytes = $Sha256.ComputeHash($Bytes)
+
+        return [System.Convert]::ToHexString($HashBytes)
+    }
+    finally {
+        $Sha256.Dispose()
+    }
+}
+
+function Get-PathEntry {
+    <#
+    .SYNOPSIS
+        Retrieves filesystem metadata without relying solely on Test-Path.
+
+    .DESCRIPTION
+        Attempts to identify normal filesystem entries and symbolic links,
+        including dangling links where the filesystem provider or .NET
+        exposes their metadata.
+    #>
+    [CmdletBinding()]
+    [OutputType([System.Object])]
+    param(
+        [Parameter(Mandatory)]
+        [ValidateNotNullOrEmpty()]
+        [string]$Path
+    )
+
+    $Item = Get-Item `
+        -LiteralPath $Path `
+        -Force `
+        -ErrorAction SilentlyContinue
+
+    if ($null -ne $Item) {
+        return $Item
+    }
+
+    try {
+        $FileInfo = [System.IO.FileInfo]::new($Path)
+        $FileInfo.Refresh()
+
+        if (-not [string]::IsNullOrEmpty($FileInfo.LinkTarget)) {
+            return $FileInfo
+        }
+    }
+    catch {
+        # Continue with directory metadata inspection.
+    }
+
+    try {
+        $DirectoryInfo = [System.IO.DirectoryInfo]::new($Path)
+        $DirectoryInfo.Refresh()
+
+        if (-not [string]::IsNullOrEmpty($DirectoryInfo.LinkTarget)) {
+            return $DirectoryInfo
+        }
+    }
+    catch {
+        # No additional filesystem metadata is available.
+    }
+
+    return $null
+}
+
 function Get-FileSha256 {
     <#
     .SYNOPSIS
-        Returns the SHA-256 hash of a file, or throws.
+        Returns the SHA-256 hash of a file.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -170,10 +299,19 @@ function Get-FileSha256 {
         [string]$Path
     )
 
-    $FileHash = Get-FileHash -LiteralPath $Path -Algorithm SHA256 -ErrorAction Stop
+    $FileHash = Get-FileHash `
+        -LiteralPath $Path `
+        -Algorithm SHA256 `
+        -ErrorAction Stop
 
-    if ($null -eq $FileHash -or [string]::IsNullOrWhiteSpace($FileHash.Hash)) {
-        throw (New-ScriptException -Message "Unable to compute the SHA-256 hash for '$Path'.")
+    if (
+        $null -eq $FileHash -or
+        [string]::IsNullOrWhiteSpace($FileHash.Hash)
+    ) {
+        throw (
+            New-ScriptException `
+                -Message "Unable to compute the SHA-256 hash for '$Path'."
+        )
     }
 
     return $FileHash.Hash.ToUpperInvariant()
@@ -196,17 +334,14 @@ function Get-UniqueBackupPath {
     $FileName = [System.IO.Path]::GetFileName($ProfilePath)
     $Timestamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 
-    $Candidate = Join-Path -Path $Directory -ChildPath "$FileName.uninstalled.$Timestamp.bak"
-
-    if (-not (Test-Path -LiteralPath $Candidate)) {
-        return $Candidate
-    }
-
     do {
         $Suffix = [guid]::NewGuid().ToString('N')
-        $Candidate = Join-Path -Path $Directory -ChildPath "$FileName.uninstalled.$Timestamp.$Suffix.bak"
+
+        $Candidate = Join-Path `
+            -Path $Directory `
+            -ChildPath "$FileName.uninstalled.$Timestamp.$Suffix.bak"
     }
-    while (Test-Path -LiteralPath $Candidate)
+    while ($null -ne (Get-PathEntry -Path $Candidate))
 
     return $Candidate
 }
@@ -214,16 +349,20 @@ function Get-UniqueBackupPath {
 function New-VerifiedProfileBackup {
     <#
     .SYNOPSIS
-        Creates and verifies a complete profile backup.
+        Creates and verifies a backup from the original profile snapshot.
 
     .DESCRIPTION
-        Copies the original file without changing its contents.
-        Compares the SHA-256 hashes of the source and backup.
+        Writes the exact bytes captured during the initial profile read.
 
-        The backup is retained if subsequent removal fails.
+        It does not reread the source profile to create the backup.
 
-    .OUTPUTS
-        System.String — the path to the verified backup file.
+        CreateNew prevents an existing filesystem entry from being
+        overwritten, including a path occupied by another process.
+
+        The backup is verified against the original snapshot's SHA-256 hash.
+
+        An incomplete backup is retained if backup creation or verification
+        fails, allowing manual inspection or recovery.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -233,14 +372,34 @@ function New-VerifiedProfileBackup {
         [string]$ProfilePath,
 
         [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [byte[]]$ProfileBytes,
+
+        [Parameter(Mandatory)]
         [ValidateNotNullOrEmpty()]
         [string]$ExpectedHash
     )
 
     $BackupPath = Get-UniqueBackupPath -ProfilePath $ProfilePath
+    $BackupStream = $null
 
     try {
-        [System.IO.File]::Copy($ProfilePath, $BackupPath, $false)
+        $BackupStream = [System.IO.File]::Open(
+            $BackupPath,
+            [System.IO.FileMode]::CreateNew,
+            [System.IO.FileAccess]::Write,
+            [System.IO.FileShare]::None
+        )
+
+        $BackupStream.Write(
+            $ProfileBytes,
+            0,
+            $ProfileBytes.Length
+        )
+
+        $BackupStream.Flush()
+        $BackupStream.Dispose()
+        $BackupStream = $null
 
         if (-not (Test-Path -LiteralPath $BackupPath -PathType Leaf)) {
             throw 'The backup file was not created.'
@@ -253,20 +412,31 @@ function New-VerifiedProfileBackup {
             $ExpectedHash,
             [System.StringComparison]::OrdinalIgnoreCase
         )) {
-            throw 'The backup SHA-256 hash does not match the original profile.'
+            throw 'The backup SHA-256 hash does not match the original snapshot.'
         }
 
         return $BackupPath
     }
     catch {
-        $Message = "Unable to create or verify the profile backup. Profile: '$ProfilePath'. Backup: '$BackupPath'."
-
-        # Attempt to preserve the incomplete backup so the user can inspect it.
-        if (Test-Path -LiteralPath $BackupPath -PathType Leaf) {
-            Write-Verbose "Incomplete backup retained for inspection: $BackupPath"
+        if ($null -ne $BackupStream) {
+            $BackupStream.Dispose()
+            $BackupStream = $null
         }
 
-        throw (New-ScriptException -Message $Message -InnerException $_.Exception)
+        $Message = (
+            "Unable to create or verify the profile backup. " +
+            "Profile: '$ProfilePath'. Backup: '$BackupPath'."
+        )
+
+        if ($null -ne (Get-PathEntry -Path $BackupPath)) {
+            Write-Warning "An incomplete backup may remain at: $BackupPath"
+        }
+
+        throw (
+            New-ScriptException `
+                -Message $Message `
+                -InnerException $_.Exception
+        )
     }
 }
 
@@ -275,18 +445,30 @@ function New-VerifiedProfileBackup {
 # ---------------------------------------------------------------------------
 
 if ([string]::IsNullOrWhiteSpace($PSScriptRoot)) {
-    throw (New-ScriptException -Message 'The project root is unavailable. Run uninstall.ps1 from the repository root.')
+    throw (
+        New-ScriptException -Message (
+            'The project root is unavailable. ' +
+            'Run uninstall.ps1 from the repository.'
+        )
+    )
 }
 
 try {
     $ProjectRoot = [System.IO.Path]::GetFullPath($PSScriptRoot)
 }
 catch {
-    throw (New-ScriptException -Message "Unable to resolve the project root '$PSScriptRoot'." -InnerException $_.Exception)
+    throw (
+        New-ScriptException `
+            -Message "Unable to resolve the project root '$PSScriptRoot'." `
+            -InnerException $_.Exception
+    )
 }
 
 if (-not (Test-Path -LiteralPath $ProjectRoot -PathType Container)) {
-    throw (New-ScriptException -Message "The project root does not exist: $ProjectRoot")
+    throw (
+        New-ScriptException `
+            -Message "The project root does not exist: $ProjectRoot"
+    )
 }
 
 # ---------------------------------------------------------------------------
@@ -294,88 +476,165 @@ if (-not (Test-Path -LiteralPath $ProjectRoot -PathType Container)) {
 # ---------------------------------------------------------------------------
 
 if ([string]::IsNullOrWhiteSpace([string]$PROFILE)) {
-    throw (New-ScriptException -Message 'The current-host PowerShell profile path is unavailable.')
+    throw (
+        New-ScriptException `
+            -Message 'The current-host PowerShell profile path is unavailable.'
+    )
 }
 
 try {
     $ProfilePath = [System.IO.Path]::GetFullPath([string]$PROFILE)
 }
 catch {
-    throw (New-ScriptException -Message 'Unable to resolve the current-host profile path.' -InnerException $_.Exception)
+    throw (
+        New-ScriptException `
+            -Message 'Unable to resolve the current-host profile path.' `
+            -InnerException $_.Exception
+    )
 }
 
 $ProfileDirectory = Split-Path -Path $ProfilePath -Parent
 
 if ([string]::IsNullOrWhiteSpace($ProfileDirectory)) {
-    throw (New-ScriptException -Message 'Unable to determine the current-host profile directory.')
+    throw (
+        New-ScriptException `
+            -Message 'Unable to determine the current-host profile directory.'
+    )
 }
 
-$RuntimeDirectory = Join-Path -Path $ProfileDirectory -ChildPath 'pwsh-config'
+$RuntimeDirectory = Join-Path `
+    -Path $ProfileDirectory `
+    -ChildPath 'pwsh-config'
 
 # ---------------------------------------------------------------------------
 # Load canonical managed loader
 # ---------------------------------------------------------------------------
 
-$LoaderTemplatePath = Join-Path -Path $ProjectRoot -ChildPath 'scripts/shared/pwsh-config-loader.ps1'
+$LoaderTemplatePath = Join-Path `
+    -Path $ProjectRoot `
+    -ChildPath 'scripts/shared/pwsh-config-loader.ps1'
 
 if (-not (Test-Path -LiteralPath $LoaderTemplatePath -PathType Leaf)) {
-    throw (New-ScriptException -Message (
-        "The canonical managed loader template was not found: {0}. " +
-        "uninstall.ps1 must be run from the pwsh-config repository root." -f
-        $LoaderTemplatePath
-    ))
+    throw (
+        New-ScriptException -Message (
+            "The canonical managed loader template was not found: " +
+            "$LoaderTemplatePath. Run uninstall.ps1 from the " +
+            'pwsh-config repository.'
+        )
+    )
 }
 
 try {
-    $ExpectedLoaderContent = [System.IO.File]::ReadAllText($LoaderTemplatePath)
+    $ExpectedLoaderContent = [System.IO.File]::ReadAllText(
+        $LoaderTemplatePath
+    )
 }
 catch {
-    throw (New-ScriptException -Message "Unable to read the canonical loader template '$LoaderTemplatePath'." -InnerException $_.Exception)
+    throw (
+        New-ScriptException `
+            -Message "Unable to read the canonical loader template '$LoaderTemplatePath'." `
+            -InnerException $_.Exception
+    )
 }
 
 if ([string]::IsNullOrWhiteSpace($ExpectedLoaderContent)) {
-    throw (New-ScriptException -Message "The canonical loader template is empty: $LoaderTemplatePath")
+    throw (
+        New-ScriptException `
+            -Message "The canonical loader template is empty: $LoaderTemplatePath"
+    )
 }
 
-$ExpectedNormalized = ConvertTo-ComparableProfileContent -Content $ExpectedLoaderContent
+$ExpectedNormalized = ConvertTo-ComparableProfileContent `
+    -Content $ExpectedLoaderContent
 
 # ---------------------------------------------------------------------------
 # Inspect existing profile
 # ---------------------------------------------------------------------------
 
-if (-not (Test-Path -LiteralPath $ProfilePath)) {
+$ProfileItem = Get-PathEntry -Path $ProfilePath
+
+if ($null -eq $ProfileItem) {
     Write-Host 'No current-host PowerShell profile was found.' -ForegroundColor Yellow
     Write-Host "Checked: $ProfilePath"
     return
 }
 
-try {
-    $ProfileItem = Get-Item -LiteralPath $ProfilePath -Force -ErrorAction Stop
-}
-catch {
-    throw (New-ScriptException -Message "Unable to inspect the current-host profile '$ProfilePath'." -InnerException $_.Exception)
-}
+$ProfileLinkTarget = $ProfileItem.LinkTarget
 
-if ($ProfileItem.PSIsContainer) {
-    throw (New-ScriptException -Message "The current-host profile path is a directory, not a file: $ProfilePath")
+$IsSymbolicLink = -not [string]::IsNullOrEmpty(
+    [string]$ProfileLinkTarget
+)
+
+if ($IsSymbolicLink) {
+    Write-Verbose "Profile is a symbolic link: $ProfileLinkTarget"
+
+    if (-not (Test-Path -LiteralPath $ProfilePath -PathType Leaf)) {
+        if (Test-Path -LiteralPath $ProfilePath -PathType Container) {
+            throw (
+                New-ScriptException -Message (
+                    "The current-host profile symbolic link resolves to a " +
+                    "directory, not a file: $ProfilePath. No files were changed."
+                )
+            )
+        }
+
+        throw (
+            New-ScriptException -Message (
+                "The current-host profile symbolic link is dangling or does " +
+                "not resolve to a readable file: $ProfilePath. " +
+                'No files were changed.'
+            )
+        )
+    }
+}
+elseif ($ProfileItem -is [System.IO.DirectoryInfo]) {
+    throw (
+        New-ScriptException `
+            -Message "The current-host profile path is a directory: $ProfilePath"
+    )
 }
 
 if (-not (Test-Path -LiteralPath $ProfilePath -PathType Leaf)) {
-    throw (New-ScriptException -Message "The current-host profile path exists but is not a readable file: $ProfilePath")
+    throw (
+        New-ScriptException `
+            -Message "The current-host profile is not a readable file: $ProfilePath"
+    )
 }
 
 # ---------------------------------------------------------------------------
-# Read and classify existing profile
+# Capture the original profile snapshot
 # ---------------------------------------------------------------------------
 
 try {
-    $ExistingContent = [System.IO.File]::ReadAllText($ProfilePath)
+    $ProfileBytes = [System.IO.File]::ReadAllBytes($ProfilePath)
 }
 catch {
-    throw (New-ScriptException -Message "Unable to read the current-host profile '$ProfilePath'." -InnerException $_.Exception)
+    throw (
+        New-ScriptException `
+            -Message "Unable to read the current-host profile '$ProfilePath'." `
+            -InnerException $_.Exception
+    )
 }
 
-$ExistingNormalized = ConvertTo-ComparableProfileContent -Content $ExistingContent
+try {
+    $ExistingContent = ConvertFrom-ProfileBytes -Bytes $ProfileBytes
+
+    $OriginalHash = Get-BytesSha256 -Bytes $ProfileBytes
+}
+catch {
+    throw (
+        New-ScriptException `
+            -Message 'Unable to decode or calculate the hash of the original profile snapshot.' `
+            -InnerException $_.Exception
+    )
+}
+
+$ExistingNormalized = ConvertTo-ComparableProfileContent `
+    -Content $ExistingContent
+
+# ---------------------------------------------------------------------------
+# Classify the captured profile snapshot
+# ---------------------------------------------------------------------------
 
 if ([string]::IsNullOrWhiteSpace($ExistingNormalized)) {
     $IsManagedLoader = $false
@@ -388,27 +647,39 @@ else {
         [System.StringComparison]::Ordinal
     )
 
-    $ProfileDescription = if ($IsManagedLoader) {
-        'unmodified managed loader'
-    } else {
-        'modified or unrecognized profile'
+    if ($IsManagedLoader) {
+        $ProfileDescription = 'unmodified managed loader'
+    }
+    else {
+        $ProfileDescription = 'modified or unrecognized profile'
     }
 }
 
 Write-Verbose "Profile classification: $ProfileDescription"
+Write-Verbose "Original profile snapshot SHA-256: $OriginalHash"
+
+if ($IsSymbolicLink) {
+    Write-Verbose 'The symbolic link itself will be removed. Its target will be preserved.'
+}
 
 # ---------------------------------------------------------------------------
 # Refuse to remove a non-managed profile without -Force
 # ---------------------------------------------------------------------------
 
 if (-not $IsManagedLoader -and -not $Force) {
-    Write-Warning 'The current-host profile is not an exact match for the canonical managed loader.'
+    Write-Warning (
+        'The current-host profile is not an exact match for ' +
+        'the canonical managed loader.'
+    )
 
     if ($ProfileDescription -eq 'empty profile') {
         Write-Warning 'The profile is empty. No files were changed.'
     }
     else {
-        Write-Warning 'The profile may contain personal commands or other user-owned content.'
+        Write-Warning (
+            'The profile may contain personal commands or other ' +
+            'user-owned content.'
+        )
     }
 
     Write-Host "Profile: $ProfilePath"
@@ -416,7 +687,7 @@ if (-not $IsManagedLoader -and -not $Force) {
     Write-Host ''
     Write-Host 'No files were changed.'
     Write-Host 'Use -Force only when you intend to remove the entire profile file.'
-    Write-Host 'A verified backup will be created before removal.'
+    Write-Host 'A verified content backup will be created before removal.'
 
     return
 }
@@ -425,40 +696,64 @@ if (-not $IsManagedLoader -and -not $Force) {
 # Plan and confirm removal
 # ---------------------------------------------------------------------------
 
-$ActionDescription = if ($IsManagedLoader) {
-    'Back up and remove managed PowerShell profile loader'
-} else {
-    'Back up and force-remove modified PowerShell profile'
+if ($IsManagedLoader) {
+    $ActionDescription = 'Back up and remove managed PowerShell profile loader'
+}
+else {
+    $ActionDescription = 'Back up and force-remove modified PowerShell profile'
 }
 
 if (-not $PSCmdlet.ShouldProcess($ProfilePath, $ActionDescription)) {
     return
 }
 
-# Announce force-removal after confirmation so -WhatIf stays silent.
 if (-not $IsManagedLoader -and $Force) {
-    Write-Warning 'Force removal was requested for a modified or unrecognized profile.'
-    Write-Warning 'The complete profile will be backed up before the original file is removed.'
+    Write-Warning (
+        'Force removal was requested for a modified, empty, ' +
+        'or unrecognized profile.'
+    )
+
+    Write-Warning (
+        'The complete profile content will be backed up before removal.'
+    )
 }
 
 # ---------------------------------------------------------------------------
-# Snapshot original profile
+# Verify the profile still matches the captured snapshot
 # ---------------------------------------------------------------------------
 
 try {
-    $OriginalHash = Get-FileSha256 -Path $ProfilePath
+    $CurrentHash = Get-FileSha256 -Path $ProfilePath
 }
 catch {
-    throw (New-ScriptException -Message "Unable to calculate the profile SHA-256 hash '$ProfilePath'." -InnerException $_.Exception)
+    throw (
+        New-ScriptException `
+            -Message 'Unable to verify the current profile before creating its backup.' `
+            -InnerException $_.Exception
+    )
 }
 
-Write-Verbose "Original profile hash: $OriginalHash"
+if (-not [string]::Equals(
+    $CurrentHash,
+    $OriginalHash,
+    [System.StringComparison]::OrdinalIgnoreCase
+)) {
+    throw (
+        New-ScriptException -Message (
+            'The profile changed after the original snapshot was captured. ' +
+            'Removal was cancelled. No backup was created and no files were removed.'
+        )
+    )
+}
 
 # ---------------------------------------------------------------------------
-# Create and verify backup
+# Create and verify backup from the captured snapshot
 # ---------------------------------------------------------------------------
 
-$BackupPath = New-VerifiedProfileBackup -ProfilePath $ProfilePath -ExpectedHash $OriginalHash
+$BackupPath = New-VerifiedProfileBackup `
+    -ProfilePath $ProfilePath `
+    -ProfileBytes $ProfileBytes `
+    -ExpectedHash $OriginalHash
 
 Write-Host "Verified backup: $BackupPath" -ForegroundColor Cyan
 
@@ -470,7 +765,11 @@ try {
     $CurrentHash = Get-FileSha256 -Path $ProfilePath
 }
 catch {
-    throw (New-ScriptException -Message 'Unable to recheck the current profile before removal.' -InnerException $_.Exception)
+    throw (
+        New-ScriptException `
+            -Message 'Unable to recheck the current profile before removal.' `
+            -InnerException $_.Exception
+    )
 }
 
 if (-not [string]::Equals(
@@ -478,11 +777,13 @@ if (-not [string]::Equals(
     $OriginalHash,
     [System.StringComparison]::OrdinalIgnoreCase
 )) {
-    throw (New-ScriptException -Message (
-        'The profile changed after the backup was created. ' +
-        'Removal was cancelled. The verified backup was retained at: ' +
-        $BackupPath
-    ))
+    throw (
+        New-ScriptException -Message (
+            'The profile changed after the backup was created. ' +
+            'Removal was cancelled. The verified snapshot backup was retained at: ' +
+            $BackupPath
+        )
+    )
 }
 
 # ---------------------------------------------------------------------------
@@ -490,41 +791,53 @@ if (-not [string]::Equals(
 # ---------------------------------------------------------------------------
 
 try {
-    # Remove-Item removes a symbolic link itself rather than its target.
-    Remove-Item -LiteralPath $ProfilePath -Force -ErrorAction Stop
+    # Remove-Item deletes the symbolic link itself, not its target.
+    Remove-Item `
+        -LiteralPath $ProfilePath `
+        -Force `
+        -ErrorAction Stop
 }
 catch {
-    throw (New-ScriptException -Message (
-        "Unable to remove the PowerShell profile '{0}'. " +
-        "The verified backup was retained at '{1}'." -f
-        $ProfilePath,
-        $BackupPath
-    ) -InnerException $_.Exception)
+    throw (
+        New-ScriptException -Message (
+            "Unable to remove the PowerShell profile '$ProfilePath'. " +
+            "The verified backup was retained at '$BackupPath'."
+        ) -InnerException $_.Exception
+    )
 }
 
 # ---------------------------------------------------------------------------
 # Verify removal
 # ---------------------------------------------------------------------------
 
-if (Test-Path -LiteralPath $ProfilePath) {
-    throw (New-ScriptException -Message (
-        "The PowerShell profile still exists after removal: {0}. " +
-        "The verified backup is available at: {1}" -f
-        $ProfilePath,
-        $BackupPath
-    ))
+$RemainingProfileEntry = Get-PathEntry -Path $ProfilePath
+
+if ($null -ne $RemainingProfileEntry) {
+    throw (
+        New-ScriptException -Message (
+            "The PowerShell profile filesystem entry still exists: " +
+            "$ProfilePath. The verified backup is available at: $BackupPath"
+        )
+    )
 }
 
 # ---------------------------------------------------------------------------
 # Completion
 # ---------------------------------------------------------------------------
 
-$RuntimeExists = Test-Path -LiteralPath $RuntimeDirectory -PathType Container
+$RuntimeExists = Test-Path `
+    -LiteralPath $RuntimeDirectory `
+    -PathType Container
 
 Write-Host ''
 Write-Host 'PowerShell profile loader removed successfully.' -ForegroundColor Green
 Write-Host "Removed: $ProfilePath"
 Write-Host "Backup:  $BackupPath"
+
+if ($IsSymbolicLink) {
+    Write-Host "Preserved symbolic-link target: $ProfileLinkTarget"
+}
+
 Write-Host ''
 Write-Host 'Preserved:'
 
@@ -545,5 +858,5 @@ Write-Host '  - Scripts and other user data'
 Write-Host ''
 Write-Host 'To restore the managed loader, run setprofile.ps1 from the repository.'
 Write-Host 'Restart PowerShell to apply the change.'
-Write-Host 'The current session still has the profile functions loaded in memory.'
+Write-Host 'The current session still has profile functions loaded in memory.'
 Write-Host ''

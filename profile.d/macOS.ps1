@@ -216,23 +216,26 @@ function Remove-ToTrash {
 
                 try {
                     if ($trashCommand.Name -eq 'trash') {
+                        # Resolve-Path produces an absolute path, so it
+                        # cannot be interpreted as a command-line option.
                         __PwshConfigMacOS_InvokeNative `
                             -FilePath $trashCommand.Source `
-                            -ArgumentList @('--', $item.FullName)
+                            -ArgumentList @($item.FullName)
                     }
                     else {
-                        # Escape the path for an AppleScript string literal.
-                        $escapedPath = $item.FullName.Replace('\', '\\').Replace('"', '\"')
-
-                        $appleScript = (
-                            'tell application "Finder" to delete POSIX file "' +
-                            $escapedPath +
-                            '"'
-                        )
+                        # Pass the path as an AppleScript argument rather
+                        # than embedding it in the AppleScript source.
+                        $appleScript = @'
+on run argv
+    tell application "Finder"
+        delete POSIX file (item 1 of argv)
+    end tell
+end run
+'@
 
                         __PwshConfigMacOS_InvokeNative `
                             -FilePath $trashCommand.Source `
-                            -ArgumentList @('-e', $appleScript)
+                            -ArgumentList @('-e', $appleScript, $item.FullName)
                     }
 
                     Write-Verbose "Moved to Trash: $($item.FullName)"
@@ -291,19 +294,34 @@ function Get-Uptime {
                 -ArgumentList @('-n', 'kern.boottime')
         ) -join ''
 
-        if ($bootInformation -notmatch '\bsec\s*=\s*(\d+)') {
+        $bootMatch = [regex]::Match(
+            $bootInformation,
+            '\bsec\s*=\s*(\d+)\b'
+        )
+
+        if (-not $bootMatch.Success) {
             throw 'Could not parse the system boot timestamp.'
         }
 
-        $bootTimestamp = [long]$Matches[1]
+        $bootTimestamp = [long]0
 
-        $lastBoot = [DateTimeOffset]::FromUnixTimeSeconds(
-            $bootTimestamp
-        ).LocalDateTime
+        $parsedTimestamp = [long]::TryParse(
+            $bootMatch.Groups[1].Value,
+            [Globalization.NumberStyles]::None,
+            [Globalization.CultureInfo]::InvariantCulture,
+            [ref]$bootTimestamp
+        )
 
-        $uptime = [DateTimeOffset]::Now - [DateTimeOffset]::FromUnixTimeSeconds(
+        if (-not $parsedTimestamp) {
+            throw 'The system boot timestamp is invalid.'
+        }
+
+        $bootTime = [DateTimeOffset]::FromUnixTimeSeconds(
             $bootTimestamp
         )
+
+        $lastBoot = $bootTime.LocalDateTime
+        $uptime = [DateTimeOffset]::Now - $bootTime
 
         if ($uptime.TotalSeconds -lt 0) {
             throw 'The calculated system uptime is negative.'
@@ -401,14 +419,14 @@ function Get-SystemInfo {
         ) -join ''
 
         [PSCustomObject]@{
-            ComputerName   = [Environment]::MachineName
+            ComputerName    = [Environment]::MachineName
             OperatingSystem = $productName
-            Version        = $productVersion
-            Build          = $buildVersion
-            Kernel         = "$kernelName $kernelRelease"
-            Architecture   = $machine
-            PowerShell     = $PSVersionTable.PSVersion.ToString()
-            UserName       = [Environment]::UserName
+            Version         = $productVersion
+            Build           = $buildVersion
+            Kernel          = "$kernelName $kernelRelease"
+            Architecture    = $machine
+            PowerShell      = $PSVersionTable.PSVersion.ToString()
+            UserName        = [Environment]::UserName
         }
     }
     catch {
@@ -457,41 +475,66 @@ function Clear-DnsCache {
         return
     }
 
-    try {
-        $dscacheutil = __PwshConfigMacOS_GetApplication -Name 'dscacheutil'
-        $killall = __PwshConfigMacOS_GetApplication -Name 'killall'
-        $sudo = __PwshConfigMacOS_GetApplication -Name 'sudo'
+    $failures = [System.Collections.Generic.List[string]]::new()
 
-        if ($null -eq $dscacheutil) {
-            throw 'The dscacheutil executable was not found.'
-        }
+    $dscacheutil = __PwshConfigMacOS_GetApplication -Name 'dscacheutil'
+    $killall = __PwshConfigMacOS_GetApplication -Name 'killall'
+    $sudo = __PwshConfigMacOS_GetApplication -Name 'sudo'
 
-        if ($null -eq $killall) {
-            throw 'The killall executable was not found.'
-        }
-
-        __PwshConfigMacOS_InvokeNative `
-            -FilePath $dscacheutil.Source `
-            -ArgumentList @('-flushcache')
-
-        if ($null -ne $sudo) {
-            __PwshConfigMacOS_InvokeNative `
-                -FilePath $sudo.Source `
-                -ArgumentList @('--', $killall.Source, '-HUP', 'mDNSResponder')
-        }
-        else {
-            __PwshConfigMacOS_InvokeNative `
-                -FilePath $killall.Source `
-                -ArgumentList @('-HUP', 'mDNSResponder')
-        }
-
-        Write-Verbose 'Flushed macOS DNS resolver caches.'
+    if ($null -eq $dscacheutil) {
+        $failures.Add('The dscacheutil executable was not found.')
     }
-    catch {
+    else {
+        try {
+            __PwshConfigMacOS_InvokeNative `
+                -FilePath $dscacheutil.Source `
+                -ArgumentList @('-flushcache')
+        }
+        catch {
+            $failures.Add(
+                "dscacheutil failed: $($_.Exception.Message)"
+            )
+        }
+    }
+
+    if ($null -eq $killall) {
+        $failures.Add('The killall executable was not found.')
+    }
+    else {
+        try {
+            if ($null -ne $sudo) {
+                __PwshConfigMacOS_InvokeNative `
+                    -FilePath $sudo.Source `
+                    -ArgumentList @(
+                        '--'
+                        $killall.Source
+                        '-HUP'
+                        'mDNSResponder'
+                    )
+            }
+            else {
+                __PwshConfigMacOS_InvokeNative `
+                    -FilePath $killall.Source `
+                    -ArgumentList @('-HUP', 'mDNSResponder')
+            }
+        }
+        catch {
+            $failures.Add(
+                "mDNSResponder cache refresh failed: $($_.Exception.Message)"
+            )
+        }
+    }
+
+    if ($failures.Count -gt 0) {
         Write-Error -Message (
-            "Could not clear the DNS cache: $($_.Exception.Message)"
+            'One or more DNS cache operations failed: ' +
+            ($failures -join ' ')
         ) -ErrorAction Continue
+
+        return
     }
+
+    Write-Verbose 'Flushed macOS DNS resolver caches.'
 }
 
 # ============================================================================

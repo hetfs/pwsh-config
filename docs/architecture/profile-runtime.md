@@ -1,226 +1,475 @@
-Profile Runtime
+# Profile Runtime
 
-1. Purpose
+## 1. Purpose
 
-The profile runtime is the startup layer responsible for loading the shared PowerShell configuration, selecting the operating-system extension, applying personal customization, and recording startup diagnostics.
+The profile runtime loads the managed PowerShell configuration into the current PowerShell session.
 
-The entry point is "Microsoft.PowerShell_profile.ps1".
+It separates shared profile functionality from operating-system-specific behavior and personal customization. The runtime loads these components in a predictable order, records loading results, and allows startup to continue when an individual component fails.
 
-The runtime targets PowerShell 7.0 or later and supports Windows, Linux, and macOS through platform-specific extensions.
+The runtime is located in the managed installation directory:
 
-2. Runtime loading sequence
+```text
+Documents/
+└── PowerShell/
+    ├── Microsoft.PowerShell_profile.ps1
+    ├── HETFSCustom.ps1
+    └── pwsh-config/
+        ├── Microsoft.PowerShell_profile.ps1
+        ├── profile/
+        ├── profile.d/
+        └── scripts/
+```
 
-The loader follows an explicit sequence:
+The installed profile has two distinct responsibilities:
 
-1. Initialize runtime paths and diagnostic state.
-2. Load the required core module.
-3. Load shared profile modules in a declared order.
-4. Detect the operating system and load one platform extension.
-5. Load personal customization, if present.
-6. Report startup errors and warnings.
+- The stable loader resolves and starts the installed runtime.
+- The runtime entry point initializes and loads the profile components.
 
+This separation allows the repository to be moved or removed without breaking an already deployed profile.
+
+## 2. Startup sequence
+
+PowerShell executes the installed profile for the current host. That profile is the stable loader generated from:
+
+```text
+scripts/shared/pwsh-config-loader.ps1
+```
+
+The stable loader resolves the runtime relative to `$PSScriptRoot`, verifies that the runtime entry point exists and is a file, and dot-sources it.
+
+The runtime entry point then performs the following operations:
+
+1. Initializes diagnostic state.
+2. Resolves the runtime, shared module, platform, and customization paths.
+3. Detects the operating system.
+4. Loads `00-core.ps1`.
+5. Loads the explicitly declared shared modules if core initialization succeeds.
+6. Loads the matching platform extension if core initialization succeeds and the operating system is supported.
+7. Attempts to load `HETFSCustom.ps1`, independently of core and platform loading.
+8. Reports startup errors and warnings.
+9. Removes its temporary loader variables and helper functions.
+
+### Startup flow
+
+```text
+PowerShell starts
+       |
+       v
+Installed stable loader
 Microsoft.PowerShell_profile.ps1
-          |
-          v
-   Initialize paths
-          |
-          v
-    Initialize diagnostics
-          |
-          v
-     Load 00-core.ps1
-          |
-          v
-   Core initialized?
-      /       \
-    Yes        No
-     |          |
-     v          v
-Load shared   Skip shared
- modules       modules
-     |          |
-     +-----+----+
-           |
-           v
-   Detect operating system
-           |
-           v
-   Load one platform extension
-           |
-           v
-   Load HETFSCustom.ps1
-   when the file exists
-           |
-           v
-   Report startup diagnostics
+       |
+       v
+Resolve installed runtime
+       |
+       v
+Verify runtime entry point
+       |
+       v
+Dot-source runtime entry point
+       |
+       v
+Initialize diagnostics and paths
+       |
+       v
+Detect operating system
+       |
+       v
+Load 00-core.ps1
+       |
+       +------ Core initialized? ------+
+       |                               |
+      Yes                              No
+       |                               |
+       v                               v
+Load shared modules              Skip shared modules
+       |                          and platform extension
+       v                               |
+Load one platform extension           |
+if supported                          |
+       |                               |
+       +---------------+---------------+
+                       |
+                       v
+              Load HETFSCustom.ps1
+              if available
+                       |
+                       v
+              Report diagnostics
+                       |
+                       v
+                Startup ends
+```
 
-The loader uses an explicit module list. It does not discover and load every ".ps1" file in the profile directory automatically.
+The shared module inventory is explicit. The runtime does not discover modules by scanning the directory.
 
-This makes module ordering predictable and prevents unrelated scripts from being loaded accidentally.
+Each component is dot-sourced into the runtime loader's scope. This allows functions and variables established by one component to remain available to subsequent components in the same session.
 
-3. Runtime paths
+## 3. Stable loader and runtime entry point
 
-The loader derives its paths from "$PSScriptRoot".
+The stable loader and runtime entry point are separate files with different responsibilities.
 
-Path variable| Purpose
-"$script:PwshProfileRuntimeRoot"| Root directory containing the installed profile loader.
-"$script:PwshProfileModuleDirectory"| Location of shared modules under "profile/".
-"$script:PwshProfilePlatformDirectory"| Location of platform extensions under "profile.d/".
-"$script:PwshProfilePersonalDirectory"| Parent directory of the runtime root, where "HETFSCustom.ps1" is located.
+### Stable loader
 
-The personal customization file is resolved as:
+The canonical stable loader template is:
 
-<runtime-parent>/
-└── HETFSCustom.ps1
+```text
+scripts/shared/pwsh-config-loader.ps1
+```
 
-The loader does not require the current working directory to be the repository or runtime directory.
+The installed copy is deployed to the current-host PowerShell profile path:
 
-4. Core initialization
+```text
+Documents/PowerShell/Microsoft.PowerShell_profile.ps1
+```
 
-"profile/00-core.ps1" is the required foundation of the shared profile runtime.
+It resolves the runtime using `$PSScriptRoot`:
 
-It establishes:
+```powershell
+$ProfileRuntimeRoot = Join-Path `
+    -Path $PSScriptRoot `
+    -ChildPath 'pwsh-config'
 
-- "$script:PwshConfigRoot", the project root.
-- "$script:PwshProfileDirectory", the shared module directory.
-- "Test-ProfileCommand", for checking whether an external application is available.
-- "Get-ProfilePath", for resolving paths relative to the project root.
-- "Write-ProfileMessage", for writing consistently tagged information messages.
+$ProfileEntryPoint = Join-Path `
+    -Path $ProfileRuntimeRoot `
+    -ChildPath 'Microsoft.PowerShell_profile.ps1'
+```
 
-"Get-ProfilePath" rejects rooted paths and normalized paths that escape the project root. Its containment check is lexical; it does not resolve symbolic links.
+The stable loader verifies that the runtime entry point exists and is a file before dot-sourcing it.
 
-The core module is loaded before all shared modules. If it is missing or fails, the loader skips the shared modules because their required foundation is unavailable.
+If the runtime cannot be found, it displays a warning and recommends running `setprofile.ps1`.
 
-5. Shared modules
+The stable loader does not:
 
-Shared modules provide configuration and functions that are not limited to one operating system.
+- Depend on the original repository location.
+- Modify `$PROFILE` or persistent environment variables.
+- Perform network operations.
+- Install, update, or configure external tools.
+- Initialize the modular profile itself.
 
-The loader uses this explicit order:
+Changes to the canonical template require redeployment through `setprofile.ps1`. The installed copy should not be edited directly because `uninstall.ps1` compares it with the canonical template when determining whether removal is safe.
 
-Order| Module| Primary responsibility
-1| "01-environment.ps1"| Session environment and PATH management.
-2| "02-editor.ps1"| Editor configuration and related commands.
-3| "03-aliases.ps1"| Shared aliases.
-4| "04-functions.ps1"| General-purpose profile functions.
-5| "05-navigation.ps1"| Directory navigation.
-6| "06-git.ps1"| Git-related functions and integration.
-7| "07-psreadline.ps1"| PSReadLine configuration.
-8| "08-completions.ps1"| Command completion configuration.
-9| "09-prompt.ps1"| Prompt configuration.
-10| "10-eza.ps1"| Eza integration.
-11| "11-docker.ps1"| Docker integration.
-12| "12-bat.ps1"| Bat integration.
-13| "13-ripgrep.ps1"| Ripgrep integration.
-14| "14-delta.ps1"| Delta integration.
-15| "15-fzf.ps1"| Fzf integration.
-16| "16-zoxide.ps1"| Zoxide integration.
-17| "17-help.ps1"| Profile help and diagnostic commands.
+### Runtime entry point
 
-Each shared module is loaded independently.
+The runtime entry point is:
 
-If a module is missing, the loader records it as skipped and continues. If a module throws an error, the loader records the failure and continues with the remaining modules.
+```text
+Microsoft.PowerShell_profile.ps1
+```
 
-Shared modules are dot-sourced into the loader's scope. This allows their functions and configuration to participate in the interactive profile session.
+It resides inside the installed runtime directory:
 
-6. Platform extensions
+```text
+Documents/PowerShell/pwsh-config/
+```
 
-The runtime detects the operating system using PowerShell's built-in platform variables and selects one extension.
+It owns component loading, diagnostic collection, platform selection, and startup cleanup.
 
-Operating system| Extension
-Windows| "profile.d/windows.ps1"
-Linux| "profile.d/linux.ps1"
-macOS| "profile.d/macOS.ps1"
+The stable loader invokes it using dot-sourcing, so the runtime executes in the caller's scope.
 
-Only one platform extension is selected during startup.
+## 4. Runtime paths
 
-Platform extensions provide operating-system-specific commands and integrations. They are loaded after the shared modules so they can complement the shared profile without making the common modules responsible for every platform-specific behavior.
+The runtime derives its paths from `$PSScriptRoot`, not the current working directory.
 
-If the operating system is unsupported, the runtime records an error and does not load a platform extension.
+It initializes these script-scoped variables:
 
-If the selected extension is missing or fails, the runtime records the corresponding status and continues to personal customization.
+| Variable | Purpose |
+|---|---|
+| `$script:PwshProfileRuntimeRoot` | Installed runtime root. |
+| `$script:PwshProfileModuleDirectory` | Shared profile module directory. |
+| `$script:PwshProfilePlatformDirectory` | Platform extension directory. |
+| `$script:PwshProfilePersonalDirectory` | Parent directory of the installed runtime, where `HETFSCustom.ps1` is located. |
 
-7. Personal customization
+The expected directory structure is:
 
-"HETFSCustom.ps1" provides a separate location for personal configuration.
+```text
+Documents/PowerShell/
+├── Microsoft.PowerShell_profile.ps1
+├── HETFSCustom.ps1
+└── pwsh-config/
+    ├── Microsoft.PowerShell_profile.ps1
+    ├── profile/
+    │   ├── 00-core.ps1
+    │   └── ...
+    └── profile.d/
+        ├── windows.ps1
+        ├── linux.ps1
+        └── macos.ps1
+```
 
-The loader checks for this file in the parent directory of the runtime root and loads it after the shared modules and platform extension.
+The runtime checks that its root and component files are regular filesystem entries rather than reparse points. This helps prevent loading components through redirected runtime paths.
 
-This ordering allows personal customization to override or extend functions and settings established earlier in startup.
+The runtime does not depend on the current working directory being the repository or installation directory.
 
-Personal customization is optional. If the file does not exist, the runtime retains the "NotFound" status without treating its absence as a startup error.
+### Core-owned path variable
 
-If the file exists but fails to load, the runtime records the failure.
+`$script:PwshProfileDirectory` is deliberately not initialized by the runtime loader.
 
-The customization step is attempted independently of core and platform loading success.
+It is owned by `00-core.ps1`, which initializes it and applies its intended variable protection.
 
-8. Error handling and diagnostics
+The distinction is important: the loader discovers the module directory, while core initialization owns the shared profile directory variable.
 
-The runtime maintains diagnostic collections and status values during startup.
+## 5. Core initialization
 
-Diagnostic collections
+The first runtime component is:
 
-Variable| Description
-"$script:PwshProfileLoadedModules"| Successfully loaded modules and customization files.
-"$script:PwshProfileSkippedModules"| Modules skipped because they were missing or their prerequisites were unavailable.
-"$script:PwshProfileFailedModules"| Modules and customization files that failed during loading.
-"$script:PwshProfileLoadErrors"| Startup errors.
-"$script:PwshProfileLoadWarnings"| Startup warnings.
+```text
+profile/00-core.ps1
+```
 
-Runtime status
+Core initialization establishes foundational profile functionality used by subsequent modules.
 
-Variable| Purpose
-"$script:PwshProfileCoreInitialized"| Indicates whether core initialization succeeded.
-"$script:PwshProfilePlatform"| Detected operating system or unsupported status.
-"$script:PwshProfilePlatformStatus"| Result of platform extension loading.
-"$script:PwshProfileCustomizationStatus"| Result of personal customization discovery and loading.
+The core module provides:
 
-The loader temporarily sets "$ErrorActionPreference" to "Stop" while dot-sourcing each file. It restores the previous preference in a "finally" block, including when loading fails.
+- `$script:PwshConfigRoot`
+- `$script:PwshProfileDirectory`
+- `Test-ProfileCommand`
+- `Get-ProfilePath`
+- `Write-ProfileMessage`
 
-This makes non-terminating errors raised during module loading catchable without permanently changing the user's preference.
+`Get-ProfilePath` resolves paths relative to the project root. It rejects rooted paths and normalized paths that escape the project root.
 
-The runtime distinguishes between:
+Its containment check is lexical. It does not resolve symbolic links or establish physical filesystem containment.
 
-- Loaded: The file was loaded successfully.
-- Skipped: The file was not loaded because it was missing or a prerequisite was unavailable.
-- Failed: An error occurred while loading the file.
-- Unsupported: No platform extension was selected for the current operating system.
+### Core failure behavior
 
-The loader displays a startup warning summary when errors or warnings have been recorded.
+Core initialization is required for shared modules and the platform extension.
 
-9. Startup behavior and side effects
+If `00-core.ps1` is missing, inaccessible, or fails during execution:
 
-The entry-point loader does not download software, install dependencies, create directories, or persistently modify environment variables.
+- The runtime records the core component as failed.
+- Shared modules are skipped.
+- The platform extension is skipped.
+- Personal customization is still attempted independently.
+- Startup diagnostics report the failure.
 
-However, the modules it loads can configure the current PowerShell session. For example, "01-environment.ps1" can add existing user tool directories to the process PATH.
+A failed core initialization does not prevent the runtime from attempting to load `HETFSCustom.ps1`.
 
-The distinction is important:
+## 6. Shared profile modules
 
-- Startup: Loads configuration and applies session-level behavior.
-- Setup: Installs or prepares dependencies.
-- Deployment: Installs or updates the managed runtime and profile loader.
-- Uninstallation: Removes the managed loader from the PowerShell profile.
+Shared modules provide functionality that is not restricted to a particular operating system.
 
-These operations have separate responsibilities and should not be treated as interchangeable.
+They reside in:
 
-10. Maintenance rules
+```text
+profile/
+```
 
-When changing the runtime:
+The runtime loads the following modules in an explicit order:
 
-1. Keep "00-core.ps1" as the required foundation.
-2. Declare shared modules explicitly in the loader.
-3. Preserve the intended shared module order.
-4. Keep operating-system-specific behavior in "profile.d/".
-5. Load no more than one platform extension per startup.
-6. Keep personal customization separate from managed shared configuration.
-7. Record loading failures and skipped modules through the diagnostic collections.
-8. Restore temporary preference changes in "finally" blocks.
-9. Do not introduce installation or network operations into profile startup.
-10. Update this document when the loading sequence, module inventory, or diagnostic contract changes.
+| Order | Module | Responsibility |
+|---:|---|---|
+| 00 | `00-core.ps1` | Core initialization, shared paths, and foundational helpers. |
+| 01 | `01-environment.ps1` | Environment configuration. |
+| 02 | `02-editor.ps1` | Editor configuration and selection. |
+| 03 | `03-aliases.ps1` | Shared aliases. |
+| 04 | `04-functions.ps1` | General-purpose profile functions. |
+| 05 | `05-navigation.ps1` | Navigation helpers. |
+| 06 | `06-git.ps1` | Git-related helpers and integration. |
+| 07 | `07-psreadline.ps1` | PSReadLine configuration. |
+| 08 | `08-completions.ps1` | Command completion configuration. |
+| 09 | `09-prompt.ps1` | Prompt configuration. |
+| 10 | `10-docker.ps1` | Docker-related helpers. |
+| 11 | `11-eza.ps1` | Eza integration. |
+| 12 | `12-bat.ps1` | Bat integration. |
+| 13 | `13-ripgrep.ps1` | Ripgrep integration. |
+| 14 | `14-delta.ps1` | Delta integration. |
+| 15 | `15-fzf.ps1` | Fuzzy-finder integration. |
+| 16 | `16-zoxide.ps1` | Zoxide integration. |
+| 17 | `17-help.ps1` | Profile help and diagnostics commands. |
 
-Related documentation
+The runtime does not automatically load every `.ps1` file in `profile/`. Only the modules declared in its component inventory are loaded.
 
-- "Architecture overview" (./overview.md)
-- "Repository layout" (./repository-layout.md)
-- "Platform layer" (./platform-layer.md)
-- "Personalization" (./personalization.md)
-- "Deployment" (./deployment.md)
+### Module loading behavior
+
+Each shared module is processed independently.
+
+- **Loaded:** The file exists, passes the regular-file check, and executes successfully.
+- **Skipped:** The file is missing, inaccessible, or cannot be loaded because core initialization failed.
+- **Failed:** The file exists but throws an error during execution.
+
+A missing shared module produces a warning and is recorded as skipped.
+
+A module that fails during execution is recorded as failed. The runtime continues attempting to load subsequent shared modules.
+
+The module inventory must remain synchronized with the installer's managed inventory and the module list maintained by `17-help.ps1`.
+
+## 7. Platform extensions
+
+Platform-specific functionality resides in:
+
+```text
+profile.d/
+```
+
+The runtime detects the operating system using PowerShell's platform variables and selects one extension.
+
+| Operating system | Extension |
+|---|---|
+| Windows | `windows.ps1` |
+| Linux | `linux.ps1` |
+| macOS | `macos.ps1` |
+
+Only one platform extension is selected during startup. The runtime does not load all platform files.
+
+The platform extension is loaded after the shared modules and requires successful core initialization.
+
+### Platform loading behavior
+
+| Condition | Result |
+|---|---|
+| Supported platform and extension loads successfully | `Loaded` |
+| Extension is missing or inaccessible | `NotFound` |
+| Extension throws an error | `Failed` |
+| Core initialization fails | `Skipped` |
+| Operating system is unsupported | `Unsupported` |
+
+An unsupported operating system is recorded as an error. The runtime does not attempt to load an arbitrary platform extension.
+
+The canonical macOS extension filename is `macos.ps1`. Keep this lowercase spelling consistent across the repository, loader, installer inventory, tests, and documentation.
+
+## 8. Personal customization
+
+Personal customization is stored outside the managed runtime directory:
+
+```text
+Documents/PowerShell/HETFSCustom.ps1
+```
+
+The runtime derives this location from the parent directory of `$script:PwshProfileRuntimeRoot`.
+
+This file is user-owned. It is not a shared profile module and should not be treated as part of the managed runtime's implementation.
+
+### Loading behavior
+
+Personal customization is attempted after the shared modules and platform extension.
+
+Unlike those components, customization does not depend on successful core initialization.
+
+| Condition | Status |
+|---|---|
+| Customization file does not exist | `NotFound` |
+| Customization file loads successfully | `Loaded` |
+| Customization file throws an error | `Failed` |
+| Runtime path is unavailable or the existing path cannot be loaded as a regular file | `Unavailable` |
+
+An absent customization file is normal and does not produce an error.
+
+A failed customization file is recorded in the diagnostic state without preventing the runtime from completing its startup process.
+
+## 9. Diagnostics and error handling
+
+The runtime maintains diagnostic information in script scope so that loaded profile functions can inspect the results.
+
+### Diagnostic collections
+
+| Variable | Purpose |
+|---|---|
+| `$script:PwshProfileLoadedModules` | Successfully loaded components. |
+| `$script:PwshProfileSkippedModules` | Components that were skipped. |
+| `$script:PwshProfileFailedModules` | Components that failed during loading. |
+| `$script:PwshProfileLoadErrors` | Recorded loading errors. |
+| `$script:PwshProfileLoadWarnings` | Recorded loading warnings. |
+
+### Runtime status variables
+
+| Variable | Purpose |
+|---|---|
+| `$script:PwshProfileCoreInitialized` | Indicates whether core initialization succeeded. |
+| `$script:PwshProfilePlatform` | Detected operating system. |
+| `$script:PwshProfilePlatformStatus` | Platform extension loading status. |
+| `$script:PwshProfileCustomizationStatus` | Personal customization loading status. |
+| `$script:PwshProfileDirectory` | Core-owned profile directory variable. |
+
+The runtime uses these statuses for platform loading:
+
+- `NotLoaded`
+- `Loaded`
+- `Failed`
+- `NotFound`
+- `Skipped`
+- `Unsupported`
+
+Customization uses:
+
+- `NotFound`
+- `Loaded`
+- `Failed`
+- `Unavailable`
+
+### Error handling
+
+The runtime temporarily changes `$ErrorActionPreference` to `Stop` while dot-sourcing each component.
+
+It restores the previous preference in a `finally` block, including when component loading fails.
+
+This allows errors raised by commands that honor `$ErrorActionPreference` to be caught and recorded by the loader.
+
+The runtime does not stop loading all remaining components because one shared module fails.
+
+Unintended success-stream output from components is discarded. Modules that invoke native executables must check their exit codes explicitly when success matters.
+
+### Startup summary
+
+When errors or warnings have been recorded, the runtime displays a summary containing their respective counts.
+
+If `Get-ProfileStatus` is available, it also displays guidance for retrieving detailed diagnostics.
+
+The runtime removes its temporary `PwshLoader*` variables and internal helper functions after startup. The `PwshProfile` diagnostic state remains available to the current session.
+
+## 10. Startup side effects
+
+Profile startup is designed to be lightweight.
+
+The stable loader and runtime entry point do not:
+
+- Download files.
+- Install or update tools.
+- Invoke package managers to install software.
+- Create directories.
+- Perform network operations.
+- Persistently modify environment variables.
+- Modify the user's PowerShell profile path.
+
+Profile modules may configure the current PowerShell session. For example, a module may add an existing tool directory to the process-level `PATH` or define functions and aliases.
+
+These session-level changes are distinct from persistent system or user configuration changes.
+
+### Lifecycle separation
+
+| Operation | Responsibility |
+|---|---|
+| Startup | Load the installed runtime and configure the current session. |
+| Setup | Install or prepare required tools and dependencies. |
+| Deployment | Install or update the managed runtime and stable loader. |
+| Uninstallation | Remove the managed profile components according to the uninstall workflow. |
+
+Installation, setup, deployment, and removal belong to lifecycle scripts rather than ordinary profile startup.
+
+## 11. Maintenance rules
+
+Changes to the profile runtime should preserve the following rules:
+
+1. Keep the stable loader minimal and self-contained.
+2. Resolve runtime paths relative to `$PSScriptRoot`.
+3. Keep shared modules in an explicit, predictable loading order.
+4. Keep the module inventory synchronized with the installer's managed inventory and `17-help.ps1`.
+5. Load only the platform extension matching the current operating system.
+6. Keep platform-specific behavior out of shared modules.
+7. Preserve independent loading of personal customization.
+8. Record component failures without unnecessarily aborting startup.
+9. Restore temporary preference changes in `finally` blocks.
+10. Keep startup free of installation, update, network, and directory-creation operations.
+11. Preserve the user-owned `HETFSCustom.ps1` file.
+12. Keep the stable loader template synchronized with the deployed copy.
+13. Use `macos.ps1` consistently for the macOS platform extension.
+
+## 12. Related documentation
+
+- [Architecture Overview](./overview.md)
+- [Repository Layout](./repository-layout.md)
+- [Platform Layer](./platform-layer.md)
+- [Personalization](./personalization.md)
+- [Deployment](./deployment.md)
+- [Installation Design](./installation-design.md)
+- [Diagnostics](./diagnostics.md)
+- [Cross-Platform Operations](../operations/cross-platform.md)

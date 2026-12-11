@@ -1,273 +1,356 @@
-Yazi Terminal Integration
+# Yazi Terminal Integration
 
-1. Overview
+## 1. Overview
 
-"pwsh-config" provides PowerShell integration for "Yazi" (https://yazi-rs.github.io/), a terminal-based file manager.
+`pwsh-config` provides PowerShell integration for [Yazi](https://yazi-rs.github.io/), a terminal-based file manager.
 
-The integration connects Yazi with the PowerShell session through:
+The integration connects Yazi with the active PowerShell session through:
 
-- A "y" function that launches Yazi.
-- A temporary file used to return the selected directory to PowerShell.
-- The "YAZI_CONFIG_HOME" environment variable.
+- A `y` function that launches Yazi.
+- A temporary file that returns the selected directory to PowerShell.
+- The `YAZI_CONFIG_HOME` environment variable.
 - Default and alternate Yazi configuration variants.
 
-The current implementation is Windows-oriented and requires PowerShell 7 or later. It uses "yazi.exe", "$env:USERPROFILE", and Windows-style configuration paths. It should not be treated as a cross-platform shell integration.
+The current implementation is Windows-oriented and requires PowerShell 7 or later. It relies on `yazi.exe`, `$env:USERPROFILE`, and Windows-specific environment-variable persistence.
 
-2. Integration Responsibilities
+This integration is not currently a cross-platform shell integration. The cross-platform support of the shared `pwsh-config` runtime does not imply that the Yazi integration scripts or generated function work on Linux and macOS.
 
-The integration handles terminal behavior, not Yazi application configuration.
+## 2. Integration Responsibilities
 
-Responsibility| Description
-Configuration selection| Selects the default or alternate configuration directory.
-Environment| Sets "YAZI_CONFIG_HOME" for the current session.
-Persistence| Stores the selected path in the current user's environment.
-Shell integration| Defines the "y" function.
-Directory handoff| Returns PowerShell to the directory selected in Yazi.
-Cleanup| Removes the temporary directory-handoff file.
+The integration manages terminal behavior and PowerShell session interaction. It does not manage Yazi's application configuration.
 
-Yazi's application settings remain in its own configuration files.
+| Responsibility | Description |
+|---|---|
+| Configuration selection | Selects the default or alternate configuration directory. |
+| Environment | Sets `YAZI_CONFIG_HOME` for the current process. |
+| Persistence | Stores the selected path in the current user's environment. |
+| Shell integration | Defines the `y` function. |
+| Directory handoff | Returns PowerShell to the directory selected in Yazi. |
+| Cleanup | Removes the temporary directory-handoff file. |
 
-3. Configuration Variants
+Yazi's application settings, keybindings, plugins, and themes remain in its own configuration files.
+
+## 3. Configuration Variants
 
 The integration supports two configuration variants.
 
-Variant| Configuration directory
-"default"| "%USERPROFILE%\.config\yazi"
-"alternate"| "%USERPROFILE%\.config\yazi-alt"
+| Variant | Configuration directory |
+|---|---|
+| `default` | `%USERPROFILE%\.config\yazi` |
+| `alternate` | `%USERPROFILE%\.config\yazi-alt` |
 
-The integration installer accepts the "-Variant" parameter:
+The installers accept the `-Variant` parameter.
 
-.\yazi-terminal-integration.ps1 -Variant default
+Install the default variant:
 
-To select the alternate configuration:
+```powershell
+.\scripts\config-tools\yazi-terminal-integration.ps1 -Variant default
+```
 
-.\yazi-terminal-integration.ps1 -Variant alternate
+Select the alternate variant:
 
-Only "default" and "alternate" are accepted.
+```powershell
+.\scripts\config-tools\yazi-terminal-integration.ps1 -Variant alternate
+```
 
-The selected directory is assigned to "YAZI_CONFIG_HOME". The integration also updates the persistent user-level environment variable when its existing value differs.
+Only `default` and `alternate` are accepted.
 
-Environment scope
+The integration assigns the selected directory to `YAZI_CONFIG_HOME`. When the persisted user-level value differs, the integration updates it.
 
-Scope| Behavior
-Current PowerShell process| Updated immediately when the integration loads.
-Current user's environment| Updated when the stored value differs.
-Already-running applications| Not updated automatically.
-New processes| Normally inherit the updated user environment.
+### Environment scope
 
-Changing the variant requires loading the updated integration. Restarting PowerShell is the recommended way to apply profile changes.
+| Scope | Behavior |
+|---|---|
+| Current PowerShell process | Updated when the integration code executes. |
+| Current user's environment | Updated when the stored value differs. |
+| Already-running applications | Not updated automatically. |
+| New processes | Normally inherit the updated user environment. |
 
-4. The "y" Function
+Changing the variant requires loading the updated integration. Restarting PowerShell is the recommended way to apply profile changes consistently.
 
-The integration defines a function named "y" to launch Yazi from PowerShell.
+## 4. The `y` Function
 
+The integration defines a function named `y` to launch Yazi from PowerShell.
+
+Run Yazi with:
+
+```powershell
 y
+```
 
-The function uses Yazi's "--cwd-file" option to communicate the final working directory back to PowerShell.
+The function uses Yazi's `--cwd-file` option to communicate the final working directory back to PowerShell.
 
-Directory handoff
+### Directory handoff
 
 The workflow is:
 
 1. Create a temporary file.
-2. Launch "yazi.exe" and pass the temporary file path through "--cwd-file".
+2. Launch `yazi.exe` and pass the temporary file path through `--cwd-file`.
 3. Wait for Yazi to exit.
 4. Read the directory written to the temporary file.
-5. Check that the returned path is non-empty and points to an existing directory.
+5. Verify that the returned path is non-empty and identifies an existing directory.
 6. Change the PowerShell working directory when the returned directory differs from the current location.
 7. Remove the temporary file.
 
-The "finally" block ensures that temporary-file cleanup is attempted even when execution encounters an error.
+The `finally` block ensures that temporary-file cleanup is attempted even when execution encounters an error.
 
-Passing arguments
+### Passing arguments
 
-Arguments supplied to "y" are forwarded to Yazi.
+Arguments supplied to `y` are forwarded to Yazi.
 
+Open the current directory:
+
+```powershell
 y .
+```
 
+Open a specific directory:
+
+```powershell
 y C:\Users\Administrator\Downloads
+```
 
 Use arguments supported by the installed Yazi version.
 
-Directory validation
+### Directory validation
 
-The integration checks the returned directory before calling "Set-Location".
+The integration validates the returned directory before calling `Set-Location`.
 
 PowerShell does not change location when the returned path is empty, invalid, or does not identify an existing directory.
 
-5. Integration Scripts
+## 5. Integration Scripts
 
-The repository provides two integration installers. They share the same configuration-selection concept but target different PowerShell files.
+The repository provides two integration installers. Both support configuration selection but target different PowerShell files.
 
-5.1 Standard PowerShell profile integration
+### 5.1 Standard PowerShell profile integration
 
-Script:
+**Script:**
 
-"scripts/config-tools/yazi-terminal-integration.ps1"
+```text
+scripts/config-tools/yazi-terminal-integration.ps1
+```
 
-This installer adds or updates a managed Yazi section in "Microsoft.PowerShell_profile.ps1".
+This installer adds or updates a managed Yazi section in `Microsoft.PowerShell_profile.ps1`.
 
 Run it from the repository root:
 
+```powershell
 .\scripts\config-tools\yazi-terminal-integration.ps1
+```
 
 Select the alternate configuration:
 
+```powershell
 .\scripts\config-tools\yazi-terminal-integration.ps1 -Variant alternate
+```
 
-The "-ProfilePath" parameter allows a different target file:
+The `-ProfilePath` parameter allows a different target file:
 
+```powershell
 .\scripts\config-tools\yazi-terminal-integration.ps1 `
     -ProfilePath 'C:\Users\Administrator\Documents\PowerShell\Microsoft.PowerShell_profile.ps1'
+```
 
-The target profile file must already exist. The installer replaces an existing managed Yazi section or appends one when no section is found.
+The target profile file must already exist.
 
-5.2 Personal customization integration
+The installer replaces an existing managed Yazi section or appends one when no matching section exists.
 
-Script:
+### 5.2 Personal customization integration
 
-"scripts/config-tools/yazi-terminal-integration-HETFS.ps1"
+**Script:**
 
-This installer adds or updates the integration in "HETFSCustom.ps1".
+```text
+scripts/config-tools/yazi-terminal-integration-HETFS.ps1
+```
 
+This installer adds or updates the integration in `HETFSCustom.ps1`.
+
+Run it from the repository root:
+
+```powershell
 .\scripts\config-tools\yazi-terminal-integration-HETFS.ps1
+```
 
 Select the alternate configuration:
 
+```powershell
 .\scripts\config-tools\yazi-terminal-integration-HETFS.ps1 -Variant alternate
+```
 
-The "-CustomProfilePath" parameter allows a different target file:
+The `-CustomProfilePath` parameter allows a different target file:
 
+```powershell
 .\scripts\config-tools\yazi-terminal-integration-HETFS.ps1 `
     -CustomProfilePath 'C:\Users\Administrator\Documents\PowerShell\HETFSCustom.ps1'
+```
 
 Unlike the standard profile installer, this script creates the target's parent directory when necessary and creates the customization file if it does not exist.
 
-Script comparison
+### Script comparison
 
-Feature| Standard integration| Personal integration
-Script| "yazi-terminal-integration.ps1"| "yazi-terminal-integration-HETFS.ps1"
-Default target| Repository "Microsoft.PowerShell_profile.ps1"| Repository "HETFSCustom.ps1"
-Custom target parameter| "-ProfilePath"| "-CustomProfilePath"
-Creates missing target| No| Yes
-Managed section| Yazi Terminal Integration| Yazi Terminal Integration
-Supports variants| Yes| Yes
-Supports "-WhatIf" and "-Confirm"| Yes| Yes
+| Feature | Standard integration | Personal integration |
+|---|---|---|
+| Script | `yazi-terminal-integration.ps1` | `yazi-terminal-integration-HETFS.ps1` |
+| Default target | Repository `Microsoft.PowerShell_profile.ps1` | Repository `HETFSCustom.ps1` |
+| Custom target parameter | `-ProfilePath` | `-CustomProfilePath` |
+| Creates missing target | No | Yes |
+| Managed section | Yazi Terminal Integration | Yazi Terminal Integration |
+| Supports variants | Yes | Yes |
+| Supports `-WhatIf` and `-Confirm` | Yes | Yes |
 
-Both installers replace the existing managed section rather than intentionally appending duplicate sections. They do not manage Yazi's application configuration files.
+Both installers replace the existing managed section rather than intentionally appending duplicate sections.
 
-6. Profile Ownership
+Neither installer manages Yazi's application configuration files.
+
+## 6. Profile Ownership
 
 Choose the integration target according to the intended ownership boundary.
 
-Standard profile
+### Standard profile
 
-Use the standard integration when the Yazi function should be maintained directly in "Microsoft.PowerShell_profile.ps1".
+Use the standard integration when the Yazi function should be maintained directly in `Microsoft.PowerShell_profile.ps1`.
 
-This is a separate profile integration from the "pwsh-config" runtime loader. Review the target file before running the installer to avoid conflicting profile ownership.
+This is a separate profile integration from the `pwsh-config` runtime loader. Review the target file before running the installer to avoid conflicting profile ownership.
 
-Personal customization
+### Personal customization
 
 Use the HETFSCustom integration when the Yazi function should belong to the personal customization layer.
 
-"HETFSCustom.ps1" is loaded by the "pwsh-config" runtime after shared and platform-specific profile modules. This keeps personal functions separate from the managed runtime.
+`HETFSCustom.ps1` is loaded by the `pwsh-config` runtime after shared and platform-specific profile modules. This keeps personal functions separate from the managed runtime.
 
-The repository's "HETFSCustom.ps1" is a reference file. The runtime deployment process does not automatically deploy or manage it.
+The repository's `HETFSCustom.ps1` is a reference file. The runtime deployment process does not automatically deploy or manage it.
 
-Recommendation: Prefer the HETFSCustom integration when using the project's personal customization layer. Avoid installing the same "y" function into both files.
+**Recommendation:** Prefer the HETFSCustom integration when using the project's personal customization layer. Avoid installing the same `y` function into both files.
 
-7. Safe Installation and Updates
+## 7. Safe Installation and Updates
 
-Both scripts support PowerShell's "ShouldProcess" behavior.
+Both scripts support PowerShell's `ShouldProcess` behavior.
 
 Preview the standard integration:
 
+```powershell
 .\scripts\config-tools\yazi-terminal-integration.ps1 -WhatIf
+```
 
 Preview the personal integration:
 
+```powershell
 .\scripts\config-tools\yazi-terminal-integration-HETFS.ps1 -WhatIf
+```
 
-Use "-Confirm" to request confirmation before the write operation:
+Use `-Confirm` to request confirmation before the write operation:
 
+```powershell
 .\scripts\config-tools\yazi-terminal-integration-HETFS.ps1 -Confirm
+```
 
-The scripts update the selected profile file and may persist "YAZI_CONFIG_HOME" when the integration is subsequently loaded. "-WhatIf" previews the profile-file operation; it does not execute the generated profile code or apply its environment changes.
+The scripts update the selected profile file. The generated integration code may also persist `YAZI_CONFIG_HOME` when it is subsequently executed.
+
+`-WhatIf` previews the profile-file operation. It does not execute the generated profile code or apply its environment changes.
 
 After installation or an update, restart PowerShell or reload the relevant profile configuration.
 
-8. Cross-Platform Considerations
+## 8. Cross-Platform Considerations
 
-The shared "pwsh-config" runtime supports PowerShell 7 on Windows, Linux, and macOS, but this Yazi terminal integration is currently Windows-oriented.
+The shared `pwsh-config` runtime supports PowerShell 7 on Windows, Linux, and macOS. This Yazi terminal integration is currently Windows-oriented.
 
-The current implementation relies on:
+The implementation relies on:
 
-- "yazi.exe".
-- "$env:USERPROFILE".
-- Windows-style ".config" paths.
+- `yazi.exe`.
+- `$env:USERPROFILE`.
+- Windows-style `.config` paths.
 - The Windows user environment-variable target.
 
 These assumptions must be addressed before using the integration on Linux or macOS.
 
-Do not interpret the runtime's cross-platform support as confirmation that these two installer scripts or the generated "y" function are portable.
+A cross-platform implementation would need to account for platform-specific executable resolution, home-directory discovery, configuration paths, and environment-variable persistence.
 
-9. Troubleshooting
+Do not interpret the runtime's cross-platform support as confirmation that these two installer scripts or the generated `y` function are portable.
 
-Yazi opens the wrong configuration
+For the broader runtime compatibility model, see [Cross-platform support](./cross-platform.md).
+
+## 9. Troubleshooting
+
+### Yazi opens the wrong configuration
 
 Inspect the current process value:
 
+```powershell
 $env:YAZI_CONFIG_HOME
+```
 
-Inspect the persistent user value:
+Inspect the persistent user-level value:
 
+```powershell
 [Environment]::GetEnvironmentVariable(
     'YAZI_CONFIG_HOME',
     [EnvironmentVariableTarget]::User
 )
+```
 
 Confirm that the selected variant points to the intended configuration directory.
 
-The "y" function is unavailable
+### The `y` function is unavailable
 
 Check whether the integration section exists in the intended profile file.
 
-Check whether the profile was loaded:
+Check the active profile path and whether the file exists:
 
+```powershell
 $PROFILE
 Test-Path -LiteralPath $PROFILE
+```
 
-Restart PowerShell after changing the profile.
+Confirm that the profile containing the integration is loaded. Restart PowerShell after changing the profile.
 
-Yazi cannot be launched
+### Yazi cannot be launched
 
 Check whether the executable is available:
 
+```powershell
 Get-Command yazi.exe -CommandType Application
+```
 
-If the command is unavailable, install Yazi or correct the executable's PATH entry.
+If the command is unavailable, install Yazi or correct the executable's `PATH` entry.
 
-PowerShell does not change directory
+### PowerShell does not change directory
 
-Check that the installed Yazi version supports "--cwd-file" and that Yazi writes a valid directory to the handoff file.
+Check that the installed Yazi version supports `--cwd-file` and that Yazi writes a valid directory to the handoff file.
 
 The function only changes location when the returned path identifies an existing directory.
 
-The selected variant does not persist
+### The selected variant does not persist
 
-Inspect the user-level environment value and compare it with the current process value. Existing applications do not automatically receive environment changes made after they started.
+Inspect the user-level environment value and compare it with the current process value.
 
-10. Related Documentation
+Remember that existing applications do not automatically receive environment changes made after they started. Restart PowerShell after changing the persisted configuration.
 
-- "Yazi overview" (./yazi.md)
-- "Yazi CLI and package management" (./yazi-cli.md)
-- "Customization guide" (../customization.md)
-- "Cross-platform support" (../cross-platform.md)
-- "Personalization architecture" (../../architecture/personalization.md)
-- "Yazi official documentation" (https://yazi-rs.github.io/docs/)
+## 10. Related Documentation
 
-11. Summary
+### Yazi guides
 
-The Yazi terminal integration provides a PowerShell "y" function, configuration-variant selection, persistent "YAZI_CONFIG_HOME" configuration, and directory handoff after Yazi exits.
+- [Yazi overview](./yazi.md)
+- [Yazi CLI and package management](./yazi-cli.md)
+- [Yazi plugins and extensions](./yazi-plugins.md)
 
-Use the standard integration for direct profile configuration or the HETFSCustom integration to keep the function within the personal customization layer. Do not install both integrations unless you have a deliberate reason to manage the same function in two places.
+### PowerShell documentation
+
+- [Customization guide](../../operations/customization.md)
+- [Cross-platform support](./cross-platform.md)
+- [Personalization architecture](../../architecture/personalization.md)
+- [Tooling architecture](../../architecture/tooling.md)
+- [Installation design](../../architecture/installation-design.md)
+
+### External documentation
+
+- [Yazi official documentation](https://yazi-rs.github.io/docs/)
+- [Yazi installation](https://yazi-rs.github.io/docs/installation/)
+- [Yazi CLI](https://yazi-rs.github.io/docs/cli/)
+
+## 11. Summary
+
+The Yazi terminal integration provides a PowerShell `y` function, configuration-variant selection, persistent `YAZI_CONFIG_HOME` configuration, and directory handoff after Yazi exits.
+
+Use the standard integration for direct profile configuration or the HETFSCustom integration to keep the function within the personal customization layer.
+
+Do not install both integrations unless you have a deliberate reason to manage the same function in two places.

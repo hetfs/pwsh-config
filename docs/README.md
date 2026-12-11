@@ -1,127 +1,99 @@
-pwsh-config Documentation
+# pwsh-config Documentation
 
-Welcome to the pwsh-config documentation.
+Welcome to the `pwsh-config` documentation.
 
-This documentation covers the project's architecture, installation and maintenance workflows, cross-platform behavior, tool integrations, customization, and contribution practices.
+This documentation covers the project's architecture, installation and deployment design, operational workflows, cross-platform behavior, tool integrations, planning, and contribution practices.
 
-"pwsh-config" is a modular PowerShell configuration project built around three primary layers:
+`pwsh-config` is a modular PowerShell configuration project built around three primary layers:
 
-- Shared profile runtime: Provides common PowerShell functionality across supported platforms.
-- Platform extensions: Add operating system-specific behavior for Windows, Linux, and macOS.
-- Personal customization: Keeps user-owned preferences and customizations separate from managed runtime files.
+- **Shared profile runtime:** Provides common PowerShell functionality across supported platforms.
+- **Platform extensions:** Add operating system-specific behavior for Windows, Linux, and macOS.
+- **Personal customization:** Keeps user-owned preferences and customizations separate from managed runtime files.
 
-The documentation is organized by responsibility so you can find the information you need without confusing architecture, operational procedures, practical guides, and development planning.
+The documentation is organized by responsibility so you can distinguish architectural decisions, operational procedures, practical guides, project planning, and development practices.
 
-Start Here
+## Start Here
 
-Document| Description
-"Architecture Overview" (./architecture/overview.md)| Understand the project's architecture, responsibilities, and design principles.
-"Repository Layout" (./architecture/repository-layout.md)| Explore the repository structure and file ownership boundaries.
-"Installation" (./operations/install.md)| Install and initialize the profile runtime.
-"Cross-Platform Support" (./guides/cross-platform.md)| Understand Windows, Linux, and macOS support and platform-specific behavior.
-"Customization" (./guides/customization.md)| Configure personal settings without modifying managed files.
+| Document | Description |
+|---|---|
+| [Architecture Overview](./architecture/overview.md) | Understand the project's architecture, responsibilities, and design principles. |
+| [Repository Layout](./architecture/repository-layout.md) | Explore the repository structure and file ownership boundaries. |
+| [Installation Design](./architecture/installation-design.md) | Review installation design and safety considerations. |
+| [Cross-Platform Operations](./operations/cross-platform.md) | Understand platform-specific operational considerations. |
+| [Customization](./operations/customization.md) | Configure user-owned preferences and personal extensions. |
+| [Updates](./operations/update.md) | Update the project source and deploy the latest profile runtime. |
+| [Troubleshooting](./operations/troubleshooting.md) | Diagnose and resolve common configuration issues. |
 
-Documentation
+## Documentation
 
-Architecture
+### Architecture
 
 Architecture documents explain the system's components, responsibilities, design decisions, and ownership boundaries.
 
-- "Overview" (./architecture/overview.md)
-- "Repository Layout" (./architecture/repository-layout.md)
-- "Profile Runtime" (./architecture/profile-runtime.md)
-- "Platform Layer" (./architecture/platform-layer.md)
-- "Personalization" (./architecture/personalization.md)
-- "Deployment" (./architecture/deployment.md)
-- "Tooling" (./architecture/tooling.md)
-- "Diagnostics" (./architecture/diagnostics.md)
+- [Architecture Overview](./architecture/overview.md)
+- [Repository Layout](./architecture/repository-layout.md)
+- [Profile Runtime](./architecture/profile-runtime.md)
+- [Platform Layer](./architecture/platform-layer.md)
+- [Personalization](./architecture/personalization.md)
+- [Deployment](./architecture/deployment.md)
+- [Installation Design](./architecture/installation-design.md)
+- [Tooling](./architecture/tooling.md)
+- [Diagnostics](./architecture/diagnostics.md)
+- [Cross-Platform Testing](./architecture/cross-platform-test.md)
 
-Operations
+### Operations
 
-Operational documentation covers the lifecycle of the installed profile, including installation, updates, removal, and troubleshooting.
+Operational documentation covers procedures for configuring, maintaining, troubleshooting, and removing the profile.
 
-- "Installation" (./operations/install.md)
-- "Updating" (./operations/update.md)
-- "Uninstallation" (./operations/uninstall.md)
-- "Troubleshooting" (./operations/troubleshooting.md)
+- [Cross-Platform Operations](./operations/cross-platform.md)
+- [Customization](./operations/customization.md)
+- [Keybindings](./operations/keybindings.md)
+- [Troubleshooting](./operations/troubleshooting.md)
+- [Uninstallation](./operations/uninstall.md)
+- [Updates](./operations/update.md)
 
-Guides
+### Guides
 
 Guides provide practical instructions for using, configuring, and extending the profile and its supported tools.
 
-General
+#### Cross-Platform Guidance
 
-- "Cross-Platform Support" (./guides/cross-platform.md)
-- "Customization" (./guides/customization.md)
-- "Keybindings" (./guides/keybindings.md)
+- [Cross-Platform Tool Guidance](./guides/tools/cross-platform.md)
 
-Tool Guides
+#### Tool Guides
 
-- "Yazi" (./guides/tools/yazi.md)
-- "Yazi CLI and Package Management" (./guides/tools/yazi-cli.md)
-- "Yazi Terminal Integration" (./guides/tools/yazi-terminal.md)
-- "Yazi Plugins" (./guides/tools/yazi-plugins.md)
-- "Starship" (./guides/tools/starship.md)
+- [Yazi](./guides/tools/yazi.md)
+- [Yazi CLI and Package Management](./guides/tools/yazi-cli.md)
+- [Yazi Terminal Integration](./guides/tools/yazi-terminal.md)
+- [Yazi Plugins](./guides/tools/yazi-plugins.md)
+- [Starship](./guides/tools/starship.md)
 
-Contributing
+### Contributing
 
 Contributor documentation defines the conventions, templates, and workflows used to maintain and extend the project.
 
-- "Contribution Conventions" (./contributing/conventions.md)
-- "Module Template" (./contributing/module-template.md)
-- "Changelog Generation" (./contributing/changelog-generation.md)
+- [Contribution Conventions](./contributing/conventions.md)
+- [Module Template](./contributing/module-template.md)
+- [Changelog Generation](./contributing/changelog-generation.md)
 
-For repository-level contribution instructions, see "CONTRIBUTING.md" (../CONTRIBUTING.md).
+For repository-level contribution instructions, see [CONTRIBUTING.md](../CONTRIBUTING.md).
 
-Planning
+### Planning
 
-Planning documents describe the project's direction, implementation sequence, priorities, and outstanding work.
+Planning documents describe the project's direction, planned work, and outstanding tasks.
 
-- "Roadmap" (./planning/roadmap.md): Project milestones, objectives, and completion criteria.
-- "Implementation Plan" (./planning/plan.md): Implementation sequence, dependencies, and validation strategy.
-- "TODO" (./planning/todo.md): Outstanding tasks, defects, and follow-up work.
+- [Project Plan](./planning/plan.md)
+- [Roadmap](./planning/roadmap.md)
+- [TODO](./planning/todo.md)
 
-Platform Support
+## Platform Support
 
-The project targets PowerShell 7 or newer on the following platforms:
+The project targets PowerShell 7.0 or later on the following platforms:
 
 - Windows
 - Linux
 - macOS
 
-The shared profile runtime is designed for cross-platform use. However, this does not imply that every installer, dependency, platform extension, or external tool configuration supports every operating system.
+The shared profile runtime provides common functionality across supported platforms. However, not every installer, dependency, platform extension, or external tool configuration supports every operating system.
 
-Platform-specific requirements and limitations are documented in the relevant architecture, operations, and guide documents.
-
-See "Cross-Platform Support" (./guides/cross-platform.md) for the platform support contract and implementation details.
-
-Documentation Principles
-
-Project documentation follows these principles:
-
-- Accuracy: Describe implemented and verified behavior. Distinguish planned functionality from existing functionality.
-- Clear ownership: Separate managed runtime files, user-owned customization, and external tool configuration.
-- Cross-platform clarity: Identify shared PowerShell behavior, platform-specific implementations, and operating system requirements.
-- Practical guidance: Provide commands and examples that reflect the current implementation.
-- Maintainability: Keep architecture, operations, guides, contribution practices, and planning responsibilities separate.
-- Consistency: Use descriptive headings, stable filenames, and valid relative links.
-- Traceability: Ensure documented behavior can be related to source code, implementation decisions, and validation results.
-
-Documentation Maintenance
-
-When adding or updating documentation:
-
-1. Place each document in the appropriate section.
-2. Use descriptive, lowercase filenames with hyphens.
-3. Update this index whenever a document is added, moved, renamed, or removed.
-4. Verify relative links after structural changes.
-5. Keep commands, examples, and file paths consistent with the current implementation.
-6. Document platform requirements and limitations explicitly.
-7. Distinguish implemented, tested, and planned functionality.
-8. Avoid duplicating information already maintained in another authoritative document.
-
-Documentation changes should be reviewed alongside relevant source code changes to keep the documentation synchronized with the repository and the behavior of the installed profile.
-
-Guiding Principle
-
-Document the implementation, preserve clear ownership boundaries, and keep the documentation aligned with the actual behavior of "pwsh-config".
+Refer to the [Cross-Platform Operations](./operations/cross-platform.md) and [Cross-Platform Tool Guidance](./guides/tools/cross-platform.md) documents for platform-specific requirements and limitations.

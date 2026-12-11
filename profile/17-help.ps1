@@ -5,14 +5,14 @@
     Provides help, command discovery, and diagnostic status for pwsh-config.
 
 .DESCRIPTION
-    This module exposes:
+    Exposes:
       Get-ProfileHelp
       Get-ProfileStatus
       Show-ProfileStatus
       Find-ProfileCommand
 
-    It reads loader state initialized by the profile runtime. It does not
-    initialize or modify loader-owned state.
+    Reads loader state initialized by the profile runtime.
+    Does not initialize or modify loader-owned state.
 #>
 
 # ---------------------------------------------------------------------------
@@ -90,7 +90,7 @@ Help|Get-Member|Inspect object properties and methods|Get-Member -InputObject (G
 '@
 
 # ---------------------------------------------------------------------------
-# Alias catalog
+# Alias definitions
 # ---------------------------------------------------------------------------
 
 $PwshConfig17AliasDefinitions = @(
@@ -195,18 +195,31 @@ function ConvertTo-PwshProfileStateArray {
     )
 
     if ($null -eq $Value) {
-        return @()
+        return
     }
 
     if ($Value -is [string]) {
-        if ([string]::IsNullOrWhiteSpace($Value)) {
-            return @()
+        if (-not [string]::IsNullOrWhiteSpace($Value)) {
+            Write-Output -NoEnumerate $Value
         }
 
-        return @($Value)
+        return
     }
 
-    return @($Value)
+    foreach ($PwshConfig17Item in $Value) {
+        if ($null -eq $PwshConfig17Item) {
+            continue
+        }
+
+        if (
+            $PwshConfig17Item -is [string] -and
+            [string]::IsNullOrWhiteSpace($PwshConfig17Item)
+        ) {
+            continue
+        }
+
+        $PwshConfig17Item
+    }
 }
 
 function Get-PwshProfileRecordMessage {
@@ -237,7 +250,10 @@ function Get-PwshProfileRecordMessage {
 
         if (
             $null -ne $PwshConfig17Property -and
-            $null -ne $PwshConfig17Property.Value
+            $null -ne $PwshConfig17Property.Value -and
+            -not [string]::IsNullOrWhiteSpace(
+                [string]$PwshConfig17Property.Value
+            )
         ) {
             return [string]$PwshConfig17Property.Value
         }
@@ -290,7 +306,7 @@ function Get-PwshProfileHelpCatalog {
     [CmdletBinding()]
     param()
 
-    foreach ($PwshConfig17Line in $PwshConfig17Catalog -split '\r?\n') {
+    foreach ($PwshConfig17Line in $script:PwshConfig17Catalog -split '\r?\n') {
         if ([string]::IsNullOrWhiteSpace($PwshConfig17Line)) {
             continue
         }
@@ -369,6 +385,31 @@ function Get-PwshProfileDiagnosticState {
         ).Count -eq 0
     )
 
+    $PwshConfig17Platform = if ($PwshConfig17PlatformState.Available) {
+        [string]$PwshConfig17PlatformState.Value
+    }
+    else {
+        Get-PwshProfilePlatformName
+    }
+
+    $PwshConfig17PlatformStatus = if (
+        $PwshConfig17PlatformStatusState.Available
+    ) {
+        [string]$PwshConfig17PlatformStatusState.Value
+    }
+    else {
+        'Not reported by loader'
+    }
+
+    $PwshConfig17CustomizationStatus = if (
+        $PwshConfig17CustomizationState.Available
+    ) {
+        [string]$PwshConfig17CustomizationState.Value
+    }
+    else {
+        'Not reported by loader'
+    }
+
     [pscustomobject]@{
         StateAvailable  = [bool]$PwshConfig17StateAvailable
         StateProperties = $PwshConfig17StateProperties
@@ -388,28 +429,9 @@ function Get-PwshProfileDiagnosticState {
                 -Value $PwshConfig17FailedState.Value
         )
 
-        Platform = if ($PwshConfig17PlatformState.Available) {
-            [string]$PwshConfig17PlatformState.Value
-        }
-        else {
-            Get-PwshProfilePlatformName
-        }
-
-        PlatformStatus = if ($PwshConfig17PlatformStatusState.Available) {
-            [string]$PwshConfig17PlatformStatusState.Value
-        }
-        else {
-            'Unknown'
-        }
-
-        CustomizationStatus = if (
-            $PwshConfig17CustomizationState.Available
-        ) {
-            [string]$PwshConfig17CustomizationState.Value
-        }
-        else {
-            'Unknown'
-        }
+        Platform            = $PwshConfig17Platform
+        PlatformStatus      = $PwshConfig17PlatformStatus
+        CustomizationStatus = $PwshConfig17CustomizationStatus
 
         LoadErrors = @(
             ConvertTo-PwshProfileStateArray `
@@ -447,7 +469,7 @@ function Get-ProfileHelp {
     if (-not [string]::IsNullOrWhiteSpace($Category)) {
         $PwshConfig17Results = @(
             $PwshConfig17Results | Where-Object {
-                $_.Category -like $Category
+                $_.Category -like "*$Category*"
             }
         )
     }
@@ -468,7 +490,10 @@ function Get-ProfileHelp {
     }
 
     if ($Detailed) {
-        $PwshConfig17Results | Format-List *
+        $PwshConfig17Results |
+            Sort-Object Category, Name |
+            Format-List Category, Name, Description, Example, Type
+
         return
     }
 
@@ -496,8 +521,10 @@ function Get-ProfileStatus {
             -Parent
     }
 
-    $PwshConfig17ModuleDirectory = if ($null -ne $PwshConfig17RuntimeRoot) {
-        Join-Path $PwshConfig17RuntimeRoot 'profile'
+    $PwshConfig17ModuleDirectory = if (
+        $null -ne $PwshConfig17RuntimeRoot
+    ) {
+        Join-Path -Path $PwshConfig17RuntimeRoot -ChildPath 'profile'
     }
     else {
         $null
@@ -509,6 +536,9 @@ function Get-ProfileStatus {
         $PwshConfig17DiagnosticState.LoadedModules |
             ForEach-Object {
                 ConvertTo-PwshProfileModuleName $_
+            } |
+            Where-Object {
+                -not [string]::IsNullOrWhiteSpace($_)
             }
     )
 
@@ -516,6 +546,9 @@ function Get-ProfileStatus {
         $PwshConfig17DiagnosticState.SkippedModules |
             ForEach-Object {
                 ConvertTo-PwshProfileModuleName $_
+            } |
+            Where-Object {
+                -not [string]::IsNullOrWhiteSpace($_)
             }
     )
 
@@ -523,10 +556,15 @@ function Get-ProfileStatus {
         $PwshConfig17DiagnosticState.FailedModules |
             ForEach-Object {
                 ConvertTo-PwshProfileModuleName $_
+            } |
+            Where-Object {
+                -not [string]::IsNullOrWhiteSpace($_)
             }
     )
 
-    $PwshConfig17ExpectedModules = @($PwshConfig17ModuleInventory)
+    $PwshConfig17ExpectedModules = @(
+        $script:PwshConfig17ModuleInventory
+    )
 
     $PwshConfig17ExistingModules = @()
     $PwshConfig17MissingModules = @()
@@ -537,8 +575,8 @@ function Get-ProfileStatus {
     ) {
         foreach ($PwshConfig17Module in $PwshConfig17ExpectedModules) {
             $PwshConfig17ModulePath = Join-Path `
-                $PwshConfig17ModuleDirectory `
-                $PwshConfig17Module
+                -Path $PwshConfig17ModuleDirectory `
+                -ChildPath $PwshConfig17Module
 
             if (Test-Path -LiteralPath $PwshConfig17ModulePath -PathType Leaf) {
                 $PwshConfig17ExistingModules += $PwshConfig17Module
@@ -551,6 +589,18 @@ function Get-ProfileStatus {
     else {
         $PwshConfig17MissingModules = @($PwshConfig17ExpectedModules)
     }
+
+    $PwshConfig17UnaccountedModules = @(
+        foreach ($PwshConfig17Module in $PwshConfig17ExpectedModules) {
+            if (
+                $PwshConfig17LoadedModules -notcontains $PwshConfig17Module -and
+                $PwshConfig17SkippedModules -notcontains $PwshConfig17Module -and
+                $PwshConfig17FailedModules -notcontains $PwshConfig17Module
+            ) {
+                $PwshConfig17Module
+            }
+        }
+    )
 
     $PwshConfig17PlatformName = $PwshConfig17DiagnosticState.Platform
 
@@ -565,7 +615,13 @@ function Get-ProfileStatus {
         $null -ne $PwshConfig17PlatformFile -and
         $null -ne $PwshConfig17RuntimeRoot
     ) {
-        Join-Path $PwshConfig17RuntimeRoot "profile.d\$PwshConfig17PlatformFile"
+        $PwshConfig17PlatformDirectory = Join-Path `
+            -Path $PwshConfig17RuntimeRoot `
+            -ChildPath 'profile.d'
+
+        Join-Path `
+            -Path $PwshConfig17PlatformDirectory `
+            -ChildPath $PwshConfig17PlatformFile
     }
     else {
         $null
@@ -579,7 +635,13 @@ function Get-ProfileStatus {
     $PwshConfig17CustomizationPath = if (
         $null -ne $PwshConfig17RuntimeRoot
     ) {
-        Join-Path (Split-Path $PwshConfig17RuntimeRoot -Parent) 'HETFSCustom.ps1'
+        $PwshConfig17ProfileRoot = Split-Path `
+            -Path $PwshConfig17RuntimeRoot `
+            -Parent
+
+        Join-Path `
+            -Path $PwshConfig17ProfileRoot `
+            -ChildPath 'HETFSCustom.ps1'
     }
     else {
         $null
@@ -611,11 +673,12 @@ function Get-ProfileStatus {
     if (
         $PwshConfig17MissingModules.Count -gt 0 -or
         $PwshConfig17FailedModules.Count -gt 0 -or
-        $PwshConfig17LoadErrors.Count -gt 0
+        $PwshConfig17LoadErrors.Count -gt 0 -or
+        $PwshConfig17UnaccountedModules.Count -gt 0
     ) {
         $PwshConfig17SummaryStatus = 'REVIEW'
         $PwshConfig17SummaryReasons.Add(
-            'The runtime has missing modules, failed modules, or loader errors.'
+            'The runtime has missing, unaccounted for, or failed modules, or loader errors.'
         )
     }
 
@@ -652,20 +715,22 @@ function Get-ProfileStatus {
     }
 
     $PwshConfig17ModuleStatus = [pscustomobject]@{
-        Expected = @($PwshConfig17ExpectedModules)
-        Existing = @($PwshConfig17ExistingModules)
-        Missing  = @($PwshConfig17MissingModules)
-        Loaded   = @($PwshConfig17LoadedModules)
-        Skipped  = @($PwshConfig17SkippedModules)
-        Failed   = @($PwshConfig17FailedModules)
+        Expected    = @($PwshConfig17ExpectedModules)
+        Existing    = @($PwshConfig17ExistingModules)
+        Missing     = @($PwshConfig17MissingModules)
+        Loaded      = @($PwshConfig17LoadedModules)
+        Skipped     = @($PwshConfig17SkippedModules)
+        Failed      = @($PwshConfig17FailedModules)
+        Unaccounted = @($PwshConfig17UnaccountedModules)
 
         Count = [pscustomobject]@{
-            Expected = $PwshConfig17ExpectedModules.Count
-            Existing = $PwshConfig17ExistingModules.Count
-            Loaded   = $PwshConfig17LoadedModules.Count
-            Skipped  = $PwshConfig17SkippedModules.Count
-            Failed   = $PwshConfig17FailedModules.Count
-            Missing  = $PwshConfig17MissingModules.Count
+            Expected    = $PwshConfig17ExpectedModules.Count
+            Existing    = $PwshConfig17ExistingModules.Count
+            Loaded      = $PwshConfig17LoadedModules.Count
+            Skipped     = $PwshConfig17SkippedModules.Count
+            Failed      = $PwshConfig17FailedModules.Count
+            Missing     = $PwshConfig17MissingModules.Count
+            Unaccounted = $PwshConfig17UnaccountedModules.Count
         }
     }
 
@@ -802,27 +867,31 @@ function Show-ProfileStatus {
     Write-Host "`nModule summary" -ForegroundColor Yellow
 
     Write-Host (
-        '  Expected: {0}' -f $PwshConfig17Status.Modules.Count.Expected
+        '  Expected:     {0}' -f $PwshConfig17Status.Modules.Count.Expected
     )
 
     Write-Host (
-        '  Existing: {0}' -f $PwshConfig17Status.Modules.Count.Existing
+        '  Existing:     {0}' -f $PwshConfig17Status.Modules.Count.Existing
     )
 
     Write-Host (
-        '  Loaded:   {0}' -f $PwshConfig17Status.Modules.Count.Loaded
+        '  Loaded:       {0}' -f $PwshConfig17Status.Modules.Count.Loaded
     )
 
     Write-Host (
-        '  Skipped:  {0}' -f $PwshConfig17Status.Modules.Count.Skipped
+        '  Skipped:      {0}' -f $PwshConfig17Status.Modules.Count.Skipped
     )
 
     Write-Host (
-        '  Failed:   {0}' -f $PwshConfig17Status.Modules.Count.Failed
+        '  Failed:       {0}' -f $PwshConfig17Status.Modules.Count.Failed
     )
 
     Write-Host (
-        '  Missing:  {0}' -f $PwshConfig17Status.Modules.Count.Missing
+        '  Missing:      {0}' -f $PwshConfig17Status.Modules.Count.Missing
+    )
+
+    Write-Host (
+        '  Unaccounted:  {0}' -f $PwshConfig17Status.Modules.Count.Unaccounted
     )
 
     foreach ($PwshConfig17Message in $PwshConfig17Status.Summary.Message) {
@@ -846,6 +915,14 @@ function Show-ProfileStatus {
 
         foreach ($PwshConfig17Module in $PwshConfig17Status.Modules.Failed) {
             Write-Host "  - $PwshConfig17Module" -ForegroundColor Red
+        }
+    }
+
+    if ($PwshConfig17Status.Modules.Unaccounted.Count -gt 0) {
+        Write-Host "`nUnaccounted profile modules" -ForegroundColor Yellow
+
+        foreach ($PwshConfig17Module in $PwshConfig17Status.Modules.Unaccounted) {
+            Write-Host "  - $PwshConfig17Module" -ForegroundColor Yellow
         }
     }
 
@@ -929,6 +1006,12 @@ function Show-ProfileStatus {
             $PwshConfig17ModuleStates[$PwshConfig17Module] = 'Missing'
         }
 
+        foreach ($PwshConfig17Module in $PwshConfig17Status.Modules.Unaccounted) {
+            if (-not $PwshConfig17ModuleStates.ContainsKey($PwshConfig17Module)) {
+                $PwshConfig17ModuleStates[$PwshConfig17Module] = 'Unaccounted'
+            }
+        }
+
         foreach ($PwshConfig17Module in $PwshConfig17Status.Modules.Expected) {
             $PwshConfig17ModuleState = if (
                 $PwshConfig17ModuleStates.ContainsKey($PwshConfig17Module)
@@ -943,12 +1026,13 @@ function Show-ProfileStatus {
             }
 
             $PwshConfig17ModuleColor = switch ($PwshConfig17ModuleState) {
-                'Loaded'   { 'Green' }
-                'Failed'   { 'Red' }
-                'Missing'  { 'Red' }
-                'Skipped'  { 'Yellow' }
-                'Existing' { 'DarkGray' }
-                default    { 'Yellow' }
+                'Loaded'      { 'Green' }
+                'Failed'      { 'Red' }
+                'Missing'     { 'Red' }
+                'Skipped'     { 'Yellow' }
+                'Unaccounted' { 'Yellow' }
+                'Existing'    { 'DarkGray' }
+                default       { 'Yellow' }
             }
 
             Write-Host (
@@ -1002,11 +1086,17 @@ function Find-ProfileCommand {
     param(
         [Parameter(Mandatory, Position = 0, ValueFromPipeline)]
         [ValidateNotNullOrEmpty()]
-        [string]$Name
+        [string]$Name,
+
+        [Parameter()]
+        [switch]$All,
+
+        [Parameter()]
+        [System.Management.Automation.CommandTypes[]]$CommandType
     )
 
     process {
-        $PwshConfig17Results = @(
+        $PwshConfig17CatalogResults = @(
             Get-PwshProfileHelpCatalog | Where-Object {
                 $_.Name -like "*$Name*" -or
                 $_.Description -like "*$Name*" -or
@@ -1014,27 +1104,46 @@ function Find-ProfileCommand {
             }
         )
 
-        if ($PwshConfig17Results.Count -eq 0) {
-            Write-Verbose "No catalog entries matched '$Name'."
+        if ($PwshConfig17CatalogResults.Count -gt 0) {
+            $PwshConfig17CatalogResults |
+                Sort-Object Category, Name |
+                Format-Table Category, Name, Description, Type -AutoSize
+        }
 
-            $PwshConfig17Commands = @(
-                Get-Command -Name "*$Name*" -ErrorAction SilentlyContinue
-            )
+        $PwshConfig17SearchCommands = (
+            $All -or
+            $CommandType.Count -gt 0 -or
+            $PwshConfig17CatalogResults.Count -eq 0
+        )
 
-            if ($PwshConfig17Commands.Count -gt 0) {
-                $PwshConfig17Commands |
-                    Select-Object Name, CommandType, Source, Definition
-            }
-            else {
-                Write-Warning "No commands found matching '$Name'."
+        if (-not $PwshConfig17SearchCommands) {
+            return
+        }
+
+        $PwshConfig17GetCommandParameters = @{
+            Name        = "*$Name*"
+            ErrorAction = 'SilentlyContinue'
+        }
+
+        if ($CommandType.Count -gt 0) {
+            $PwshConfig17GetCommandParameters.CommandType = $CommandType
+        }
+
+        $PwshConfig17Commands = @(
+            Get-Command @PwshConfig17GetCommandParameters
+        )
+
+        if ($PwshConfig17Commands.Count -eq 0) {
+            if ($PwshConfig17CatalogResults.Count -eq 0) {
+                Write-Warning "No profile catalog entries or commands matched '$Name'."
             }
 
             return
         }
 
-        $PwshConfig17Results |
-            Sort-Object Category, Name |
-            Format-Table Category, Name, Description, Type -AutoSize
+        $PwshConfig17Commands |
+            Sort-Object Name, CommandType |
+            Select-Object Name, CommandType, Source, Definition
     }
 }
 
@@ -1070,8 +1179,8 @@ foreach ($PwshConfig17AliasDefinition in $PwshConfig17AliasDefinitions) {
 # ---------------------------------------------------------------------------
 # Cleanup temporary variables
 #
-# Keep the catalog and module inventory in script scope. Public functions
-# depend on both variables after this file has finished loading.
+# The catalog and module inventory remain in script scope because the
+# public functions use them after this file has finished loading.
 # ---------------------------------------------------------------------------
 
 $PwshConfig17TemporaryVariables = @(

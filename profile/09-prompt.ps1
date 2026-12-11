@@ -2,118 +2,96 @@
 
 <#
 .SYNOPSIS
-Configures the PowerShell prompt.
+    Configures the pwsh-config command prompt.
 
 .DESCRIPTION
-Provides a native PowerShell prompt by default and supports Starship as
-an optional external prompt engine.
+    Supports Native, Starship, and Custom prompt modes.
 
-Design principles:
-  - Native is the default prompt mode.
-  - Starship is optional and explicitly selected.
-  - Non-interactive sessions skip prompt initialization.
-  - Custom mode does not replace the existing prompt.
-  - Existing user-defined prompts are preserved.
-  - Re-sourcing replaces only prompt functions owned by this module.
-  - Starship initialization is bounded by a configurable timeout.
-  - Starship output is parsed before it is executed.
-  - Starship initialization executes in the profile's current scope.
-  - Failed Starship initialization restores the previous prompt.
-  - Existing Starship configuration is never overwritten.
-  - Project TOML is copied only when the selected configuration file
-    does not already exist.
-  - No software is installed, updated, or downloaded at startup.
-  - Supports Windows, Linux, and macOS.
+    Native:
+        Provides a configurable PowerShell prompt.
 
-Native prompt formats:
-  - Path: display the current filesystem path.
-  - PathAndGit: display the path and current Git branch.
-  - Minimal: display only the configured user or administrator marker.
+    Starship:
+        Initializes Starship when available.
+        Falls back to Native unless strict mode is enabled.
+
+    Custom:
+        Restores the original prompt when pwsh-config owns the active prompt.
+        Otherwise, preserves the existing prompt.
+
+    Supports Windows, Linux, and macOS.
+
+    Startup restrictions:
+    - Does not install, update, or download software.
+    - Does not create directories or copy configuration files.
+    - Does not modify persistent environment variables.
+    - Does not overwrite prompts owned by other tools.
+    - Preserves the original prompt across profile re-sourcing.
+    - Applies a configurable timeout to external initialization processes.
 
 .NOTES
-Load order: module 09 of the shared profile runtime.
+    Configuration variables:
 
-Configuration variables (all optional):
+    PWSH_CONFIG_PROMPT
+        Native | Starship | Custom
+        Default: Native
 
-  PWSH_CONFIG_PROMPT
-      Native | Starship | Custom
-      Default: Native
+    PWSH_CONFIG_PROMPT_STRICT
+        0 | 1
+        Default: 0
 
-  PWSH_CONFIG_PROMPT_STRICT
-      0 | 1
-      Default: 0
+    PWSH_CONFIG_PROMPT_VERBOSE
+        0 | 1
+        Default: 0
 
-  PWSH_CONFIG_PROMPT_VERBOSE
-      0 | 1
-      Default: 0
+    PWSH_CONFIG_NATIVE_PROMPT_FORMAT
+        Path | PathAndGit | Minimal
+        Default: Path
 
-  PWSH_CONFIG_NATIVE_PROMPT_FORMAT
-      Path | PathAndGit | Minimal
-      Default: Path
+    PWSH_CONFIG_NATIVE_PROMPT_PATH_MAX
+        Integer from 0 to 200.
+        Default: 0 (unlimited)
 
-  PWSH_CONFIG_NATIVE_PROMPT_PATH_MAX
-      Integer from 0 to 200.
-      Default: 0 (unlimited)
+    PWSH_CONFIG_NATIVE_PROMPT_ADMIN_MARKER
+        Default: #
 
-  PWSH_CONFIG_NATIVE_PROMPT_ADMIN_MARKER
-      Default: #
+    PWSH_CONFIG_NATIVE_PROMPT_USER_MARKER
+        Default: $
 
-  PWSH_CONFIG_NATIVE_PROMPT_USER_MARKER
-      Default: $
+    PWSH_CONFIG_NATIVE_PROMPT_SHOW_EXIT
+        0 | 1
+        Default: 1
 
-  PWSH_CONFIG_NATIVE_PROMPT_SHOW_EXIT
-      0 | 1
-      Default: 1
+    PWSH_CONFIG_WINDOW_TITLE
+        0 | 1
+        Default: 1
 
-  PWSH_CONFIG_WINDOW_TITLE
-      0 | 1
-      Default: 1
+    PWSH_CONFIG_STARSHIP_TIMEOUT_MS
+        Integer from 100 to 5000.
+        Default: 2000
 
-  PWSH_CONFIG_STARSHIP_COPY_TOML
-      0 | 1
-      Default: 1
+    PWSH_CONFIG_STARSHIP_PREFER_FLAT
+        0 | 1
+        Default: 0
 
-  PWSH_CONFIG_STARSHIP_TIMEOUT_MS
-      Integer from 100 to 5000.
-      Default: 2000
+    Starship configuration precedence:
 
-  PWSH_CONFIG_STARSHIP_PREFER_FLAT
-      0 | 1
-      Default: 0
+    1. Process-level STARSHIP_CONFIG.
+    2. Windows user-level STARSHIP_CONFIG.
+    3. Repository starship/starship.toml.
+    4. Repository starship/default-starship.toml.
+    5. XDG configuration directory starship/starship.toml.
+    6. XDG configuration directory starship.toml.
 
-Starship configuration precedence:
+    PWSH_CONFIG_STARSHIP_PREFER_FLAT=1 prioritizes the flat
+    XDG configuration file over repository configuration files.
 
-  1. Process-scope STARSHIP_CONFIG.
-  2. Windows User-scope STARSHIP_CONFIG.
-  3. Project convention:
-     <config-root>/starship/starship.toml
-  4. Standard flat configuration:
-     <config-root>/starship.toml
-
-The configuration root is XDG_CONFIG_HOME when set. Otherwise it is
-~/.config.
-
-PWSH_CONFIG_STARSHIP_PREFER_FLAT=1 reverses the order of candidates 3
-and 4.
-
-If neither candidate exists, the project convention path is used as
-the copy target. An existing configuration file is never overwritten.
-
-Custom mode leaves the prompt unchanged. Define a custom prompt in
-HETFSCustom.ps1 or another user-owned profile component.
-
-Elevation status is cached for the lifetime of the PowerShell process.
-A newly elevated process calculates its own status.
-
-The [ADMIN] window-title suffix and administrator prompt marker are
-shown only when the current process is elevated.
+    Existing configuration files are never modified by this module.
+    Configuration provisioning belongs in an explicit setup script.
 #>
 
 # ---------------------------------------------------------------------------
-# Interactive-session detection
+# Interactive session detection
 # ---------------------------------------------------------------------------
-
-$PwshConfig09Interactive = $false
 
 try {
     $PwshConfig09Interactive = (
@@ -126,135 +104,62 @@ catch {
 }
 
 if (-not $PwshConfig09Interactive) {
-    Write-Verbose 'pwsh-config [09-prompt] Skipped: Non-interactive session.'
     return
 }
 
 # ---------------------------------------------------------------------------
-# Internal command ownership
+# Repository context
 # ---------------------------------------------------------------------------
 
-$PwshConfig09Marker = 'pwsh-config:09-prompt'
-
-$PwshConfig09InternalNames = @(
-    '__PwshConfig09_Diagnostic'
-    '__PwshConfig09_GetEnv'
-    '__PwshConfig09_TestAdmin'
-    '__PwshConfig09_GetGitBranch'
-    '__PwshConfig09_GetPromptPath'
-    '__PwshConfig09_NewNativePrompt'
-    '__PwshConfig09_IsOwnedNativePrompt'
-    '__PwshConfig09_IsOwnedStarshipPrompt'
-    '__PwshConfig09_CanReplacePrompt'
-    '__PwshConfig09_InstallNativePrompt'
-    '__PwshConfig09_GetStarshipCommand'
-    '__PwshConfig09_GetStarshipConfigPath'
-    '__PwshConfig09_InvokeStarshipInit'
-    '__PwshConfig09_InitializeStarship'
-    '__PwshConfig09_SetWindowTitle'
-)
-
-foreach ($PwshConfig09Name in $PwshConfig09InternalNames) {
-    $PwshConfig09Existing = Get-Command -Name $PwshConfig09Name `
-        -CommandType Function -ErrorAction SilentlyContinue
-
-    if (
-        $null -ne $PwshConfig09Existing -and
-        -not $PwshConfig09Existing.ScriptBlock.ToString().Contains($PwshConfig09Marker)
-    ) {
-        throw "pwsh-config [09-prompt]: Internal command collision: $PwshConfig09Name"
-    }
-}
+$script:PwshConfig09RepositoryRoot = Split-Path `
+    -Path $PSScriptRoot `
+    -Parent
 
 # ---------------------------------------------------------------------------
-# Diagnostics and configuration helpers
+# Environment configuration
 # ---------------------------------------------------------------------------
 
-function global:__PwshConfig09_Diagnostic {
-    # pwsh-config:09-prompt
-
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)]
-        [ValidateSet('Loaded', 'Skipped', 'Warning', 'Error', 'Info')]
-        [string]$Status,
-
-        [Parameter()]
-        [AllowEmptyString()]
-        [string]$Message
-    )
-
-    $VerboseEnabled = __PwshConfig09_GetEnv `
-        -Name 'PWSH_CONFIG_PROMPT_VERBOSE' `
-        -Default $false -Type Bool
-
-    $Diagnostic = Get-Command -Name 'Write-PwshConfigDiagnostic' `
-        -CommandType Function -ErrorAction SilentlyContinue
-
-    if ($null -ne $Diagnostic) {
-        try {
-            Write-PwshConfigDiagnostic -Module '09-prompt' `
-                -Status $Status -Message $Message
-            return
-        }
-        catch {
-            # Fall back to local verbose output.
-        }
-    }
-
-    if (-not $VerboseEnabled -and $Status -notin @('Warning', 'Error')) {
-        return
-    }
-
-    $Prefix = "pwsh-config [09-prompt] $Status"
-
-    if ([string]::IsNullOrWhiteSpace($Message)) {
-        Write-Verbose $Prefix
-    }
-    else {
-        Write-Verbose "$Prefix : $Message"
-    }
-}
-
-function global:__PwshConfig09_GetEnv {
-    # pwsh-config:09-prompt
-
+function Get-PwshConfig09EnvironmentValue {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
         [string]$Name,
 
-        [Parameter(Mandatory)]
-        $Default,
+        [Parameter()]
+        [ValidateSet('String', 'Integer', 'Boolean')]
+        [string]$Type = 'String',
 
-        [ValidateSet('String', 'Int', 'Bool')]
-        [string]$Type = 'String'
+        [Parameter()]
+        [object]$Default
     )
 
-    $Raw = [Environment]::GetEnvironmentVariable($Name, 'Process')
+    $Value = [Environment]::GetEnvironmentVariable(
+        $Name,
+        [EnvironmentVariableTarget]::Process
+    )
 
-    if ([string]::IsNullOrWhiteSpace($Raw)) {
+    if ([string]::IsNullOrWhiteSpace($Value)) {
         return $Default
     }
 
     switch ($Type) {
-        'Int' {
-            $Parsed = 0
+        'Integer' {
+            $ParsedValue = 0
 
-            if ([int]::TryParse($Raw.Trim(), [ref]$Parsed)) {
-                return $Parsed
+            if ([int]::TryParse($Value, [ref]$ParsedValue)) {
+                return $ParsedValue
             }
 
             return $Default
         }
 
-        'Bool' {
-            switch -CaseSensitive ($Raw.Trim()) {
-                { $_ -in @('1', 'true', 'True', 'TRUE', 'yes', 'Yes', 'YES') } {
+        'Boolean' {
+            switch ($Value.Trim().ToLowerInvariant()) {
+                { $_ -in @('1', 'true', 'yes', 'on') } {
                     return $true
                 }
 
-                { $_ -in @('0', 'false', 'False', 'FALSE', 'no', 'No', 'NO') } {
+                { $_ -in @('0', 'false', 'no', 'off') } {
                     return $false
                 }
 
@@ -265,413 +170,943 @@ function global:__PwshConfig09_GetEnv {
         }
 
         default {
-            return $Raw.Trim()
+            return $Value
         }
     }
 }
 
-function global:__PwshConfig09_TestAdmin {
-    # pwsh-config:09-prompt
-
+function ConvertTo-PwshConfig09Literal {
     [CmdletBinding()]
-    [OutputType([bool])]
-    param()
+    param(
+        [Parameter(Mandatory)]
+        [AllowEmptyString()]
+        [string]$Value
+    )
 
-    if ($null -ne $script:PwshConfig09IsAdmin) {
-        return [bool]$script:PwshConfig09IsAdmin
+    return "'" + $Value.Replace("'", "''") + "'"
+}
+
+# ---------------------------------------------------------------------------
+# Diagnostics
+# ---------------------------------------------------------------------------
+
+function Write-PwshConfig09Diagnostic {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [ValidateNotNullOrEmpty()]
+        [string]$Message,
+
+        [Parameter()]
+        [ValidateSet('Verbose', 'Warning', 'Error')]
+        [string]$Level = 'Verbose'
+    )
+
+    $VerboseEnabled = Get-PwshConfig09EnvironmentValue `
+        -Name 'PWSH_CONFIG_PROMPT_VERBOSE' `
+        -Type Boolean `
+        -Default $false
+
+    if ($Level -eq 'Verbose' -and -not $VerboseEnabled) {
+        return
     }
 
-    $IsAdmin = $false
+    $DiagnosticStatus = switch ($Level) {
+        'Warning' { 'Warning' }
+        'Error'   { 'Error' }
+        default   { 'Info' }
+    }
+
+    $DiagnosticCommand = Get-Command Write-PwshConfigDiagnostic `
+        -CommandType Function `
+        -ErrorAction Ignore
+
+    if ($null -ne $DiagnosticCommand) {
+        Write-PwshConfigDiagnostic `
+            -Module '09-prompt.ps1' `
+            -Status $DiagnosticStatus `
+            -Message $Message
+
+        return
+    }
+
+    switch ($Level) {
+        'Warning' {
+            Write-Warning "pwsh-config prompt: $Message"
+        }
+
+        'Error' {
+            Write-Error "pwsh-config prompt: $Message"
+        }
+
+        default {
+            Write-Verbose "pwsh-config prompt: $Message"
+        }
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Prompt command discovery and identity
+# ---------------------------------------------------------------------------
+
+function Get-PwshConfig09ResolvedPrompt {
+    [CmdletBinding()]
+    param()
+
+    return Get-Command prompt `
+        -CommandType Function `
+        -ErrorAction Ignore |
+        Select-Object -First 1
+}
+
+function Get-PwshConfig09PromptModulePath {
+    [CmdletBinding()]
+    param(
+        [Parameter()]
+        [System.Management.Automation.CommandInfo]$Command
+    )
+
+    if ($null -eq $Command -or $null -eq $Command.Module) {
+        return $null
+    }
+
+    return $Command.Module.Path
+}
+
+function Test-PwshConfig09PromptIdentity {
+    [CmdletBinding()]
+    param(
+        [Parameter()]
+        [System.Management.Automation.CommandInfo]$Command,
+
+        [Parameter()]
+        [AllowNull()]
+        [scriptblock]$ScriptBlock,
+
+        [Parameter()]
+        [AllowNull()]
+        [string]$ModulePath
+    )
+
+    if ($null -eq $Command -or $null -eq $ScriptBlock) {
+        return $false
+    }
+
+    if ($Command.ScriptBlock.ToString() -cne $ScriptBlock.ToString()) {
+        return $false
+    }
+
+    $CurrentModulePath = Get-PwshConfig09PromptModulePath `
+        -Command $Command
+
+    if (
+        -not [string]::IsNullOrWhiteSpace($ModulePath) -and
+        -not [string]::IsNullOrWhiteSpace($CurrentModulePath)
+    ) {
+        return $ModulePath -ceq $CurrentModulePath
+    }
+
+    return $true
+}
+
+function Test-PwshConfig09DefaultPrompt {
+    [CmdletBinding()]
+    param(
+        [Parameter()]
+        [System.Management.Automation.CommandInfo]$Command
+    )
+
+    if ($null -eq $Command) {
+        return $true
+    }
+
+    $Definition = $Command.ScriptBlock.ToString()
+
+    return (
+        $Definition -match
+            '(?i)executionContext\.SessionState\.Path\.CurrentLocation' -and
+        $Definition -match
+            '(?i)nestedPromptLevel'
+    )
+}
+
+# ---------------------------------------------------------------------------
+# Prompt state initialization and migration
+# ---------------------------------------------------------------------------
+
+$PwshConfig09StateName = '__PwshConfig09PromptState'
+
+$PwshConfig09StateVariable = Get-Variable `
+    -Name $PwshConfig09StateName `
+    -Scope Global `
+    -ErrorAction Ignore
+
+$PwshConfig09CurrentPrompt = Get-PwshConfig09ResolvedPrompt
+
+if ($null -eq $PwshConfig09StateVariable) {
+    $PwshConfig09State = [pscustomobject]@{
+        BaselinePrompt = if ($null -ne $PwshConfig09CurrentPrompt) {
+            $PwshConfig09CurrentPrompt.ScriptBlock
+        }
+        else {
+            $null
+        }
+
+        BaselineModule = if ($null -ne $PwshConfig09CurrentPrompt) {
+            $PwshConfig09CurrentPrompt.Module
+        }
+        else {
+            $null
+        }
+
+        BaselineModuleName = if ($null -ne $PwshConfig09CurrentPrompt) {
+            $PwshConfig09CurrentPrompt.ModuleName
+        }
+        else {
+            $null
+        }
+
+        BaselineModulePath = Get-PwshConfig09PromptModulePath `
+            -Command $PwshConfig09CurrentPrompt
+
+        OwnedPrompt        = $null
+        OwnedModule        = $null
+        OwnedModuleName    = $null
+        OwnedModulePath    = $null
+        OwnedKind          = $null
+
+        IsAdmin            = $null
+
+        StarshipExecutable = $null
+        StarshipConfig     = $null
+    }
+
+    Set-Variable `
+        -Name $PwshConfig09StateName `
+        -Scope Global `
+        -Value $PwshConfig09State `
+        -Force
+}
+else {
+    $PwshConfig09State = $PwshConfig09StateVariable.Value
+
+    if ($null -eq $PwshConfig09State) {
+        throw 'The global prompt state variable exists but has no value.'
+    }
+
+    # Preserve existing state while adding properties introduced by
+    # newer versions of this module.
+    $StateDefaults = [ordered]@{
+        BaselinePrompt      = if ($null -ne $PwshConfig09CurrentPrompt) {
+            $PwshConfig09CurrentPrompt.ScriptBlock
+        }
+        else {
+            $null
+        }
+
+        BaselineModule      = if ($null -ne $PwshConfig09CurrentPrompt) {
+            $PwshConfig09CurrentPrompt.Module
+        }
+        else {
+            $null
+        }
+
+        BaselineModuleName  = if ($null -ne $PwshConfig09CurrentPrompt) {
+            $PwshConfig09CurrentPrompt.ModuleName
+        }
+        else {
+            $null
+        }
+
+        BaselineModulePath  = Get-PwshConfig09PromptModulePath `
+            -Command $PwshConfig09CurrentPrompt
+
+        OwnedPrompt         = $null
+        OwnedModule         = $null
+        OwnedModuleName     = $null
+        OwnedModulePath     = $null
+        OwnedKind           = $null
+
+        IsAdmin             = $null
+
+        StarshipExecutable  = $null
+        StarshipConfig      = $null
+    }
+
+    foreach ($PropertyName in $StateDefaults.Keys) {
+        if ($null -eq $PwshConfig09State.PSObject.Properties[$PropertyName]) {
+            $PwshConfig09State |
+                Add-Member `
+                    -MemberType NoteProperty `
+                    -Name $PropertyName `
+                    -Value $StateDefaults[$PropertyName] `
+                    -Force
+        }
+    }
+
+    # Determine whether the active prompt still belongs to the previous
+    # pwsh-config installation.
+    $PwshConfig09LegacyOwned = $false
+
+    if ($null -ne $PwshConfig09CurrentPrompt) {
+        if ($null -ne $PwshConfig09State.OwnedPrompt) {
+            $PwshConfig09LegacyOwned = (
+                $PwshConfig09CurrentPrompt.ScriptBlock.ToString() -ceq
+                $PwshConfig09State.OwnedPrompt.ToString()
+            )
+        }
+    }
+
+    if (-not $PwshConfig09LegacyOwned) {
+        # The active prompt is not the previously recorded managed prompt.
+        # Treat it as the current user or third-party baseline.
+        if ($null -ne $PwshConfig09CurrentPrompt) {
+            $PwshConfig09State.BaselinePrompt =
+                $PwshConfig09CurrentPrompt.ScriptBlock
+
+            $PwshConfig09State.BaselineModule =
+                $PwshConfig09CurrentPrompt.Module
+
+            $PwshConfig09State.BaselineModuleName =
+                $PwshConfig09CurrentPrompt.ModuleName
+
+            $PwshConfig09State.BaselineModulePath =
+                Get-PwshConfig09PromptModulePath `
+                    -Command $PwshConfig09CurrentPrompt
+        }
+        else {
+            $PwshConfig09State.BaselinePrompt = $null
+            $PwshConfig09State.BaselineModule = $null
+            $PwshConfig09State.BaselineModuleName = $null
+            $PwshConfig09State.BaselineModulePath = $null
+        }
+
+        $PwshConfig09State.OwnedPrompt = $null
+        $PwshConfig09State.OwnedModule = $null
+        $PwshConfig09State.OwnedModuleName = $null
+        $PwshConfig09State.OwnedModulePath = $null
+        $PwshConfig09State.OwnedKind = $null
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Prompt ownership
+# ---------------------------------------------------------------------------
+
+function Test-PwshConfig09OwnedPrompt {
+    [CmdletBinding()]
+    param()
+
+    $State = Get-Variable `
+        -Name '__PwshConfig09PromptState' `
+        -Scope Global `
+        -ValueOnly `
+        -ErrorAction Ignore
+
+    if ($null -eq $State -or $null -eq $State.OwnedPrompt) {
+        return $false
+    }
+
+    $CurrentPrompt = Get-PwshConfig09ResolvedPrompt
+
+    return Test-PwshConfig09PromptIdentity `
+        -Command $CurrentPrompt `
+        -ScriptBlock $State.OwnedPrompt `
+        -ModulePath $State.OwnedModulePath
+}
+
+function Set-PwshConfig09OwnedPromptState {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [System.Management.Automation.CommandInfo]$Command,
+
+        [Parameter(Mandatory)]
+        [ValidateSet('Global', 'Module')]
+        [string]$Kind
+    )
+
+    $State = Get-Variable `
+        -Name '__PwshConfig09PromptState' `
+        -Scope Global `
+        -ValueOnly
+
+    $State.OwnedPrompt = $Command.ScriptBlock
+    $State.OwnedModule = $Command.Module
+    $State.OwnedModuleName = $Command.ModuleName
+    $State.OwnedModulePath = Get-PwshConfig09PromptModulePath `
+        -Command $Command
+
+    $State.OwnedKind = $Kind
+}
+
+function Clear-PwshConfig09OwnedPromptState {
+    [CmdletBinding()]
+    param()
+
+    $State = Get-Variable `
+        -Name '__PwshConfig09PromptState' `
+        -Scope Global `
+        -ValueOnly
+
+    $State.OwnedPrompt = $null
+    $State.OwnedModule = $null
+    $State.OwnedModuleName = $null
+    $State.OwnedModulePath = $null
+    $State.OwnedKind = $null
+}
+
+# ---------------------------------------------------------------------------
+# Prompt restoration
+# ---------------------------------------------------------------------------
+
+function Restore-PwshConfig09BaselinePrompt {
+    [CmdletBinding()]
+    param()
+
+    if (-not (Test-PwshConfig09OwnedPrompt)) {
+        return
+    }
+
+    $State = Get-Variable `
+        -Name '__PwshConfig09PromptState' `
+        -Scope Global `
+        -ValueOnly
+
+    $BaselinePrompt = $State.BaselinePrompt
+
+    # Starship creates its prompt inside a dynamic module. A global
+    # function takes precedence over that module-associated prompt.
+    if ($null -ne $BaselinePrompt) {
+        Set-Item `
+            -Path Function:\global:prompt `
+            -Value $BaselinePrompt `
+            -Force
+    }
+    else {
+        Remove-Item `
+            -Path Function:\global:prompt `
+            -Force `
+            -ErrorAction Ignore
+    }
+
+    Clear-PwshConfig09OwnedPromptState
+
+    Write-PwshConfig09Diagnostic `
+        -Message 'The original prompt has been restored.'
+}
+
+# ---------------------------------------------------------------------------
+# Native process execution
+# ---------------------------------------------------------------------------
+
+function Invoke-PwshConfig09NativeCommand {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Executable,
+
+        [Parameter()]
+        [string[]]$ArgumentList = @(),
+
+        [Parameter()]
+        [ValidateRange(100, 10000)]
+        [int]$TimeoutMilliseconds = 1500
+    )
+
+    $StartInfo = [System.Diagnostics.ProcessStartInfo]::new()
+
+    $StartInfo.FileName = $Executable
+    $StartInfo.UseShellExecute = $false
+    $StartInfo.CreateNoWindow = $true
+    $StartInfo.RedirectStandardOutput = $true
+    $StartInfo.RedirectStandardError = $true
+
+    foreach ($Argument in $ArgumentList) {
+        [void]$StartInfo.ArgumentList.Add($Argument)
+    }
+
+    $Process = [System.Diagnostics.Process]::new()
+    $Process.StartInfo = $StartInfo
+
+    try {
+        if (-not $Process.Start()) {
+            throw "Unable to start native command: $Executable"
+        }
+
+        $StandardOutputTask = $Process.StandardOutput.ReadToEndAsync()
+        $StandardErrorTask = $Process.StandardError.ReadToEndAsync()
+
+        $Completed = $Process.WaitForExit($TimeoutMilliseconds)
+
+        if (-not $Completed) {
+            try {
+                $Process.Kill($true)
+            }
+            catch {
+                try {
+                    $Process.Kill()
+                }
+                catch {
+                    # Preserve the original timeout error.
+                }
+            }
+
+            $Process.WaitForExit()
+
+            throw (
+                "Native command exceeded the " +
+                "$TimeoutMilliseconds ms timeout: $Executable"
+            )
+        }
+
+        $Process.WaitForExit()
+
+        $StandardOutput = $StandardOutputTask.GetAwaiter().GetResult()
+        $StandardError = $StandardErrorTask.GetAwaiter().GetResult()
+
+        return [pscustomobject]@{
+            Output   = $StandardOutput
+            Error    = $StandardError
+            ExitCode = $Process.ExitCode
+        }
+    }
+    finally {
+        $Process.Dispose()
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Administrator detection
+# ---------------------------------------------------------------------------
+
+function Test-PwshConfig09Administrator {
+    [CmdletBinding()]
+    param()
+
+    $State = Get-Variable `
+        -Name '__PwshConfig09PromptState' `
+        -Scope Global `
+        -ValueOnly
+
+    if ($null -ne $State.IsAdmin) {
+        return [bool]$State.IsAdmin
+    }
+
+    $IsAdministrator = $false
 
     try {
         if ($IsWindows) {
             $Identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-            $Principal = [Security.Principal.WindowsPrincipal]::new($Identity)
 
-            $IsAdmin = $Principal.IsInRole(
+            $Principal = [Security.Principal.WindowsPrincipal]::new(
+                $Identity
+            )
+
+            $IsAdministrator = $Principal.IsInRole(
                 [Security.Principal.WindowsBuiltInRole]::Administrator
             )
         }
         else {
-            $IdCommand = Get-Command -Name 'id' -CommandType Application `
-                -ErrorAction SilentlyContinue | Select-Object -First 1
+            $IdCommand = Get-Command id `
+                -CommandType Application `
+                -ErrorAction Ignore |
+                Select-Object -First 1
 
             if ($null -ne $IdCommand) {
-                $IdPath = if ($IdCommand.Source) {
-                    $IdCommand.Source
-                }
-                else {
-                    $IdCommand.Definition
-                }
+                $Result = Invoke-PwshConfig09NativeCommand `
+                    -Executable $IdCommand.Path `
+                    -ArgumentList @('-u')
 
-                $SavedExitCode = $global:LASTEXITCODE
+                $UserId = $Result.Output.Trim()
 
-                try {
-                    $Uid = & $IdPath -u 2>$null
-                    $IsAdmin = ($LASTEXITCODE -eq 0 -and "$Uid".Trim() -eq '0')
-                }
-                finally {
-                    $global:LASTEXITCODE = $SavedExitCode
-                }
+                $IsAdministrator = (
+                    $Result.ExitCode -eq 0 -and
+                    $UserId -eq '0'
+                )
             }
         }
     }
     catch {
-        $IsAdmin = $false
+        $IsAdministrator = $false
     }
 
-    $script:PwshConfig09IsAdmin = $IsAdmin
-    return $IsAdmin
+    $State.IsAdmin = $IsAdministrator
+
+    return $IsAdministrator
 }
 
-function global:__PwshConfig09_GetGitBranch {
-    # pwsh-config:09-prompt
+# ---------------------------------------------------------------------------
+# Git branch detection
+# ---------------------------------------------------------------------------
 
+function Get-PwshConfig09GitBranch {
     [CmdletBinding()]
-    [OutputType([string])]
     param(
-        [Parameter(Mandatory)]
-        [string]$Path
+        [Parameter()]
+        [string]$Path = (Get-Location).Path
     )
 
-    $GitCommand = Get-Command -Name 'git' -CommandType Application `
-        -ErrorAction SilentlyContinue | Select-Object -First 1
+    $GitCommand = Get-Command git `
+        -CommandType Application `
+        -ErrorAction Ignore |
+        Select-Object -First 1
 
     if ($null -eq $GitCommand) {
         return $null
     }
 
-    $GitPath = if ($GitCommand.Source) {
-        $GitCommand.Source
-    }
-    else {
-        $GitCommand.Definition
-    }
-
-    $SavedExitCode = $global:LASTEXITCODE
-    $Branch = $null
-    $Succeeded = $false
-
     try {
-        $Branch = & $GitPath -C $Path rev-parse --abbrev-ref HEAD 2>$null
-        $Succeeded = ($LASTEXITCODE -eq 0)
+        $Result = Invoke-PwshConfig09NativeCommand `
+            -Executable $GitCommand.Path `
+            -ArgumentList @(
+                '-C'
+                $Path
+                'rev-parse'
+                '--abbrev-ref'
+                'HEAD'
+            )
+
+        if ($Result.ExitCode -ne 0) {
+            return $null
+        }
+
+        $Branch = $Result.Output.Trim()
+
+        if (
+            [string]::IsNullOrWhiteSpace($Branch) -or
+            $Branch -eq 'HEAD'
+        ) {
+            return $null
+        }
+
+        return $Branch
     }
     catch {
-        $Succeeded = $false
-    }
-    finally {
-        $global:LASTEXITCODE = $SavedExitCode
-    }
-
-    if (-not $Succeeded -or [string]::IsNullOrWhiteSpace("$Branch")) {
         return $null
     }
-
-    return ([string]$Branch).Trim()
 }
 
-function global:__PwshConfig09_GetPromptPath {
-    # pwsh-config:09-prompt
+# ---------------------------------------------------------------------------
+# Native prompt generation
+# ---------------------------------------------------------------------------
 
+function New-PwshConfig09NativePrompt {
     [CmdletBinding()]
-    [OutputType([string])]
     param()
 
-    $Location = Get-Location
-
-    if ($Location.Provider.Name -eq 'FileSystem') {
-        return $Location.ProviderPath
-    }
-
-    return $Location.Path
-}
-
-# ---------------------------------------------------------------------------
-# Native prompt implementation
-# ---------------------------------------------------------------------------
-
-function global:__PwshConfig09_NewNativePrompt {
-    # pwsh-config:09-prompt
-
-    [CmdletBinding()]
-    [OutputType([string])]
-    param(
-        [Parameter()]
-        [bool]$LastSucceeded = $true,
-
-        [Parameter()]
-        $LastExitCode = $null
-    )
-
-    $Format = __PwshConfig09_GetEnv `
+    $PromptFormat = Get-PwshConfig09EnvironmentValue `
         -Name 'PWSH_CONFIG_NATIVE_PROMPT_FORMAT' `
         -Default 'Path'
 
-    if ($Format -notin @('Path', 'PathAndGit', 'Minimal')) {
-        $Format = 'Path'
+    if ($PromptFormat -notin @('Path', 'PathAndGit', 'Minimal')) {
+        $PromptFormat = 'Path'
     }
 
-    $MaxLength = __PwshConfig09_GetEnv `
+    $PathMaximum = Get-PwshConfig09EnvironmentValue `
         -Name 'PWSH_CONFIG_NATIVE_PROMPT_PATH_MAX' `
-        -Default 0 -Type Int
+        -Type Integer `
+        -Default 0
 
-    $MaxLength = [Math]::Clamp($MaxLength, 0, 200)
+    $PathMaximum = [Math]::Clamp($PathMaximum, 0, 200)
 
-    $AdminMarker = __PwshConfig09_GetEnv `
+    $AdminMarker = Get-PwshConfig09EnvironmentValue `
         -Name 'PWSH_CONFIG_NATIVE_PROMPT_ADMIN_MARKER' `
         -Default '#'
 
-    $UserMarker = __PwshConfig09_GetEnv `
+    $UserMarker = Get-PwshConfig09EnvironmentValue `
         -Name 'PWSH_CONFIG_NATIVE_PROMPT_USER_MARKER' `
         -Default '$'
 
-    $ShowExit = __PwshConfig09_GetEnv `
+    $ShowExit = Get-PwshConfig09EnvironmentValue `
         -Name 'PWSH_CONFIG_NATIVE_PROMPT_SHOW_EXIT' `
-        -Default $true -Type Bool
+        -Type Boolean `
+        -Default $true
 
-    $Marker = if (__PwshConfig09_TestAdmin) {
-        $AdminMarker
+    $AdminMarkerLiteral = ConvertTo-PwshConfig09Literal `
+        -Value $AdminMarker
+
+    $UserMarkerLiteral = ConvertTo-PwshConfig09Literal `
+        -Value $UserMarker
+
+    $PromptFormatLiteral = ConvertTo-PwshConfig09Literal `
+        -Value $PromptFormat
+
+    $ShowExitLiteral = if ($ShowExit) {
+        '$true'
     }
     else {
-        $UserMarker
+        '$false'
     }
 
-    if ($Format -eq 'Minimal') {
-        return "$Marker "
-    }
+    $PromptSource = @'
+# pwsh-config:09-prompt
 
-    # Keep the real path separate from its display representation.
-    $FullLocation = __PwshConfig09_GetPromptPath
-    $Location = $FullLocation
+$LastCommandSucceeded = $?
+$PromptFormat = __PWC09_PROMPT_FORMAT__
+$PathMaximum = __PWC09_PATH_MAXIMUM__
+$AdminMarker = __PWC09_ADMIN_MARKER__
+$UserMarker = __PWC09_USER_MARKER__
+$ShowExit = __PWC09_SHOW_EXIT__
 
-    if (
-        $MaxLength -gt 0 -and
-        $Location.Length -gt $MaxLength
-    ) {
-        if ($MaxLength -eq 1) {
-            $Location = '…'
+$IsAdmin = Test-PwshConfig09Administrator
+
+$Marker = if ($IsAdmin) {
+    $AdminMarker
+}
+else {
+    $UserMarker
+}
+
+if ($PromptFormat -eq 'Minimal') {
+    $PromptPath = ''
+}
+else {
+    $PromptPath = (Get-Location).Path
+
+    if ($PathMaximum -gt 0 -and $PromptPath.Length -gt $PathMaximum) {
+        if ($PathMaximum -le 3) {
+            $PromptPath = $PromptPath.Substring(
+                $PromptPath.Length - $PathMaximum
+            )
         }
         else {
-            $Location = '…' + $Location.Substring(
-                $Location.Length - ($MaxLength - 1)
+            $PromptPath = '...' + $PromptPath.Substring(
+                $PromptPath.Length - ($PathMaximum - 3)
             )
         }
     }
+}
 
-    $Branch = ''
+$GitSuffix = ''
 
-    if ($Format -eq 'PathAndGit') {
-        $CurrentLocation = Get-Location
+if ($PromptFormat -eq 'PathAndGit') {
+    $Branch = Get-PwshConfig09GitBranch
 
-        if ($CurrentLocation.Provider.Name -eq 'FileSystem') {
-            $BranchName = __PwshConfig09_GetGitBranch -Path $FullLocation
+    if (-not [string]::IsNullOrWhiteSpace($Branch)) {
+        $GitSuffix = " [$Branch]"
+    }
+}
 
-            if ($BranchName) {
-                $Branch = " ($BranchName)"
+$ExitSuffix = ''
+
+if (-not $LastCommandSucceeded -and $ShowExit) {
+    $ExitSuffix = ' !'
+}
+
+if ($PromptFormat -eq 'Minimal') {
+    return "$Marker "
+}
+
+return "$PromptPath$GitSuffix$ExitSuffix`n$Marker "
+'@
+
+    $PromptSource = $PromptSource.Replace(
+        '__PWC09_PROMPT_FORMAT__',
+        $PromptFormatLiteral
+    )
+
+    $PromptSource = $PromptSource.Replace(
+        '__PWC09_PATH_MAXIMUM__',
+        [string]$PathMaximum
+    )
+
+    $PromptSource = $PromptSource.Replace(
+        '__PWC09_ADMIN_MARKER__',
+        $AdminMarkerLiteral
+    )
+
+    $PromptSource = $PromptSource.Replace(
+        '__PWC09_USER_MARKER__',
+        $UserMarkerLiteral
+    )
+
+    $PromptSource = $PromptSource.Replace(
+        '__PWC09_SHOW_EXIT__',
+        $ShowExitLiteral
+    )
+
+    $Tokens = $null
+    $ParseErrors = $null
+
+    [System.Management.Automation.Language.Parser]::ParseInput(
+        $PromptSource,
+        [ref]$Tokens,
+        [ref]$ParseErrors
+    ) | Out-Null
+
+    if ($ParseErrors.Count -gt 0) {
+        $ParseMessage = [string]::Join(
+            '; ',
+            [string[]]@(
+                $ParseErrors | ForEach-Object { $_.Message }
+            )
+        )
+
+        throw "Generated native prompt contains syntax errors: $ParseMessage"
+    }
+
+    return [scriptblock]::Create($PromptSource)
+}
+
+# ---------------------------------------------------------------------------
+# Starship path resolution
+# ---------------------------------------------------------------------------
+
+function Resolve-PwshConfig09Path {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Path
+    )
+
+    $ResolvedPath = [Environment]::ExpandEnvironmentVariables(
+        $Path.Trim()
+    )
+
+    if ($ResolvedPath -eq '~') {
+        $ResolvedPath = $HOME
+    }
+    elseif (
+        $ResolvedPath.StartsWith('~/') -or
+        $ResolvedPath.StartsWith('~\')
+    ) {
+        $ResolvedPath = Join-Path `
+            -Path $HOME `
+            -ChildPath $ResolvedPath.Substring(2)
+    }
+
+    return [System.IO.Path]::GetFullPath($ResolvedPath)
+}
+
+# ---------------------------------------------------------------------------
+# Starship configuration discovery
+# ---------------------------------------------------------------------------
+
+function Get-PwshConfig09StarshipConfig {
+    [CmdletBinding()]
+    param()
+
+    # 1. Process-level configuration.
+    $ProcessConfig = [Environment]::GetEnvironmentVariable(
+        'STARSHIP_CONFIG',
+        [EnvironmentVariableTarget]::Process
+    )
+
+    if (-not [string]::IsNullOrWhiteSpace($ProcessConfig)) {
+        try {
+            $ResolvedConfig = Resolve-PwshConfig09Path -Path $ProcessConfig
+
+            if (Test-Path -LiteralPath $ResolvedConfig -PathType Leaf) {
+                return $ResolvedConfig
+            }
+
+            Write-PwshConfig09Diagnostic `
+                -Message "The process STARSHIP_CONFIG file does not exist: $ResolvedConfig" `
+                -Level Warning
+
+            return $null
+        }
+        catch {
+            Write-PwshConfig09Diagnostic `
+                -Message "The process STARSHIP_CONFIG path is invalid: $ProcessConfig" `
+                -Level Warning
+
+            return $null
+        }
+    }
+
+    # 2. Windows user-level configuration.
+    if ($IsWindows) {
+        $UserConfig = [Environment]::GetEnvironmentVariable(
+            'STARSHIP_CONFIG',
+            [EnvironmentVariableTarget]::User
+        )
+
+        if (-not [string]::IsNullOrWhiteSpace($UserConfig)) {
+            try {
+                $ResolvedConfig = Resolve-PwshConfig09Path -Path $UserConfig
+
+                if (Test-Path -LiteralPath $ResolvedConfig -PathType Leaf) {
+                    return $ResolvedConfig
+                }
+
+                Write-PwshConfig09Diagnostic `
+                    -Message "The user STARSHIP_CONFIG file does not exist: $ResolvedConfig" `
+                    -Level Warning
+
+                return $null
+            }
+            catch {
+                Write-PwshConfig09Diagnostic `
+                    -Message "The user STARSHIP_CONFIG path is invalid: $UserConfig" `
+                    -Level Warning
+
+                return $null
             }
         }
     }
 
-    $Exit = ''
-
-    if ($ShowExit -and -not $LastSucceeded) {
-        if (
-            $null -ne $LastExitCode -and
-            "$LastExitCode" -match '^-?\d+$' -and
-            [int]$LastExitCode -ne 0
-        ) {
-            $Exit = " ✗ [$LastExitCode]"
-        }
-        else {
-            $Exit = ' ✗'
-        }
-    }
-
-    return "[$Location]$Branch $Marker$Exit "
-}
-
-function global:__PwshConfig09_IsOwnedNativePrompt {
-    # pwsh-config:09-prompt
-
-    [CmdletBinding()]
-    [OutputType([bool])]
-    param()
-
-    $Current = Get-Command -Name 'prompt' -CommandType Function `
-        -ErrorAction SilentlyContinue
-
-    if ($null -eq $Current) {
-        return $false
-    }
-
-    return $Current.ScriptBlock.ToString().Contains(
-        'pwsh-config:09-prompt:native'
+    # 3. Resolve the XDG configuration root.
+    $ConfigRoot = [Environment]::GetEnvironmentVariable(
+        'XDG_CONFIG_HOME',
+        [EnvironmentVariableTarget]::Process
     )
-}
 
-function global:__PwshConfig09_IsOwnedStarshipPrompt {
-    # pwsh-config:09-prompt
-
-    [CmdletBinding()]
-    [OutputType([bool])]
-    param()
-
-    if ($null -eq $script:PwshConfig09StarshipPrompt) {
-        return $false
+    if ([string]::IsNullOrWhiteSpace($ConfigRoot)) {
+        $ConfigRoot = Join-Path -Path $HOME -ChildPath '.config'
     }
 
-    $Current = Get-Command -Name 'prompt' -CommandType Function `
-        -ErrorAction SilentlyContinue
-
-    if ($null -eq $Current) {
-        return $false
+    try {
+        $ConfigRoot = Resolve-PwshConfig09Path -Path $ConfigRoot
     }
+    catch {
+        Write-PwshConfig09Diagnostic `
+            -Message 'Unable to resolve the Starship configuration directory.' `
+            -Level Warning
 
-    return (
-        $Current.ScriptBlock.ToString() -eq
-        $script:PwshConfig09StarshipPrompt.ToString()
-    )
-}
-
-function global:__PwshConfig09_CanReplacePrompt {
-    # pwsh-config:09-prompt
-
-    [CmdletBinding()]
-    [OutputType([bool])]
-    param()
-
-    $Current = Get-Command -Name 'prompt' -CommandType Function `
-        -ErrorAction SilentlyContinue
-
-    if ($null -eq $Current) {
-        return $true
-    }
-
-    if (
-        (__PwshConfig09_IsOwnedNativePrompt) -or
-        (__PwshConfig09_IsOwnedStarshipPrompt)
-    ) {
-        return $true
-    }
-
-    # Recognize the standard PowerShell prompt implementation. Do not
-    # replace an unrelated user-defined prompt.
-    $Definition = $Current.ScriptBlock.ToString()
-
-    return (
-        $Definition -match 'executionContext\.SessionState\.Path\.CurrentLocation' -or
-        $Definition -match 'nestedPromptLevel'
-    )
-}
-
-function global:__PwshConfig09_InstallNativePrompt {
-    # pwsh-config:09-prompt
-
-    [CmdletBinding()]
-    [OutputType([bool])]
-    param()
-
-    if (-not (__PwshConfig09_CanReplacePrompt)) {
-        __PwshConfig09_Diagnostic -Status 'Warning' `
-            -Message 'An existing custom prompt was preserved.'
-        return $false
-    }
-
-    function global:prompt {
-        # pwsh-config:09-prompt:native
-
-        $PwshConfig09Succeeded = $?
-        $PwshConfig09ExitCode = $global:LASTEXITCODE
-
-        __PwshConfig09_NewNativePrompt `
-            -LastSucceeded $PwshConfig09Succeeded `
-            -LastExitCode $PwshConfig09ExitCode
-    }
-
-    $script:PwshConfig09StarshipPrompt = $null
-    return $true
-}
-
-# ---------------------------------------------------------------------------
-# Starship executable and configuration
-# ---------------------------------------------------------------------------
-
-function global:__PwshConfig09_GetStarshipCommand {
-    # pwsh-config:09-prompt
-
-    [CmdletBinding()]
-    [OutputType([string])]
-    param()
-
-    $Command = Get-Command -Name 'starship' -CommandType Application `
-        -ErrorAction SilentlyContinue | Select-Object -First 1
-
-    if ($null -eq $Command) {
         return $null
     }
 
-    if (-not [string]::IsNullOrWhiteSpace($Command.Source)) {
-        return $Command.Source
-    }
+    # 4. Repository and XDG candidates.
+    $RepositoryRoot = $script:PwshConfig09RepositoryRoot
 
-    return $Command.Definition
-}
+    $RepositoryConvention = Join-Path `
+        -Path $RepositoryRoot `
+        -ChildPath 'starship/starship.toml'
 
-function global:__PwshConfig09_GetStarshipConfigPath {
-    # pwsh-config:09-prompt
+    $RepositoryDefault = Join-Path `
+        -Path $RepositoryRoot `
+        -ChildPath 'starship/default-starship.toml'
 
-    [CmdletBinding()]
-    [OutputType([string])]
-    param()
+    $XdgNestedConfig = Join-Path `
+        -Path $ConfigRoot `
+        -ChildPath 'starship/starship.toml'
 
-    # An explicitly configured process value always wins.
-    if (-not [string]::IsNullOrWhiteSpace($env:STARSHIP_CONFIG)) {
-        return $env:STARSHIP_CONFIG
-    }
+    $XdgFlatConfig = Join-Path `
+        -Path $ConfigRoot `
+        -ChildPath 'starship.toml'
 
-    # Respect a Windows User-scope setting without replacing it.
-    if ($IsWindows) {
-        try {
-            $UserValue = [Environment]::GetEnvironmentVariable(
-                'STARSHIP_CONFIG',
-                'User'
-            )
-
-            if (-not [string]::IsNullOrWhiteSpace($UserValue)) {
-                $env:STARSHIP_CONFIG = $UserValue
-                return $UserValue
-            }
-        }
-        catch {
-            __PwshConfig09_Diagnostic -Status 'Info' `
-                -Message "Unable to read User-scope STARSHIP_CONFIG: $($_.Exception.Message)"
-        }
-    }
-
-    $ConfigRoot = if (
-        -not [string]::IsNullOrWhiteSpace($env:XDG_CONFIG_HOME)
-    ) {
-        $env:XDG_CONFIG_HOME
-    }
-    else {
-        Join-Path $HOME '.config'
-    }
-
-    $ProjectConvention = Join-Path (
-        Join-Path $ConfigRoot 'starship'
-    ) 'starship.toml'
-
-    $FlatConvention = Join-Path $ConfigRoot 'starship.toml'
-
-    $PreferFlat = __PwshConfig09_GetEnv `
+    $PreferFlat = Get-PwshConfig09EnvironmentValue `
         -Name 'PWSH_CONFIG_STARSHIP_PREFER_FLAT' `
-        -Default $false -Type Bool
+        -Type Boolean `
+        -Default $false
 
-    $Candidates = if ($PreferFlat) {
-        @($FlatConvention, $ProjectConvention)
+    if ($PreferFlat) {
+        $Candidates = @(
+            $XdgFlatConfig
+            $RepositoryConvention
+            $RepositoryDefault
+            $XdgNestedConfig
+        )
     }
     else {
-        @($ProjectConvention, $FlatConvention)
+        $Candidates = @(
+            $RepositoryConvention
+            $RepositoryDefault
+            $XdgNestedConfig
+            $XdgFlatConfig
+        )
     }
 
     foreach ($Candidate in $Candidates) {
@@ -680,22 +1115,18 @@ function global:__PwshConfig09_GetStarshipConfigPath {
         }
     }
 
-    # New installations use the project convention.
-    return $ProjectConvention
+    return $null
 }
 
 # ---------------------------------------------------------------------------
-# Bounded Starship process execution
+# Starship initialization process
 # ---------------------------------------------------------------------------
 
-function global:__PwshConfig09_InvokeStarshipInit {
-    # pwsh-config:09-prompt
-
+function Invoke-PwshConfig09StarshipInitialization {
     [CmdletBinding()]
-    [OutputType([string])]
     param(
         [Parameter(Mandatory)]
-        [string]$StarshipPath,
+        [string]$Executable,
 
         [Parameter(Mandatory)]
         [ValidateRange(100, 5000)]
@@ -703,236 +1134,373 @@ function global:__PwshConfig09_InvokeStarshipInit {
     )
 
     $StartInfo = [System.Diagnostics.ProcessStartInfo]::new()
-    $StartInfo.FileName = $StarshipPath
+
+    $StartInfo.FileName = $Executable
     $StartInfo.UseShellExecute = $false
     $StartInfo.CreateNoWindow = $true
     $StartInfo.RedirectStandardOutput = $true
     $StartInfo.RedirectStandardError = $true
-    $StartInfo.StandardOutputEncoding = [System.Text.Encoding]::UTF8
-    $StartInfo.StandardErrorEncoding = [System.Text.Encoding]::UTF8
 
-    $StartInfo.ArgumentList.Add('init')
-    $StartInfo.ArgumentList.Add('powershell')
-    $StartInfo.ArgumentList.Add('--print-full-init')
+    [void]$StartInfo.ArgumentList.Add('init')
+    [void]$StartInfo.ArgumentList.Add('powershell')
+    [void]$StartInfo.ArgumentList.Add('--print-full-init')
 
-    $Process = $null
-    $Output = $null
-    $ErrorOutput = $null
+    $Process = [System.Diagnostics.Process]::new()
+    $Process.StartInfo = $StartInfo
 
     try {
-        $Process = [System.Diagnostics.Process]::new()
-        $Process.StartInfo = $StartInfo
-
         if (-not $Process.Start()) {
             throw 'Unable to start the Starship process.'
         }
 
-        # Start both reads before waiting to avoid pipe-buffer deadlocks.
-        $OutputTask = $Process.StandardOutput.ReadToEndAsync()
-        $ErrorTask = $Process.StandardError.ReadToEndAsync()
+        $StandardOutputTask = $Process.StandardOutput.ReadToEndAsync()
+        $StandardErrorTask = $Process.StandardError.ReadToEndAsync()
 
-        if (-not $Process.WaitForExit($TimeoutMilliseconds)) {
+        $Completed = $Process.WaitForExit($TimeoutMilliseconds)
+
+        if (-not $Completed) {
             try {
                 $Process.Kill($true)
-                $null = $Process.WaitForExit(1000)
             }
             catch {
-                # The process may have exited between the timeout and Kill.
+                try {
+                    $Process.Kill()
+                }
+                catch {
+                    # Preserve the original timeout error.
+                }
             }
 
-            throw "Starship initialization timed out after $TimeoutMilliseconds ms."
+            $Process.WaitForExit()
+
+            throw "Starship initialization exceeded the $TimeoutMilliseconds ms timeout."
         }
 
         $Process.WaitForExit()
 
-        $Output = $OutputTask.GetAwaiter().GetResult()
-        $ErrorOutput = $ErrorTask.GetAwaiter().GetResult()
+        $StandardOutput = $StandardOutputTask.GetAwaiter().GetResult()
+        $StandardError = $StandardErrorTask.GetAwaiter().GetResult()
 
         if ($Process.ExitCode -ne 0) {
-            $Detail = if ([string]::IsNullOrWhiteSpace($ErrorOutput)) {
-                'No error output was returned.'
+            $ErrorMessage = if (
+                -not [string]::IsNullOrWhiteSpace($StandardError)
+            ) {
+                $StandardError.Trim()
             }
             else {
-                $ErrorOutput.Trim()
+                "Starship exited with code $($Process.ExitCode)."
             }
 
-            throw "Starship exited with code $($Process.ExitCode): $Detail"
+            throw $ErrorMessage
         }
 
-        if ([string]::IsNullOrWhiteSpace($Output)) {
-            throw 'Starship returned empty initialization output.'
+        if ([string]::IsNullOrWhiteSpace($StandardOutput)) {
+            throw 'Starship returned an empty initialization script.'
         }
 
-        return $Output
+        if (
+            $StandardOutput -notmatch
+            '(?im)^\s*function\s+(global:)?prompt\b'
+        ) {
+            throw 'Starship output does not contain a recognized prompt function.'
+        }
+
+        $Tokens = $null
+        $ParseErrors = $null
+
+        [System.Management.Automation.Language.Parser]::ParseInput(
+            $StandardOutput,
+            [ref]$Tokens,
+            [ref]$ParseErrors
+        ) | Out-Null
+
+        if ($ParseErrors.Count -gt 0) {
+            $ParseMessage = [string]::Join(
+                '; ',
+                [string[]]@(
+                    $ParseErrors | ForEach-Object { $_.Message }
+                )
+            )
+
+            throw "Starship initialization contains syntax errors: $ParseMessage"
+        }
+
+        return [scriptblock]::Create($StandardOutput)
     }
     finally {
-        if ($null -ne $Process) {
-            if (-not $Process.HasExited) {
-                try {
-                    $Process.Kill($true)
-                    $null = $Process.WaitForExit(1000)
-                }
-                catch {
-                    # Best-effort cleanup.
-                }
-            }
-
-            $Process.Dispose()
-        }
+        $Process.Dispose()
     }
 }
 
 # ---------------------------------------------------------------------------
-# Starship initialization preparation
+# Starship prompt identification
 # ---------------------------------------------------------------------------
 
-function global:__PwshConfig09_InitializeStarship {
-    # pwsh-config:09-prompt
-
+function Test-PwshConfig09StarshipPrompt {
     [CmdletBinding()]
-    [OutputType([scriptblock])]
+    param(
+        [Parameter()]
+        [System.Management.Automation.CommandInfo]$Command
+    )
+
+    if ($null -eq $Command -or $null -eq $Command.ScriptBlock) {
+        return $false
+    }
+
+    # Starship's generated prompt can be associated with a dynamic module.
+    # Do not require ModuleName to equal "starship".
+    if ($null -eq $Command.Module) {
+        return $false
+    }
+
+    $Definition = $Command.ScriptBlock.ToString()
+
+    return (
+        $Definition -match '(?i)Invoke-Starship-PreCommand' -or
+        $Definition -match '(?i)Enable-TransientPrompt' -or
+        $Definition -match '(?i)Disable-TransientPrompt'
+    )
+}
+
+# ---------------------------------------------------------------------------
+# Starship prompt installation
+# ---------------------------------------------------------------------------
+
+function Enable-PwshConfig09Starship {
+    [CmdletBinding()]
     param()
 
-    if (-not (__PwshConfig09_CanReplacePrompt)) {
-        __PwshConfig09_Diagnostic -Status 'Warning' `
-            -Message 'An existing custom prompt was preserved; Starship was not initialized.'
-        return $null
+    $StarshipCommand = Get-Command starship `
+        -CommandType Application `
+        -ErrorAction Ignore |
+        Select-Object -First 1
+
+    if ($null -eq $StarshipCommand) {
+        throw 'Starship was not found. Install it before selecting Starship mode.'
     }
 
-    $StarshipPath = __PwshConfig09_GetStarshipCommand
+    $ConfigPath = Get-PwshConfig09StarshipConfig
 
-    if (-not $StarshipPath) {
-        __PwshConfig09_Diagnostic -Status 'Skipped' `
-            -Message 'Starship was not found on PATH.'
-        return $null
+    if (-not [string]::IsNullOrWhiteSpace($ConfigPath)) {
+        [Environment]::SetEnvironmentVariable(
+            'STARSHIP_CONFIG',
+            $ConfigPath,
+            [EnvironmentVariableTarget]::Process
+        )
+
+        Write-PwshConfig09Diagnostic `
+            -Message "Using Starship configuration: $ConfigPath"
+    }
+    else {
+        Write-PwshConfig09Diagnostic `
+            -Message 'No Starship configuration file was found. Starship defaults will be used.'
     }
 
-    $ConfigPath = __PwshConfig09_GetStarshipConfigPath
+    $State = Get-Variable `
+        -Name '__PwshConfig09PromptState' `
+        -Scope Global `
+        -ValueOnly
 
-    if ([string]::IsNullOrWhiteSpace($ConfigPath)) {
-        __PwshConfig09_Diagnostic -Status 'Warning' `
-            -Message 'No valid Starship configuration path could be resolved.'
-        return $null
-    }
-
-    # Normalize a leading home-directory marker without changing the
-    # meaning of an explicitly configured absolute path.
-    if ($ConfigPath -match '^~([/\\]|$)') {
-        $ConfigPath = Join-Path $HOME $ConfigPath.Substring(2)
-    }
-
-    if ([string]::IsNullOrWhiteSpace($env:STARSHIP_CONFIG)) {
-        $env:STARSHIP_CONFIG = $ConfigPath
-    }
-
+    # Re-sourcing must not create another Starship dynamic module.
     if (
-        __PwshConfig09_GetEnv `
-            -Name 'PWSH_CONFIG_STARSHIP_COPY_TOML' `
-            -Default $true -Type Bool
+        (Test-PwshConfig09OwnedPrompt) -and
+        $State.OwnedKind -eq 'Module' -and
+        (Test-PwshConfig09StarshipPrompt -Command (
+            Get-PwshConfig09ResolvedPrompt
+        ))
     ) {
-        $RepositoryRoot = Split-Path -Parent $PSScriptRoot
-        $ProjectToml = Join-Path $RepositoryRoot 'starship/starship.toml'
+        Write-PwshConfig09Diagnostic `
+            -Message 'The managed Starship prompt is already active.'
 
-        if (
-            (Test-Path -LiteralPath $ProjectToml -PathType Leaf) -and
-            -not (Test-Path -LiteralPath $ConfigPath -PathType Leaf)
-        ) {
-            try {
-                $ConfigDirectory = Split-Path -Parent $ConfigPath
-
-                if (
-                    -not [string]::IsNullOrWhiteSpace($ConfigDirectory) -and
-                    -not (Test-Path -LiteralPath $ConfigDirectory -PathType Container)
-                ) {
-                    $null = New-Item -Path $ConfigDirectory `
-                        -ItemType Directory -Force -ErrorAction Stop
-                }
-
-                # Recheck immediately before copying. Never overwrite.
-                if (-not (Test-Path -LiteralPath $ConfigPath -PathType Leaf)) {
-                    Copy-Item -LiteralPath $ProjectToml `
-                        -Destination $ConfigPath -ErrorAction Stop
-
-                    __PwshConfig09_Diagnostic -Status 'Info' `
-                        -Message "Copied project Starship configuration to $ConfigPath."
-                }
-            }
-            catch {
-                __PwshConfig09_Diagnostic -Status 'Warning' `
-                    -Message "Unable to copy the project Starship configuration: $($_.Exception.Message)"
-            }
-        }
+        return $true
     }
 
-    $Timeout = __PwshConfig09_GetEnv `
+    # Restore a previously managed Native or Starship prompt.
+    if (Test-PwshConfig09OwnedPrompt) {
+        Restore-PwshConfig09BaselinePrompt
+    }
+
+    $Timeout = Get-PwshConfig09EnvironmentValue `
         -Name 'PWSH_CONFIG_STARSHIP_TIMEOUT_MS' `
-        -Default 2000 -Type Int
+        -Type Integer `
+        -Default 2000
 
     $Timeout = [Math]::Clamp($Timeout, 100, 5000)
 
-    try {
-        $InitScript = __PwshConfig09_InvokeStarshipInit `
-            -StarshipPath $StarshipPath `
-            -TimeoutMilliseconds $Timeout
+    $InitBlock = Invoke-PwshConfig09StarshipInitialization `
+        -Executable $StarshipCommand.Path `
+        -TimeoutMilliseconds $Timeout
+
+    $PreviousPrompt = Get-PwshConfig09ResolvedPrompt
+
+    $PreviousPromptBlock = if ($null -ne $PreviousPrompt) {
+        $PreviousPrompt.ScriptBlock
     }
-    catch {
-        __PwshConfig09_Diagnostic -Status 'Warning' `
-            -Message "Starship initialization preparation failed: $($_.Exception.Message)"
-        return $null
+    else {
+        $null
     }
 
-    if (
-        $InitScript -notmatch '(?im)^\s*function\s+(?:global:)?prompt\b'
-    ) {
-        __PwshConfig09_Diagnostic -Status 'Warning' `
-            -Message 'Starship output did not contain a prompt function definition.'
-        return $null
-    }
+    $PreviousModulePath = Get-PwshConfig09PromptModulePath `
+        -Command $PreviousPrompt
 
-    # Parse the generated script before executing it.
     try {
-        return [scriptblock]::Create($InitScript)
+        # Starship creates a dynamic module containing its prompt.
+        . $InitBlock
+
+        $InstalledPrompt = Get-PwshConfig09ResolvedPrompt
+
+        if ($null -eq $InstalledPrompt) {
+            throw 'Starship initialization did not create a discoverable prompt function.'
+        }
+
+        $PromptChanged = -not (
+            Test-PwshConfig09PromptIdentity `
+                -Command $InstalledPrompt `
+                -ScriptBlock $PreviousPromptBlock `
+                -ModulePath $PreviousModulePath
+        )
+
+        if (-not $PromptChanged) {
+            throw 'Starship initialization did not replace the existing prompt.'
+        }
+
+        if (-not (Test-PwshConfig09StarshipPrompt -Command $InstalledPrompt)) {
+            throw (
+                'The active prompt does not match the expected ' +
+                'Starship prompt implementation.'
+            )
+        }
+
+        Set-PwshConfig09OwnedPromptState `
+            -Command $InstalledPrompt `
+            -Kind Module
+
+        $State.StarshipExecutable = $StarshipCommand.Path
+        $State.StarshipConfig = $ConfigPath
+
+        Write-PwshConfig09Diagnostic `
+            -Message 'Starship prompt initialized successfully.'
+
+        return $true
     }
     catch {
-        __PwshConfig09_Diagnostic -Status 'Warning' `
-            -Message "Starship generated invalid PowerShell: $($_.Exception.Message)"
-        return $null
+        $InitializationError = $_
+
+        # Restore the previous prompt without relying on Remove-Module.
+        if ($null -ne $PreviousPromptBlock) {
+            Set-Item `
+                -Path Function:\global:prompt `
+                -Value $PreviousPromptBlock `
+                -Force
+        }
+        else {
+            Remove-Item `
+                -Path Function:\global:prompt `
+                -Force `
+                -ErrorAction Ignore
+        }
+
+        Clear-PwshConfig09OwnedPromptState
+
+        throw $InitializationError
     }
 }
 
 # ---------------------------------------------------------------------------
-# Window title
+# Native prompt installation
 # ---------------------------------------------------------------------------
 
-function global:__PwshConfig09_SetWindowTitle {
-    # pwsh-config:09-prompt
-
+function Enable-PwshConfig09NativePrompt {
     [CmdletBinding()]
     param()
 
-    $Enabled = __PwshConfig09_GetEnv `
+    $CurrentPrompt = Get-PwshConfig09ResolvedPrompt
+
+    if (Test-PwshConfig09OwnedPrompt) {
+        $State = Get-Variable `
+            -Name '__PwshConfig09PromptState' `
+            -Scope Global `
+            -ValueOnly
+
+        if ($State.OwnedKind -eq 'Global') {
+            Write-PwshConfig09Diagnostic `
+                -Message 'The managed Native prompt is already active.'
+
+            return
+        }
+
+        Restore-PwshConfig09BaselinePrompt
+
+        $CurrentPrompt = Get-PwshConfig09ResolvedPrompt
+    }
+
+    # Preserve custom and third-party prompts.
+    if (-not (Test-PwshConfig09DefaultPrompt -Command $CurrentPrompt)) {
+        Write-PwshConfig09Diagnostic `
+            -Message 'An existing custom or third-party prompt was detected. Native prompt installation was skipped.'
+
+        return
+    }
+
+    $NativePrompt = New-PwshConfig09NativePrompt
+
+    Set-Item `
+        -Path Function:\global:prompt `
+        -Value $NativePrompt `
+        -Force
+
+    $InstalledPrompt = Get-PwshConfig09ResolvedPrompt
+
+    if ($null -eq $InstalledPrompt) {
+        throw 'Unable to install the Native prompt.'
+    }
+
+    if ($InstalledPrompt.ScriptBlock.ToString() -cne $NativePrompt.ToString()) {
+        throw 'The Native prompt was installed but is not the active prompt.'
+    }
+
+    Set-PwshConfig09OwnedPromptState `
+        -Command $InstalledPrompt `
+        -Kind Global
+
+    Write-PwshConfig09Diagnostic `
+        -Message 'Native prompt initialized.'
+}
+
+# ---------------------------------------------------------------------------
+# Terminal window title
+# ---------------------------------------------------------------------------
+
+function Set-PwshConfig09WindowTitle {
+    [CmdletBinding()]
+    param()
+
+    $Enabled = Get-PwshConfig09EnvironmentValue `
         -Name 'PWSH_CONFIG_WINDOW_TITLE' `
-        -Default $true -Type Bool
+        -Type Boolean `
+        -Default $true
 
     if (-not $Enabled) {
         return
     }
 
     try {
-        $AdminSuffix = if (__PwshConfig09_TestAdmin) {
-            ' [ADMIN]'
-        }
-        else {
-            ''
+        $IsAdmin = Test-PwshConfig09Administrator
+
+        $Title = "PowerShell $($PSVersionTable.PSVersion)"
+
+        if ($IsAdmin) {
+            $Title += ' [ADMIN]'
         }
 
-        $Host.UI.RawUI.WindowTitle = (
-            "PowerShell $($PSVersionTable.PSVersion)$AdminSuffix"
-        )
+        if ($null -ne $Host.UI.RawUI) {
+            $Host.UI.RawUI.WindowTitle = $Title
+        }
     }
     catch {
-        __PwshConfig09_Diagnostic -Status 'Info' `
-            -Message "Unable to set the console window title: $($_.Exception.Message)"
+        Write-PwshConfig09Diagnostic `
+            -Message "Unable to update the terminal window title: $($_.Exception.Message)" `
+            -Level Warning
     }
 }
 
@@ -940,129 +1508,61 @@ function global:__PwshConfig09_SetWindowTitle {
 # Prompt mode selection
 # ---------------------------------------------------------------------------
 
-$PromptMode = __PwshConfig09_GetEnv `
-    -Name 'PWSH_CONFIG_PROMPT' -Default 'Native'
+$PwshConfig09Mode = Get-PwshConfig09EnvironmentValue `
+    -Name 'PWSH_CONFIG_PROMPT' `
+    -Default 'Native'
 
-$PromptMode = $PromptMode.Trim()
+$PwshConfig09Strict = Get-PwshConfig09EnvironmentValue `
+    -Name 'PWSH_CONFIG_PROMPT_STRICT' `
+    -Type Boolean `
+    -Default $false
 
-switch -Regex ($PromptMode) {
-    '^(?i:Native)$' {
-        if (__PwshConfig09_InstallNativePrompt) {
-            __PwshConfig09_Diagnostic -Status 'Loaded' `
-                -Message 'Native prompt active.'
-        }
-
-        break
+switch ($PwshConfig09Mode.Trim().ToLowerInvariant()) {
+    'native' {
+        Enable-PwshConfig09NativePrompt
     }
 
-    '^(?i:Starship)$' {
-        if (__PwshConfig09_IsOwnedStarshipPrompt) {
-            __PwshConfig09_Diagnostic -Status 'Loaded' `
-                -Message 'Starship prompt is already active.'
-            break
+    'starship' {
+        try {
+            Enable-PwshConfig09Starship
         }
+        catch {
+            $StarshipError = $_.Exception.Message
 
-        $PwshConfig09InitBlock = __PwshConfig09_InitializeStarship
+            Write-PwshConfig09Diagnostic `
+                -Message "Starship initialization failed: $StarshipError" `
+                -Level Warning
 
-        if ($null -ne $PwshConfig09InitBlock) {
-            $PwshConfig09PreviousPrompt = Get-Command -Name 'prompt' `
-                -CommandType Function -ErrorAction SilentlyContinue
-
-            $PwshConfig09PreviousScriptBlock = if (
-                $null -ne $PwshConfig09PreviousPrompt
-            ) {
-                $PwshConfig09PreviousPrompt.ScriptBlock
-            }
-            else {
-                $null
+            if ($PwshConfig09Strict) {
+                throw "Starship prompt initialization failed: $StarshipError"
             }
 
-            $PwshConfig09StarshipLoaded = $false
-
-            try {
-                # IMPORTANT:
-                # Dot-source at profile scope, not inside a helper function.
-                # Starship's functions and script state must persist after
-                # this profile script finishes executing.
-                $null = . $PwshConfig09InitBlock
-
-                $PwshConfig09CurrentPrompt = Get-Command -Name 'prompt' `
-                    -CommandType Function -ErrorAction SilentlyContinue
-
-                if (
-                    $null -ne $PwshConfig09CurrentPrompt -and
-                    (
-                        $null -eq $PwshConfig09PreviousScriptBlock -or
-                        $PwshConfig09PreviousScriptBlock.ToString() -ne
-                            $PwshConfig09CurrentPrompt.ScriptBlock.ToString()
-                    )
-                ) {
-                    $PwshConfig09StarshipLoaded = $true
-                }
-                else {
-                    throw 'Starship initialization did not replace the prompt function.'
-                }
-            }
-            catch {
-                # Restore the previous prompt if initialization failed.
-                if ($null -ne $PwshConfig09PreviousScriptBlock) {
-                    Set-Item -Path 'Function:\global:prompt' `
-                        -Value $PwshConfig09PreviousScriptBlock -Force
-                }
-                else {
-                    Remove-Item -Path 'Function:\global:prompt' `
-                        -ErrorAction SilentlyContinue
-                }
-
-                __PwshConfig09_Diagnostic -Status 'Warning' `
-                    -Message "Starship initialization failed: $($_.Exception.Message)"
-            }
-
-            if ($PwshConfig09StarshipLoaded) {
-                $script:PwshConfig09StarshipPrompt = (
-                    Get-Command -Name 'prompt' -CommandType Function
-                ).ScriptBlock
-
-                __PwshConfig09_Diagnostic -Status 'Loaded' `
-                    -Message "Starship prompt initialized. Configuration: $env:STARSHIP_CONFIG"
-            }
+            Enable-PwshConfig09NativePrompt
         }
-
-        if (-not $PwshConfig09StarshipLoaded) {
-            $Strict = __PwshConfig09_GetEnv `
-                -Name 'PWSH_CONFIG_PROMPT_STRICT' `
-                -Default $false -Type Bool
-
-            if ($Strict) {
-                throw 'Starship initialization failed and PWSH_CONFIG_PROMPT_STRICT is enabled.'
-            }
-
-            if (__PwshConfig09_InstallNativePrompt) {
-                __PwshConfig09_Diagnostic -Status 'Warning' `
-                    -Message 'Starship failed; native prompt installed.'
-            }
-        }
-
-        break
     }
 
-    '^(?i:Custom)$' {
-        __PwshConfig09_Diagnostic -Status 'Info' `
-            -Message 'Custom prompt mode; the existing prompt was left unchanged.'
-        break
+    'custom' {
+        Restore-PwshConfig09BaselinePrompt
+
+        Write-PwshConfig09Diagnostic `
+            -Message 'Custom prompt mode selected. The existing prompt is preserved.'
     }
 
     default {
-        __PwshConfig09_Diagnostic -Status 'Warning' `
-            -Message "Unknown PWSH_CONFIG_PROMPT value '$PromptMode'."
+        Write-PwshConfig09Diagnostic `
+            -Message "Unknown prompt mode '$PwshConfig09Mode'. Using the native prompt." `
+            -Level Warning
 
-        if (__PwshConfig09_InstallNativePrompt) {
-            __PwshConfig09_Diagnostic -Status 'Loaded' `
-                -Message 'Native prompt installed as the fallback mode.'
-        }
-
-        break
+        Enable-PwshConfig09NativePrompt
     }
 }
 
-__PwshConfig09_SetWindowTitle
+# ---------------------------------------------------------------------------
+# Window title initialization
+# ---------------------------------------------------------------------------
+
+Set-PwshConfig09WindowTitle
+
+# ---------------------------------------------------------------------------
+# End of module
+# ---------------------------------------------------------------------------

@@ -5,7 +5,7 @@
     Defines Linux-specific PowerShell profile functions.
 
 .DESCRIPTION
-    Provides Linux system information, desktop trash operations,
+    Provides Linux system information, Trash operations,
     DNS cache management, and elevated PowerShell access.
 
     This extension is loaded only on Linux, after the shared
@@ -15,7 +15,7 @@
       - Register no functions on non-Linux hosts.
       - Keep diagnostic functions pipeline-friendly.
       - Support -WhatIf and -Confirm for destructive operations.
-      - Prefer gio for desktop trash integration, with trash-put fallback.
+      - Prefer gio for desktop Trash integration, with trash-put fallback.
       - Prefer resolvectl for systemd-resolved cache management.
       - Capture native process exit codes immediately.
       - Avoid modifying persistent user or machine configuration.
@@ -98,19 +98,19 @@ function __PwshConfigLinux_InvokeNative {
 function Remove-ToTrash {
     <#
     .SYNOPSIS
-        Moves files and directories to the user's trash.
+        Moves files and directories to the user's Trash.
 
     .DESCRIPTION
         Uses gio trash when available, falling back to trash-put.
 
-        Items are moved to the desktop trash rather than permanently
+        Items are moved to the desktop Trash rather than permanently
         deleted. Supports pipeline input, -WhatIf, and -Confirm.
 
         Individual failures are reported without stopping the
         remaining pipeline items.
 
     .PARAMETER Path
-        One or more filesystem paths to move to the trash.
+        One or more filesystem paths to move to the Trash.
         Accepts pipeline input by value and through the FullName property.
 
     .EXAMPLE
@@ -148,13 +148,13 @@ function Remove-ToTrash {
 
         if ($null -eq $trashCommand) {
             throw (
-                'No supported trash utility was found. ' +
+                'No supported Trash utility was found. ' +
                 'Install gio or trash-cli.'
             )
         }
 
         $processedPaths = [System.Collections.Generic.HashSet[string]]::new(
-            [StringComparer]::Ordinal
+            [System.StringComparer]::Ordinal
         )
     }
 
@@ -285,7 +285,10 @@ function Get-Uptime {
 
         $uptimeFields = $uptimeText.Trim() -split '\s+'
 
-        if ($uptimeFields.Count -lt 1 -or [string]::IsNullOrWhiteSpace($uptimeFields[0])) {
+        if (
+            $uptimeFields.Count -lt 1 -or
+            [string]::IsNullOrWhiteSpace($uptimeFields[0])
+        ) {
             throw 'The /proc/uptime file contains no uptime value.'
         }
 
@@ -395,35 +398,25 @@ function Get-SystemInfo {
             throw 'The uname executable was not found.'
         }
 
+        # Route all uname calls through the shared native-command helper.
+        # This consistently captures and validates each process exit code.
         $kernelName = @(
-            & $uname.Source -s 2>$null
+            __PwshConfigLinux_InvokeNative `
+                -FilePath $uname.Source `
+                -ArgumentList @('-s')
         ) -join ''
-
-        $exitCode = $LASTEXITCODE
-
-        if ($null -eq $exitCode -or $exitCode -ne 0) {
-            throw 'uname could not retrieve the kernel name.'
-        }
 
         $kernelRelease = @(
-            & $uname.Source -r 2>$null
+            __PwshConfigLinux_InvokeNative `
+                -FilePath $uname.Source `
+                -ArgumentList @('-r')
         ) -join ''
-
-        $exitCode = $LASTEXITCODE
-
-        if ($null -eq $exitCode -or $exitCode -ne 0) {
-            throw 'uname could not retrieve the kernel release.'
-        }
 
         $machine = @(
-            & $uname.Source -m 2>$null
+            __PwshConfigLinux_InvokeNative `
+                -FilePath $uname.Source `
+                -ArgumentList @('-m')
         ) -join ''
-
-        $exitCode = $LASTEXITCODE
-
-        if ($null -eq $exitCode -or $exitCode -ne 0) {
-            throw 'uname could not retrieve the machine architecture.'
-        }
 
         [PSCustomObject]@{
             ComputerName   = [Environment]::MachineName

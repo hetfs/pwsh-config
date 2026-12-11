@@ -9,12 +9,13 @@ Deploys the managed runtime to the current-host profile directory.
 Installs a stable loader and tracks managed files with a SHA-256 manifest.
 
 Modified or untracked managed destinations are never overwritten.
-Existing loader customizations appended after the stable loader are preserved.
+Existing loader customizations appended after a recognized stable loader
+are preserved.
 
 Deployment is staged, backed up, verified, and rolled back on commit failure.
 An exclusive lock prevents concurrent installer instances.
 
-Run this script explicitly. Profile startup never installs or updates files.
+Profile startup never installs or updates files.
 
 .NOTES
 Project: https://github.com/hetfs/pwsh-config
@@ -72,10 +73,13 @@ $RuntimeDirectory = Join-Path $ProfileDirectory 'pwsh-config'
 $ManifestPath = Join-Path $RuntimeDirectory '.pwsh-config-manifest.json'
 $LockPath = Join-Path $ProfileDirectory '.pwsh-config-install.lock'
 
+$LoaderTemplatePath = Join-Path `
+    -Path $ProjectRoot `
+    -ChildPath 'scripts/shared/pwsh-config-loader.ps1'
+
 $ManifestProject = 'hetfs/pwsh-config'
 $ManifestVersion = 1
 
-# Keep this inventory synchronized with the repository.
 $ManagedRelativePaths = @(
     'Microsoft.PowerShell_profile.ps1'
     'profile/00-core.ps1'
@@ -130,7 +134,6 @@ function Get-PathEntry {
         return $Item
     }
 
-    # Check for dangling file symbolic links.
     try {
         $FileInfo = [System.IO.FileInfo]::new($Path)
 
@@ -139,10 +142,9 @@ function Get-PathEntry {
         }
     }
     catch {
-        # Continue with the directory metadata check.
+        # Continue with directory metadata.
     }
 
-    # Check for dangling directory symbolic links.
     try {
         $DirectoryInfo = [System.IO.DirectoryInfo]::new($Path)
 
@@ -151,7 +153,7 @@ function Get-PathEntry {
         }
     }
     catch {
-        # The entry is treated as absent when metadata is unavailable.
+        # Treat unavailable metadata as absent.
     }
 
     return $null
@@ -390,53 +392,165 @@ function ConvertTo-LoaderComparableText {
     return ($Text -replace "\`r\`n?", "\`n").TrimEnd([char]10)
 }
 
-function Get-StableLoaderContent {
+function Get-LegacyStableLoaderContent {
     [CmdletBinding()]
     param()
 
-    return @'
+    $Lines = @(
+        '#Requires -Version 7.0'
+        ''
+        '# Managed by hetfs/pwsh-config.'
+        '# https://github.com/hetfs/pwsh-config'
+        ''
+        '$ProfileRuntimeRoot = Join-Path -Path $PSScriptRoot -ChildPath ''pwsh-config'''
+        '$ProfileEntryPoint = Join-Path -Path $ProfileRuntimeRoot -ChildPath ''Microsoft.PowerShell_profile.ps1'''
+        ''
+        'if (-not (Test-Path -LiteralPath $ProfileEntryPoint -PathType Leaf)) {'
+        '    Write-Warning "Installed PowerShell profile runtime not found: $ProfileEntryPoint"'
+        '    return'
+        '}'
+        ''
+        '. $ProfileEntryPoint'
+    )
 
-#Requires -Version 7.0
-
-# Managed by hetfs/pwsh-config.
-# https://github.com/hetfs/pwsh-config
-
-$ProfileRuntimeRoot = Join-Path -Path $PSScriptRoot -ChildPath 'pwsh-config'
-$ProfileEntryPoint = Join-Path -Path $ProfileRuntimeRoot -ChildPath 'Microsoft.PowerShell_profile.ps1'
-
-if (-not (Test-Path -LiteralPath $ProfileEntryPoint -PathType Leaf)) {
-    Write-Warning "Installed PowerShell profile runtime not found: $ProfileEntryPoint"
-    return
+    return ($Lines -join "`n")
 }
 
-. $ProfileEntryPoint
-'@
-}
-
-function Test-ProfileHasStableLoaderPrefix {
+function Get-ProfileLoaderMatch {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
+        [AllowEmptyString()]
         [string]$Content,
+
+        [Parameter(Mandatory)]
+        [string]$StableLoader,
+
+        [switch]$AllowLeadingLineFeed
+    )
+
+    # Normalize line endings, but do not generally trim leading whitespace.
+    $NormalizedContent = $Content -replace "\`r\`n?", "\`n"
+    $NormalizedLoader = ConvertTo-LoaderComparableText $StableLoader
+
+    # The known deployed legacy profile has exactly one leading LF.
+    # Permit that byte only when explicitly checking the legacy loader.
+    if ($AllowLeadingLineFeed) {
+        if ($NormalizedContent.StartsWith(
+            "`n",
+            [System.StringComparison]::Ordinal
+        )) {
+            $NormalizedContent = $NormalizedContent.Substring(1)
+        }
+    }
+
+    # Exact managed loader match.
+    if ([string]::Equals(
+        (ConvertTo-LoaderComparableText $NormalizedContent),
+        $NormalizedLoader,
+        [System.StringComparison]::Ordinal
+    )) {
+        return [pscustomobject]@{
+            IsMatch = $true
+            HasTail = $false
+            Tail    = ''
+        }
+    }
+
+    # Managed loader followed by appended user content.
+    $LoaderPrefix = $NormalizedLoader + "`n"
+
+    if ($NormalizedContent.StartsWith(
+        $LoaderPrefix,
+        [System.StringComparison]::Ordinal
+    )) {
+        $Tail = $NormalizedContent.Substring($LoaderPrefix.Length)
+
+        return [pscustomobject]@{
+            IsMatch = $true
+            HasTail = -not [string]::IsNullOrEmpty($Tail)
+            Tail    = $Tail
+        }
+    }
+
+    return [pscustomobject]@{
+        IsMatch = $false
+        HasTail = $false
+        Tail    = ''
+    }
+}
+
+function Get-ProfileInspection {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Path,
+
+        [Parameter(Mandatory)]
+        [string]$Boundary,
 
         [Parameter(Mandatory)]
         [string]$StableLoader
     )
 
-    $NormalizedContent = ConvertTo-LoaderComparableText $Content
-    $NormalizedLoader = ConvertTo-LoaderComparableText $StableLoader
+    $Snapshot = Get-FileSnapshot -Path $Path -Boundary $Boundary
 
-    if ([string]::Equals(
-        $NormalizedContent,
-        $NormalizedLoader,
-        [System.StringComparison]::Ordinal
-    )) {
-        return $true
+    if (-not $Snapshot.Exists) {
+        return [pscustomobject]@{
+            Snapshot               = $Snapshot
+            Exists                 = $false
+            PreserveExistingLoader = $false
+            ReplaceLegacyLoader    = $false
+            LoaderIsExact          = $false
+            ContentToInstall       = $StableLoader
+        }
     }
 
-    return $NormalizedContent.StartsWith(
-        $NormalizedLoader + "`n",
-        [System.StringComparison]::Ordinal
+    $Content = [System.IO.File]::ReadAllText($Path)
+
+    # First recognize the canonical loader without allowing a leading LF.
+    $CanonicalMatch = Get-ProfileLoaderMatch `
+        -Content $Content `
+        -StableLoader $StableLoader
+
+    if ($CanonicalMatch.IsMatch) {
+        return [pscustomobject]@{
+            Snapshot               = $Snapshot
+            Exists                 = $true
+            PreserveExistingLoader = $CanonicalMatch.HasTail
+            ReplaceLegacyLoader    = $false
+            LoaderIsExact          = $true
+            ContentToInstall       = $StableLoader
+        }
+    }
+
+    # Recognize only the exact known legacy loader, allowing its one
+    # confirmed leading LF.
+    $LegacyMatch = Get-ProfileLoaderMatch `
+        -Content $Content `
+        -StableLoader (Get-LegacyStableLoaderContent) `
+        -AllowLeadingLineFeed
+
+    if ($LegacyMatch.IsMatch) {
+        $ContentToInstall = ConvertTo-LoaderComparableText $StableLoader
+
+        if ($LegacyMatch.HasTail) {
+            $ContentToInstall += "`n" + $LegacyMatch.Tail
+        }
+
+        return [pscustomobject]@{
+            Snapshot               = $Snapshot
+            Exists                 = $true
+            PreserveExistingLoader = $false
+            ReplaceLegacyLoader    = $true
+            LoaderIsExact          = $false
+            ContentToInstall       = $ContentToInstall
+        }
+    }
+
+    throw (
+        "Existing current-host profile is not a recognized canonical or legacy loader. " +
+        "Refusing to replace it: $Path"
     )
 }
 
@@ -651,10 +765,6 @@ function Remove-VerifiedOldBackups {
         [int]$RetentionCount
     )
 
-    if ($RetentionCount -eq 0) {
-        return
-    }
-
     $Backups = @(
         Get-ChildItem -LiteralPath $ParentPath -Directory -Force |
             Where-Object {
@@ -670,11 +780,13 @@ function Remove-VerifiedOldBackups {
             Sort-Object Name -Descending
     )
 
-    if ($Backups.Count -le $RetentionCount) {
-        return
-    }
+    # RetentionCount is the number of previous verified backups to keep.
+    # Zero means remove all eligible previous verified backups.
+    $BackupsToRemove = @(
+        $Backups | Select-Object -Skip $RetentionCount
+    )
 
-    foreach ($Backup in ($Backups | Select-Object -Skip $RetentionCount)) {
+    foreach ($Backup in $BackupsToRemove) {
         try {
             Test-NoReparsePointInPath -Path $Backup.FullName -Boundary $ParentPath
 
@@ -699,7 +811,59 @@ function Remove-VerifiedOldBackups {
 }
 
 # ---------------------------------------------------------------------------
-# Validate source files and PowerShell syntax
+# Validate canonical loader
+# ---------------------------------------------------------------------------
+
+Test-NoReparsePointInPath `
+    -Path $LoaderTemplatePath `
+    -Boundary $ProjectRoot
+
+if (-not (Test-Path -LiteralPath $LoaderTemplatePath -PathType Leaf)) {
+    throw "Canonical profile loader template not found: $LoaderTemplatePath"
+}
+
+$LoaderTemplateItem = Get-Item -LiteralPath $LoaderTemplatePath -Force
+
+if (
+    $LoaderTemplateItem.PSIsContainer -or
+    ($LoaderTemplateItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint)
+) {
+    throw "Canonical profile loader is not a regular file: $LoaderTemplatePath"
+}
+
+$LoaderContent = [System.IO.File]::ReadAllText($LoaderTemplatePath)
+
+if ([string]::IsNullOrWhiteSpace($LoaderContent)) {
+    throw "Canonical profile loader template is empty: $LoaderTemplatePath"
+}
+
+$LoaderTemplateHash = Get-FileSha256 -Path $LoaderTemplatePath
+
+$LoaderTokens = $null
+$LoaderErrors = $null
+
+[System.Management.Automation.Language.Parser]::ParseInput(
+    $LoaderContent,
+    [ref]$LoaderTokens,
+    [ref]$LoaderErrors
+) | Out-Null
+
+if ($LoaderErrors.Count -gt 0) {
+    $Details = $LoaderErrors | ForEach-Object {
+        '{0} (line {1}, column {2})' -f
+        $_.Message,
+        $_.Extent.StartLineNumber,
+        $_.Extent.StartColumnNumber
+    }
+
+    throw (
+        "The canonical profile loader contains syntax errors:`n{0}" -f
+        ($Details -join "`n")
+    )
+}
+
+# ---------------------------------------------------------------------------
+# Validate managed source files and PowerShell syntax
 # ---------------------------------------------------------------------------
 
 $SourceHashes = @{}
@@ -747,28 +911,6 @@ foreach ($RelativePath in $ManagedRelativePaths) {
     }
 
     $SourceHashes[$RelativePath] = Get-FileSha256 -Path $SourceFile
-}
-
-$LoaderContent = Get-StableLoaderContent
-
-$LoaderTokens = $null
-$LoaderErrors = $null
-
-[System.Management.Automation.Language.Parser]::ParseInput(
-    $LoaderContent,
-    [ref]$LoaderTokens,
-    [ref]$LoaderErrors
-) | Out-Null
-
-if ($LoaderErrors.Count -gt 0) {
-    $Details = $LoaderErrors | ForEach-Object {
-        '{0} (line {1}, column {2})' -f
-        $_.Message,
-        $_.Extent.StartLineNumber,
-        $_.Extent.StartColumnNumber
-    }
-
-    throw "The generated stable profile loader contains syntax errors:`n$($Details -join "`n")"
 }
 
 # ---------------------------------------------------------------------------
@@ -873,49 +1015,27 @@ if ($ManifestExists) {
 # Inspect current-host loader
 # ---------------------------------------------------------------------------
 
-$ProfileEntry = Get-PathEntry -Path $ProfilePath
-$ProfileExists = $null -ne $ProfileEntry
-$PreserveExistingLoader = $false
-$LoaderIsExact = $false
+$ProfileInspection = Get-ProfileInspection `
+    -Path $ProfilePath `
+    -Boundary $ProfileDirectory `
+    -StableLoader $LoaderContent
 
-if ($ProfileExists) {
-    Test-NoReparsePointInPath -Path $ProfilePath -Boundary $ProfileDirectory
+$ProfileExists = $ProfileInspection.Exists
+$PreserveExistingLoader = $ProfileInspection.PreserveExistingLoader
+$ReplaceLegacyLoader = $ProfileInspection.ReplaceLegacyLoader
+$LoaderIsExact = $ProfileInspection.LoaderIsExact
+$ProfileContentToInstall = $ProfileInspection.ContentToInstall
 
-    if (
-        $ProfileEntry.PSIsContainer -or
-        ($ProfileEntry.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -or
-        -not (Test-Path -LiteralPath $ProfilePath -PathType Leaf)
-    ) {
-        throw "The current-host profile path is not a regular file: $ProfilePath"
-    }
+if ($PreserveExistingLoader) {
+    Write-Host (
+        'Recognized canonical loader with appended user customizations; preserving profile.'
+    ) -ForegroundColor Cyan
+}
 
-    $ExistingProfileContent = Get-Content -LiteralPath $ProfilePath -Raw
-
-    if ([string]::Equals(
-        (ConvertTo-LoaderComparableText $ExistingProfileContent),
-        (ConvertTo-LoaderComparableText $LoaderContent),
-        [System.StringComparison]::Ordinal
-    )) {
-        $LoaderIsExact = $true
-    }
-    elseif (
-        Test-ProfileHasStableLoaderPrefix `
-            -Content $ExistingProfileContent `
-            -StableLoader $LoaderContent
-    ) {
-        $LoaderIsExact = $true
-        $PreserveExistingLoader = $true
-
-        Write-Host (
-            'Recognized stable loader with appended user customizations; preserving profile.'
-        ) -ForegroundColor Cyan
-    }
-    else {
-        throw (
-            "Existing current-host profile is not the recognized stable loader. " +
-            "Refusing to replace it: $ProfilePath"
-        )
-    }
+if ($ReplaceLegacyLoader) {
+    Write-Host (
+        'Recognized legacy managed loader; it will be migrated to the canonical loader.'
+    ) -ForegroundColor Cyan
 }
 
 # ---------------------------------------------------------------------------
@@ -939,11 +1059,15 @@ if ($RuntimeMatchesSource) {
         }
     }
 
-    if ($RuntimeMatchesSource -and $OldManifestFiles.Count -ne $ManagedRelativePaths.Count) {
+    if (
+        $RuntimeMatchesSource -and
+        $OldManifestFiles.Count -ne $ManagedRelativePaths.Count
+    ) {
         $RuntimeMatchesSource = $false
     }
 }
 
+# A legacy loader must be migrated even if the runtime files are current.
 if ($LoaderIsExact -and $RuntimeMatchesSource) {
     Write-Host 'The PowerShell profile runtime is already up to date.' -ForegroundColor Green
     Write-Host "Loader:  $ProfilePath"
@@ -1042,6 +1166,35 @@ try {
         )
     ) {
         throw "Profile path changed before deployment: $ProfilePath"
+    }
+
+    # Ensure the inspected profile has not changed since classification.
+    if (-not (Test-SnapshotUnchanged `
+        -Path $ProfilePath `
+        -Snapshot $ProfileInspection.Snapshot `
+        -Boundary $ProfileDirectory)) {
+        throw (
+            "The current-host profile changed after inspection. " +
+            "No deployment was performed. Run the installer again: $ProfilePath"
+        )
+    }
+
+    # Revalidate the loader classification after acquiring the lock.
+    $LockedProfileInspection = Get-ProfileInspection `
+        -Path $ProfilePath `
+        -Boundary $ProfileDirectory `
+        -StableLoader $LoaderContent
+
+    if (
+        $LockedProfileInspection.PreserveExistingLoader -ne $PreserveExistingLoader -or
+        $LockedProfileInspection.ReplaceLegacyLoader -ne $ReplaceLegacyLoader -or
+        -not [string]::Equals(
+            $LockedProfileInspection.ContentToInstall,
+            $ProfileContentToInstall,
+            [System.StringComparison]::Ordinal
+        )
+    ) {
+        throw "The current-host profile classification changed before deployment: $ProfilePath"
     }
 
     # -----------------------------------------------------------------------
@@ -1250,10 +1403,17 @@ FileCount: $($BackupMap.Count)
                 $SourceFile = Join-Path $ProjectRoot $RelativePath
                 $StagedFile = Join-Path $StagingDirectory $RelativePath
 
-                if ((Get-FileSha256 -Path $SourceFile) -ne
-                    (Get-FileSha256 -Path $StagedFile)) {
+                if (
+                    (Get-FileSha256 -Path $SourceFile) -ne
+                    (Get-FileSha256 -Path $StagedFile)
+                ) {
                     throw "Source changed immediately before commit: $RelativePath"
                 }
+            }
+
+            # Verify the canonical loader template has not changed.
+            if ((Get-FileSha256 -Path $LoaderTemplatePath) -ne $LoaderTemplateHash) {
+                throw "Canonical loader template changed during installation: $LoaderTemplatePath"
             }
 
             # Commit managed runtime files.
@@ -1277,28 +1437,30 @@ FileCount: $($BackupMap.Count)
                 -DestinationPath $ManifestPath `
                 -Boundary $ProfileDirectory
 
-            # Install the stable loader last.
+            # Install the canonical loader last.
             if (-not $PreserveExistingLoader) {
                 $CommitRecords.Add($ProfilePath)
 
                 Write-AtomicTextFile `
                     -Path $ProfilePath `
-                    -Content $LoaderContent `
+                    -Content $ProfileContentToInstall `
                     -Boundary $ProfileDirectory
             }
 
-            # Verify loader and preserved customization tail.
-            $InstalledLoader = Get-Content -LiteralPath $ProfilePath -Raw
+            # Verify the installed loader.
+            $InstalledLoader = [System.IO.File]::ReadAllText($ProfilePath)
 
             if ($PreserveExistingLoader) {
-                $LoaderVerified = Test-ProfileHasStableLoaderPrefix `
+                $InstalledLoaderMatch = Get-ProfileLoaderMatch `
                     -Content $InstalledLoader `
                     -StableLoader $LoaderContent
+
+                $LoaderVerified = $InstalledLoaderMatch.IsMatch
             }
             else {
                 $LoaderVerified = [string]::Equals(
                     (ConvertTo-LoaderComparableText $InstalledLoader),
-                    (ConvertTo-LoaderComparableText $LoaderContent),
+                    (ConvertTo-LoaderComparableText $ProfileContentToInstall),
                     [System.StringComparison]::Ordinal
                 )
             }
@@ -1449,7 +1611,11 @@ FileCount: $($BackupMap.Count)
     Write-Host "Runtime: $RuntimeDirectory"
 
     if ($PreserveExistingLoader) {
-        Write-Host 'Profile: stable loader and appended customizations preserved.' -ForegroundColor Cyan
+        Write-Host 'Profile: canonical loader and appended customizations preserved.' -ForegroundColor Cyan
+    }
+
+    if ($ReplaceLegacyLoader) {
+        Write-Host 'Profile: legacy loader migrated to the canonical template.' -ForegroundColor Cyan
     }
 
     if ($BackupDirectory) {

@@ -1,117 +1,190 @@
-Yazi CLI and Package Management
+# Yazi CLI and Package Management
 
-1. Overview
+## 1. Overview
 
-Yazi provides a command-line utility named "ya". It supports package management, plugin and flavor installation, and other Yazi operations.
+Yazi provides a command-line utility named `ya`. It supports package management, plugin and flavor installation, and Data Distribution Service (DDS) operations.
 
-The "ya pkg" command manages remote plugins and flavors for the active Yazi configuration.
+The `ya pkg` subcommand manages remote plugins and flavors for the active Yazi configuration.
 
-In "pwsh-config", Yazi package management is used alongside PowerShell installation scripts that install additional local plugins.
+In `pwsh-config`, Yazi package management works alongside PowerShell installation scripts that manage additional local plugins. These are separate installation mechanisms and must be maintained independently.
 
-These are separate installation mechanisms and should be maintained separately.
+This guide covers:
 
-Requirements:
+- Yazi CLI requirements and version compatibility.
+- Configuration directory selection.
+- Remote plugin and flavor management.
+- The `package.toml` manifest.
+- Repository-managed local plugins.
+- PowerShell installation workflows.
+- Restoration, troubleshooting, and maintenance.
 
-- Yazi and its "ya" CLI.
-- Matching versions of the "yazi" and "ya" executables.
-- PowerShell 7 or later for the repository's installation scripts.
-- Git for package installation workflows that retrieve GitHub repositories.
-- Network access to the relevant package sources.
+### Requirements
 
-See the official "Yazi installation guide" (https://yazi-rs.github.io/docs/installation/) for installation requirements.
+| Requirement | Purpose |
+|---|---|
+| Yazi (`yazi`) | Terminal file manager |
+| Yazi CLI (`ya`) | Package and DDS operations |
+| Matching versions | `yazi` and `ya` must have exactly matching versions |
+| Git | Required by workflows that retrieve packages from GitHub |
+| Network access | Required to retrieve remote packages |
+| PowerShell 7+ | Required for the repository's PowerShell installation scripts |
 
-2. Configuration directory
+Yazi itself does not require PowerShell. PowerShell 7 or later is required only for the repository's installation workflows.
 
-Yazi resolves its configuration directory through "YAZI_CONFIG_HOME".
+See the official [Yazi installation guide](https://yazi-rs.github.io/docs/installation/) for platform-specific installation requirements and optional dependencies.
+
+## 2. Configuration directory
+
+Yazi selects its configuration directory through the `YAZI_CONFIG_HOME` environment variable.
 
 The repository uses an alternate configuration directory:
 
+```text
 %USERPROFILE%\.config\yazi-alt
+```
 
-Set the environment variable before running package commands:
+This keeps the repository's alternate configuration separate from Yazi's default configuration directory.
 
+### 2.1 Set the active configuration directory
+
+Set `YAZI_CONFIG_HOME` before running package commands:
+
+```powershell
 $env:YAZI_CONFIG_HOME = Join-Path $HOME '.config\yazi-alt'
+```
+
+This assignment affects the current PowerShell process and child processes.
 
 To persist the setting for the current Windows user:
 
+```powershell
 [Environment]::SetEnvironmentVariable(
     'YAZI_CONFIG_HOME',
     (Join-Path $HOME '.config\yazi-alt'),
     [EnvironmentVariableTarget]::User
 )
+```
 
-The process-level assignment takes effect immediately. The user-level assignment applies to newly started processes.
+The user-level setting applies to newly started processes. Existing processes retain their current environment values.
 
-Check the active value:
+### 2.2 Verify the active directory
 
+Inspect the current value:
+
+```powershell
 $env:YAZI_CONFIG_HOME
+```
 
-The package manager operates on the configuration directory selected by this variable. Confirm the value before adding, deleting, installing, or upgrading packages.
+Check the resolved path:
 
-3. Package management
+```powershell
+if ([string]::IsNullOrWhiteSpace($env:YAZI_CONFIG_HOME)) {
+    Write-Warning 'YAZI_CONFIG_HOME is not set.'
+}
+else {
+    [PSCustomObject]@{
+        ConfigHome = $env:YAZI_CONFIG_HOME
+        Exists     = Test-Path -LiteralPath $env:YAZI_CONFIG_HOME
+        Package    = Test-Path -LiteralPath (
+            Join-Path $env:YAZI_CONFIG_HOME 'package.toml'
+        )
+    } | Format-List
+}
+```
 
-Yazi uses "ya pkg" to manage remote plugins and flavors.
+**Important:** Package commands operate on the configuration selected by Yazi. Verify `YAZI_CONFIG_HOME` before adding, deleting, installing, or upgrading packages. An incorrect value can cause operations to affect a different configuration than intended.
 
-3.1 Add a package
+## 3. Remote package management
 
-Install a package hosted in its own repository:
+Yazi uses `ya pkg` to manage remote plugins and flavors.
 
+The package manager retrieves remote packages, installs them into the active configuration, and records package information in `package.toml`.
+
+### 3.1 Add a package
+
+Install a package hosted in its own GitHub repository:
+
+```powershell
 ya pkg add owner/my-plugin
+```
 
 Install a package from a subdirectory of the Yazi plugins repository:
 
+```powershell
 ya pkg add yazi-rs/plugins:git
+```
 
-The colon identifies a package subdirectory within the repository.
+The colon identifies the package subdirectory within the repository.
 
-You can add multiple packages in one command:
+Multiple packages can be added in one command:
 
+```powershell
 ya pkg add owner/my-plugin yazi-rs/plugins:git
+```
 
-3.2 Install declared packages
+Adding a package updates the package manifest with its resolved revision and integrity information.
 
-Restore packages declared in the active configuration's "package.toml":
+### 3.2 Install declared packages
 
+Restore packages declared in the active configuration's `package.toml`:
+
+```powershell
 ya pkg install
+```
 
 Use this command when preparing a configuration on a new machine or restoring its remote package dependencies.
 
-The package manifest must already exist. This command does not reconstruct a missing manifest from the repository's PowerShell installer.
+The manifest must already exist and contain valid package declarations. This command does not reconstruct a missing manifest or install local plugins managed by repository scripts.
 
-3.3 List packages
+### 3.3 List managed packages
 
 Inspect packages managed by Yazi:
 
+```powershell
 ya pkg list
+```
 
 Use this command after installation or an upgrade to inspect the package manager's reported package state.
 
-3.4 Upgrade packages
+It should not be treated as a complete inventory of plugins installed separately by PowerShell scripts.
+
+### 3.4 Upgrade packages
 
 Upgrade managed packages:
 
+```powershell
 ya pkg upgrade
+```
 
-Review the resulting "package.toml" and test Yazi after upgrading. Plugin updates can introduce configuration or compatibility changes.
+Review the resulting `package.toml` and test Yazi after upgrading.
 
-3.5 Delete packages
+Plugin and flavor updates can introduce configuration changes, compatibility issues, or changes in behavior. Upgrade deliberately rather than treating this command as an automatic maintenance operation.
+
+### 3.5 Delete packages
 
 Remove a package:
 
+```powershell
 ya pkg delete yazi-rs/plugins:git
+```
 
 Remove multiple packages:
 
+```powershell
 ya pkg delete owner/my-plugin yazi-rs/plugins:git
+```
 
-Deleting a package changes the managed package installation. Review the active configuration directory before running the command.
+Deleting a package changes the managed package installation and its declarations.
 
-4. The package manifest
+Verify the active configuration directory before deleting packages.
 
-The "package.toml" file records remote package dependencies and their locked revision information.
+## 4. The package manifest
+
+The `package.toml` file records remote package dependencies and their locked revision information.
 
 A simplified example:
 
+```toml
 [[plugin.deps]]
 use = "owner/my-plugin"
 rev = "0573024"
@@ -121,188 +194,295 @@ hash = "d81b64a39432fcd6224cd75d296e7510"
 use = "yazi-rs/plugins:git"
 rev = "9a1129c"
 hash = "a8e15d3c21c02a5af41d46ed04778a02"
+```
 
-The revision and hash values above are illustrative. Use the values generated by "ya pkg".
+The revision and hash values are illustrative. Use the values generated by `ya pkg`; do not invent or manually calculate them.
 
-The manifest supports repeatable package installation by recording the package revisions and associated integrity information.
+The manifest allows Yazi to restore the declared package revisions and their associated integrity information.
 
-4.1 Pin a package revision
+### 4.1 Pin a package revision
 
-A package revision can be pinned by prefixing its "rev" value with "=":
+A package revision can be pinned by prefixing its `rev` value with `=`:
 
+```toml
 [[plugin.deps]]
 use = "owner/my-plugin"
 rev = "=9a1129c"
 hash = "a8e15d3c21c02a5af41d46ed04778a02"
+```
 
-The pin prevents "ya pkg upgrade" from moving that package to a newer revision.
+The `=` prefix prevents `ya pkg upgrade` from moving that package to a newer revision.
 
-Use pins when a particular plugin version is required for compatibility or stability.
+Use pins when a particular plugin revision is required for compatibility or stability.
 
-4.2 Maintain the manifest
+### 4.2 Maintain the manifest
 
 Recommended practices:
 
-- Keep "package.toml" with the configuration when reproducible package installation is required.
-- Use "ya pkg add" to introduce remote packages.
-- Use "ya pkg delete" to remove remote packages.
-- Use "ya pkg upgrade" deliberately.
+- Keep `package.toml` with the configuration when reproducible remote package installation is required.
+- Use `ya pkg add` to introduce remote packages.
+- Use `ya pkg delete` to remove remote packages.
+- Use `ya pkg upgrade` deliberately.
 - Review manifest changes before committing them.
-- Do not manually invent revision or hash values.
+- Preserve package revision and hash values generated by Yazi.
+- Pin revisions when compatibility requirements justify it.
 - Keep local plugin installation instructions separate from the remote package manifest.
 
-5. Remote packages and local plugins
+## 5. Remote packages and local plugins
 
 The repository uses two distinct plugin installation mechanisms.
 
-Type| Installation mechanism| Recorded in "package.toml"
-Remote plugins| "ya pkg"| Yes
-Remote flavors| "ya pkg"| Yes
-Custom local plugins| PowerShell installation scripts| Not necessarily
+| Type | Installation mechanism | Recorded in `package.toml` |
+|---|---|---|
+| Remote plugins | `ya pkg` | Yes |
+| Remote flavors | `ya pkg` | Yes |
+| Repository-managed local plugins | PowerShell installation scripts | Not necessarily |
 
-The local plugin workflow creates or downloads plugin files directly into the active configuration's "plugins/" directory.
+### 5.1 Remote plugins and flavors
 
-Examples include:
+Remote packages are managed through `ya pkg`.
 
-- "custom-shell.yazi"
-- "folder-rules.yazi"
-- "smart-tab.yazi"
-- "smart-switch.yazi"
-- "parent-arrow.yazi"
-- "duckdb.yazi"
-- "glyphmark.yazi"
-- "confirm-quit.yazi"
+Their declarations and locked revision information are maintained in the active configuration's `package.toml`.
 
-The exact local plugin inventory should be verified against the current installer before treating this list as complete.
+Use the Yazi package manager for adding, restoring, upgrading, and deleting these packages.
 
-Running "ya pkg install" does not recreate local plugins that are managed separately by PowerShell scripts.
+### 5.2 Repository-managed local plugins
 
-A complete configuration restore therefore requires both:
+The repository also provides PowerShell installation workflows for additional local plugins.
 
-1. Restoring remote packages from "package.toml".
-2. Running the appropriate local plugin installation workflow.
+These workflows create or retrieve plugin files directly in the active configuration's `plugins/` directory.
 
-6. Repository installation workflows
+Examples of local plugins used by the repository include:
 
-The repository contains dedicated Yazi installation scripts.
+- `custom-shell.yazi`
+- `folder-rules.yazi`
+- `smart-tab.yazi`
+- `smart-switch.yazi`
+- `parent-arrow.yazi`
+- `duckdb.yazi`
+- `glyphmark.yazi`
+- `confirm-quit.yazi`
 
-Script| Responsibility
-"scripts/install-tools/yazi-dependencies-instal.ps1"| Installs Yazi and selected dependencies through the Windows setup workflow
-"scripts/install-tools/yazi-alt-install.ps1"| Performs a clean alternate configuration package and local plugin installation
-"scripts/install-tools/yazi-plugins-install.ps1"| Provides a focused plugin installation workflow
+This list is illustrative, not a guaranteed complete inventory. Consult the current installation scripts for the authoritative plugin list.
 
-These scripts are Windows-oriented. They are not a cross-platform package manager.
+Running `ya pkg install` does not recreate local plugins managed separately by PowerShell scripts.
 
-6.1 Alternate configuration installer
+### 5.3 Complete configuration restoration
 
-The alternate installer resolves the configuration directory from "YAZI_CONFIG_HOME", falling back to the repository's alternate configuration path when no value is set.
+A complete restoration may require both installation mechanisms:
 
-It then prepares the active configuration and installs the configured remote packages, flavor, and local plugins.
+1. Restore remote packages declared in `package.toml` using `ya pkg install`.
+2. Run the appropriate repository PowerShell workflow to install local plugins.
 
-Important: The current alternate installer performs destructive cleanup before package installation. It removes the existing "plugins/" directory, "flavors/" directory, and "package.toml" file.
+Restoring remote packages alone does not guarantee that every repository-managed plugin is present.
 
-Back up the alternate configuration before running it if you need to preserve existing plugins, flavors, or package declarations.
+See [Yazi Plugins](./yazi-plugins.md) for plugin-specific information.
 
-Do not treat this script as a non-destructive update command.
+## 6. Repository installation workflows
 
-6.2 Restore an existing package manifest
+The repository contains dedicated Yazi installation scripts under:
 
-For a configuration that already has a valid "package.toml", restore remote packages without running the clean installer:
+```text
+scripts/install-tools/
+```
 
+| Script | Responsibility |
+|---|---|
+| `yazi-dependencies-instal.ps1` | Installs Yazi and selected dependencies through the Windows setup workflow |
+| `yazi-alt-install.ps1` | Prepares the alternate configuration and installs its configured packages and local plugins |
+| `yazi-plugins-install.ps1` | Provides a focused plugin installation workflow |
+
+These scripts are Windows-oriented installation workflows. They are not replacements for Yazi's cross-platform package manager.
+
+### 6.1 Alternate configuration installer
+
+The alternate installer resolves its target configuration directory from `YAZI_CONFIG_HOME`, falling back to the repository's alternate configuration path when no value is set.
+
+The installer prepares the selected configuration and installs its configured remote packages, flavor, and local plugins.
+
+**Destructive behavior:** The current alternate installer performs cleanup before installation. According to the documented workflow, it removes the existing:
+
+- `plugins/` directory.
+- `flavors/` directory.
+- `package.toml` file.
+
+This means the installer is a clean installation workflow, not a non-destructive update command.
+
+Before running it, preserve any existing plugins, flavors, and package declarations that you need to retain. Review the script's current implementation before execution because its cleanup behavior can affect the active configuration.
+
+### 6.2 Restore an existing package manifest
+
+When a valid `package.toml` already exists, restore remote packages directly without running the clean installer:
+
+```powershell
 $env:YAZI_CONFIG_HOME = Join-Path $HOME '.config\yazi-alt'
 
 ya pkg install
 ya pkg list
+```
 
-This restores the remote packages declared by the manifest. It does not install the repository's local plugins.
+This restores remote packages declared in the manifest.
 
-7. Version compatibility
+It does not install repository-managed local plugins.
 
-The "yazi" and "ya" executables should use exactly matching versions.
+### 6.3 Choose the appropriate workflow
+
+| Task | Recommended workflow |
+|---|---|
+| Restore remote packages | `ya pkg install` |
+| Add a remote plugin | `ya pkg add` |
+| Upgrade remote packages | `ya pkg upgrade` |
+| Remove a remote package | `ya pkg delete` |
+| Install repository-managed local plugins | `yazi-plugins-install.ps1` |
+| Prepare the alternate configuration from scratch | `yazi-alt-install.ps1` |
+| Install Yazi and selected dependencies | `yazi-dependencies-instal.ps1` |
+
+Do not run the clean alternate installer merely to restore an existing package manifest.
+
+## 7. Version compatibility
+
+The `yazi` and `ya` executables must use exactly matching versions.
 
 Inspect command resolution:
 
-Get-Command yazi, ya -ErrorAction SilentlyContinue
+```powershell
+Get-Command yazi, ya -All -ErrorAction SilentlyContinue
+```
 
-Check the available version information:
+Check the installed versions:
 
+```powershell
 yazi --version
 ya --version
+```
 
-If the executables resolve to different installations or versions, correct the installation before troubleshooting package operations.
+If the executables resolve to different installations or report different versions, correct the installation before troubleshooting package operations.
 
-Also check whether multiple Yazi installations are present on "PATH".
+Also check for multiple Yazi installations on `PATH`. PowerShell may resolve an executable from an unexpected installation directory.
 
-8. Data Distribution Service
+## 8. Data Distribution Service
 
-The "ya" CLI provides functionality beyond package management, including operations related to Yazi's Data Distribution Service (DDS).
+The `ya` CLI provides functionality beyond package management.
 
-DDS supports communication between Yazi instances and related tools.
+It also exposes operations related to Yazi's Data Distribution Service (DDS), which supports communication between Yazi instances and related tools.
 
-Refer to the official "Yazi DDS documentation" (https://yazi-rs.github.io/docs/dds/) for supported operations and usage.
+DDS operations are separate from package management and are not required for routine plugin installation.
 
-9. Troubleshooting
+See the official [Yazi DDS documentation](https://yazi-rs.github.io/docs/dds/) for supported operations and usage.
 
-Package commands use the wrong configuration
+## 9. Troubleshooting
+
+### 9.1 Package commands use the wrong configuration
 
 Inspect the active configuration path:
 
+```powershell
 $env:YAZI_CONFIG_HOME
+```
 
 Set it explicitly before running package commands:
 
+```powershell
 $env:YAZI_CONFIG_HOME = Join-Path $HOME '.config\yazi-alt'
+```
 
-"ya" is not recognized
+Confirm the value again before proceeding.
+
+### 9.2 `ya` is not recognized
 
 Check command discovery:
 
-Get-Command ya -ErrorAction SilentlyContinue
+```powershell
+Get-Command ya -All -ErrorAction SilentlyContinue
+```
 
-Install or repair the Yazi distribution and confirm that its executable directory is available through "PATH".
+Install or repair the Yazi distribution and confirm that the directory containing `ya` is available through `PATH`.
 
-Package installation fails
+The `ya` executable is an essential part of the Yazi distribution.
+
+### 9.3 Package installation fails
 
 Check:
 
 - Network connectivity.
 - Git availability.
 - The package identifier.
-- Compatibility between "yazi" and "ya".
+- Compatibility between `yazi` and `ya`.
 - Access to the selected configuration directory.
+- The existence and validity of `package.toml`, when restoring declared packages.
 - The package manager's reported error.
 
-Run the command directly to inspect its output:
+Check Git availability:
 
+```powershell
+Get-Command git -ErrorAction SilentlyContinue
+git --version
+```
+
+Run the package command directly to inspect its output:
+
+```powershell
 ya pkg add yazi-rs/plugins:git
+```
 
-Packages are missing after restoration
+### 9.4 Packages are missing after restoration
 
 Inspect the manifest:
 
-$packageFile = Join-Path $env:YAZI_CONFIG_HOME 'package.toml'
+```powershell
+$PackageFile = Join-Path $env:YAZI_CONFIG_HOME 'package.toml'
 
-Test-Path -LiteralPath $packageFile
+Test-Path -LiteralPath $PackageFile
+```
 
 If the file exists, run:
 
+```powershell
 ya pkg install
 ya pkg list
+```
 
-Remember that this restores remote packages only. Local plugins require their separate installation workflow.
+Remember that these commands restore remote packages only. Local plugins require their separate PowerShell installation workflow.
 
-A package upgrade breaks Yazi
+### 9.5 A package upgrade breaks Yazi
 
-Review the package manifest changes and identify the affected package.
+Review the manifest changes and identify the affected package.
 
-If a known compatible revision is available, pin it in "package.toml" and reinstall the declared packages. Test the configuration before committing the change.
+If a known compatible revision is available, pin it in `package.toml` and reinstall the declared packages:
 
-10. Related documentation
+```powershell
+ya pkg install
+```
 
-- "Yazi Integration" (yazi.md)
-- "Yazi Terminal Integration" (yazi-terminal.md)
-- "Yazi Plugins" (yazi-plugins.md)
-- "Yazi official installation guide" (https://yazi-rs.github.io/docs/installation/)
-- "Yazi CLI documentation" (https://yazi-rs.github.io/docs/cli/)
-- "Yazi configuration overview" (https://yazi-rs.github.io/docs/configuration/overview/)
-- "Yazi DDS documentation" (https://yazi-rs.github.io/docs/dds/)
+Test the configuration before committing the manifest changes.
+
+### 9.6 Local plugins are missing
+
+Check the active configuration directory:
+
+```powershell
+$PluginDirectory = Join-Path $env:YAZI_CONFIG_HOME 'plugins'
+
+Test-Path -LiteralPath $PluginDirectory
+Get-ChildItem -LiteralPath $PluginDirectory -ErrorAction SilentlyContinue
+```
+
+If repository-managed plugins are missing, use the appropriate local plugin installation script rather than expecting `ya pkg install` to recreate them.
+
+### 9.7 The alternate installer removes existing packages
+
+The alternate installer is intended to prepare a clean configuration.
+
+If you need to preserve existing package declarations or local plugins, do not run the clean installer without first reviewing its cleanup behavior.
+
+For an existing manifest, use `ya pkg install` instead.
+
+## 10. Related documentation
+
+- [Yazi Integration](./yazi.md)
+- [Yazi Terminal Integration](./yazi-terminal.md)
+- [Yazi Plugins](./yazi-plugins.md)
+- [Yazi official installation guide](https://yazi-rs.github.io/docs/installation/)
+- [Yazi CLI documentation](https://yazi-rs.github.io/docs/cli/)
+- [Yazi configuration overview](https://yazi-rs.github.io/docs/configuration/overview/)
+- [Yazi DDS documentation](https://yazi-rs.github.io/docs/dds/)
