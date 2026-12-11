@@ -1,19 +1,20 @@
 #Requires -Version 7.0
+#Requires -PSEdition Core
 
 <#
 .SYNOPSIS
-    Bootstraps the hetfs/pwsh-config PowerShell profile on Windows.
+    Bootstraps the hetfs/pwsh-config PowerShell profile.
 
 .DESCRIPTION
-    Downloads the project archive from GitHub, validates the project
-    files, optionally installs developer dependencies, and deploys
-    the PowerShell profile.
+    Downloads the project archive from GitHub, validates the ZIP archive,
+    safely extracts the project, verifies the project structure, and
+    optionally installs dependencies and deploys the PowerShell profile.
 
-    The repository is extracted into a temporary directory.
-    The installed profile does not depend on this temporary
-    directory or on the Git repository location.
+    The downloaded project is extracted into a temporary directory.
+    The installed profile does not depend on this temporary directory
+    or on the Git repository location.
 
-    No Git installation is required to bootstrap the profile.
+    Git is not required.
 
     Compatible with:
         irm https://raw.githubusercontent.com/hetfs/pwsh-config/main/bootstrap.ps1 | iex
@@ -28,7 +29,7 @@
     Skip setprofile.ps1 and profile deployment.
 
 .PARAMETER KeepDownload
-    Keep the downloaded archive and extracted project for inspection.
+    Retain the downloaded archive and extracted project for inspection.
 
 .EXAMPLE
     .\bootstrap.ps1
@@ -37,12 +38,37 @@
     .\bootstrap.ps1 -SkipDependencies
 
 .EXAMPLE
+    .\bootstrap.ps1 -SkipProfile
+
+.EXAMPLE
+    .\bootstrap.ps1 -SkipDependencies -SkipProfile -KeepDownload
+
+.EXAMPLE
     .\bootstrap.ps1 -WhatIf
 
 .NOTES
     Project: https://github.com/hetfs/pwsh-config
-    Requires: Windows and PowerShell 7.0 or later.
+    Requires: Windows and PowerShell 7.0 or later
 #>
+
+[CmdletBinding(
+    SupportsShouldProcess,
+    ConfirmImpact = 'Medium'
+)]
+param(
+    [Parameter()]
+    [ValidatePattern('^[A-Za-z0-9._/-]+$')]
+    [string]$Branch = 'main',
+
+    [Parameter()]
+    [switch]$SkipDependencies,
+
+    [Parameter()]
+    [switch]$SkipProfile,
+
+    [Parameter()]
+    [switch]$KeepDownload
+)
 
 function Invoke-PwshConfigBootstrap {
     [CmdletBinding(
@@ -51,23 +77,7 @@ function Invoke-PwshConfigBootstrap {
     )]
     param(
         [Parameter()]
-        [ValidateScript({
-            $Valid = (
-                $_ -match '^[A-Za-z0-9][A-Za-z0-9._/-]*$' -and
-                $_ -notmatch '\.\.' -and
-                $_ -notmatch '//|@\{' -and
-                $_ -notmatch '(^|/)\.' -and
-                $_ -notmatch '(^|/)[^/]*\.lock($|/)' -and
-                $_ -notmatch '[/.]$' -and
-                $_ -notmatch '[\\:*?"<>|]'
-            )
-
-            if (-not $Valid) {
-                throw "Invalid GitHub branch name: $_"
-            }
-
-            $true
-        })]
+        [ValidatePattern('^[A-Za-z0-9._/-]+$')]
         [string]$Branch = 'main',
 
         [Parameter()]
@@ -83,9 +93,9 @@ function Invoke-PwshConfigBootstrap {
     Set-StrictMode -Version Latest
     $ErrorActionPreference = 'Stop'
 
-    # ========================================================
+    # ============================================================
     # 00. Platform and Configuration
-    # ========================================================
+    # ============================================================
 
     if (-not $IsWindows) {
         throw 'This bootstrap script supports Windows only.'
@@ -95,25 +105,40 @@ function Invoke-PwshConfigBootstrap {
         throw 'PowerShell 7.0 or later is required.'
     }
 
-    if ($SkipDependencies -and $SkipProfile) {
-        throw 'Both dependency installation and profile deployment were skipped. Nothing to do.'
+    if (
+        [string]::IsNullOrWhiteSpace($Branch) -or
+        $Branch.StartsWith('/') -or
+        $Branch.EndsWith('/') -or
+        $Branch.Contains('//') -or
+        $Branch.Split('/') -contains '..'
+    ) {
+        throw "Invalid GitHub branch name: $Branch"
     }
 
     $RepositoryOwner = 'hetfs'
     $RepositoryName = 'pwsh-config'
 
-    $ArchiveUri = 'https://codeload.github.com/{0}/{1}/zip/refs/heads/{2}' -f `
+    $EncodedBranch = (
+        $Branch.Split('/') |
+            ForEach-Object {
+                [System.Uri]::EscapeDataString($_)
+            }
+    ) -join '/'
+
+    $ArchiveUri = (
+        'https://codeload.github.com/{0}/{1}/zip/refs/heads/{2}' -f
         $RepositoryOwner,
         $RepositoryName,
-        $Branch
+        $EncodedBranch
+    )
 
     $ProjectUrl = 'https://github.com/{0}/{1}' -f `
         $RepositoryOwner,
         $RepositoryName
 
-    # ========================================================
+    # ============================================================
     # 01. Preview
-    # ========================================================
+    # ============================================================
 
     if ($WhatIfPreference) {
         Write-Host ''
@@ -123,71 +148,403 @@ function Invoke-PwshConfigBootstrap {
         Write-Host "Branch:     $Branch"
         Write-Host ''
 
-        if (-not $SkipDependencies) {
-            Write-Host 'Would download the project and run setup.ps1.'
+        Write-Host 'Would download the project archive.'
+        Write-Host 'Would validate the archive and project structure.'
+
+        if ($SkipDependencies) {
+            Write-Host 'Dependency installation: skipped.'
+        }
+        else {
+            Write-Host 'Would run setup.ps1.'
         }
 
-        if (-not $SkipProfile) {
-            Write-Host 'Would run setprofile.ps1 to deploy the profile.'
+        if ($SkipProfile) {
+            Write-Host 'Profile deployment: skipped.'
+        }
+        else {
+            Write-Host 'Would run setprofile.ps1.'
+        }
+
+        if ($KeepDownload) {
+            Write-Host 'Temporary project files: retain.'
+        }
+        else {
+            Write-Host 'Temporary project files: remove after execution.'
         }
 
         Write-Host ''
-        Write-Host 'No download, installation, or profile changes were performed.'
+        Write-Host 'WhatIf preview completed. No changes were made.' -ForegroundColor Yellow
         return
     }
 
-    # ========================================================
-    # 02. Helper Functions
-    # ========================================================
+    # ============================================================
+    # 02. ZIP Archive Validation
+    # ============================================================
+
+    function Test-PwshConfigArchive {
+        [CmdletBinding()]
+        param(
+            [Parameter(Mandatory)]
+            [string]$ArchivePath
+        )
+
+        if (-not (Test-Path -LiteralPath $ArchivePath -PathType Leaf)) {
+            throw "Archive not found: $ArchivePath"
+        }
+
+        $ArchiveItem = Get-Item -LiteralPath $ArchivePath
+
+        if ($ArchiveItem.Length -le 0) {
+            throw 'The downloaded archive is empty.'
+        }
+
+        # Prevent unexpectedly large downloads.
+        $MaximumArchiveSize = 512MB
+
+        if ($ArchiveItem.Length -gt $MaximumArchiveSize) {
+            throw 'The downloaded archive exceeds the 512 MB size limit.'
+        }
+
+        Add-Type -AssemblyName System.IO.Compression
+
+        $MaximumEntries = 20000
+        $MaximumEntrySize = 256MB
+        $MaximumTotalSize = 1GB
+
+        $TotalUncompressedSize = [long]0
+        $EntryCount = 0
+
+        $InvalidFileNameCharacters = (
+            [System.IO.Path]::GetInvalidFileNameChars()
+        )
+
+        $ReservedNamePattern = (
+            '^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?$'
+        )
+
+        $FileStream = $null
+        $ZipArchive = $null
+
+        try {
+            $FileStream = [System.IO.File]::OpenRead($ArchivePath)
+
+            $ZipArchive = [System.IO.Compression.ZipArchive]::new(
+                $FileStream,
+                [System.IO.Compression.ZipArchiveMode]::Read,
+                $false
+            )
+
+            foreach ($Entry in $ZipArchive.Entries) {
+                $EntryCount++
+
+                if ($EntryCount -gt $MaximumEntries) {
+                    throw "Archive contains more than $MaximumEntries entries."
+                }
+
+                $EntryName = $Entry.FullName
+
+                if ([string]::IsNullOrWhiteSpace($EntryName)) {
+                    throw 'Archive contains an entry with an empty name.'
+                }
+
+                # ZIP paths must use forward slashes.
+                if ($EntryName.Contains('\')) {
+                    throw "Archive contains an invalid path: $EntryName"
+                }
+
+                # Reject absolute paths and rooted paths.
+                if (
+                    $EntryName.StartsWith('/') -or
+                    $EntryName -match '^[A-Za-z]:' -or
+                    $EntryName.StartsWith('//')
+                ) {
+                    throw "Archive contains an absolute path: $EntryName"
+                }
+
+                $IsDirectory = $EntryName.EndsWith('/')
+                $NormalizedName = $EntryName.TrimEnd('/')
+
+                if ([string]::IsNullOrWhiteSpace($NormalizedName)) {
+                    throw 'Archive contains an invalid directory entry.'
+                }
+
+                $Segments = $NormalizedName.Split('/')
+
+                foreach ($Segment in $Segments) {
+                    if (
+                        [string]::IsNullOrWhiteSpace($Segment) -or
+                        $Segment -eq '.' -or
+                        $Segment -eq '..'
+                    ) {
+                        throw "Archive contains an unsafe path: $EntryName"
+                    }
+
+                    if ($Segment -match $ReservedNamePattern) {
+                        throw "Archive contains a reserved Windows name: $EntryName"
+                    }
+
+                    if ($Segment.EndsWith('.') -or $Segment.EndsWith(' ')) {
+                        throw "Archive contains an invalid Windows path: $EntryName"
+                    }
+
+                    foreach ($Character in $InvalidFileNameCharacters) {
+                        if ($Segment.Contains([string]$Character)) {
+                            throw "Archive contains an invalid filename: $EntryName"
+                        }
+                    }
+                }
+
+                # Reject Unix symbolic links.
+                $UnixFileType = (
+                    ($Entry.ExternalAttributes -shr 16) -band 0xF000
+                )
+
+                if ($UnixFileType -eq 0xA000) {
+                    throw "Archive contains a symbolic link: $EntryName"
+                }
+
+                if ($IsDirectory) {
+                    continue
+                }
+
+                if ($Entry.Length -lt 0) {
+                    throw "Archive contains an invalid entry size: $EntryName"
+                }
+
+                if ($Entry.Length -gt $MaximumEntrySize) {
+                    throw "Archive entry exceeds the 256 MB limit: $EntryName"
+                }
+
+                $TotalUncompressedSize += $Entry.Length
+
+                if ($TotalUncompressedSize -gt $MaximumTotalSize) {
+                    throw 'Archive exceeds the 1 GB uncompressed size limit.'
+                }
+
+                # Read every file entry to detect incomplete or corrupt data.
+                $EntryStream = $null
+
+                try {
+                    $EntryStream = $Entry.Open()
+                    $Buffer = [byte[]]::new(81920)
+                    $ActualEntrySize = [long]0
+
+                    while (
+                        ($BytesRead = $EntryStream.Read(
+                            $Buffer,
+                            0,
+                            $Buffer.Length
+                        )) -gt 0
+                    ) {
+                        $ActualEntrySize += $BytesRead
+
+                        if ($ActualEntrySize -gt $MaximumEntrySize) {
+                            throw "Archive entry exceeds the size limit: $EntryName"
+                        }
+                    }
+
+                    if ($ActualEntrySize -ne $Entry.Length) {
+                        throw "Archive entry size validation failed: $EntryName"
+                    }
+                }
+                finally {
+                    if ($null -ne $EntryStream) {
+                        $EntryStream.Dispose()
+                    }
+                }
+            }
+
+            if ($EntryCount -eq 0) {
+                throw 'The archive does not contain any entries.'
+            }
+
+            Write-Host (
+                'Archive validation passed: {0} entries, {1:N2} MB uncompressed.' -f
+                $EntryCount,
+                ($TotalUncompressedSize / 1MB)
+            ) -ForegroundColor Green
+
+            return $true
+        }
+        catch {
+            throw "ZIP archive validation failed: $($_.Exception.Message)"
+        }
+        finally {
+            if ($null -ne $ZipArchive) {
+                $ZipArchive.Dispose()
+            }
+
+            if ($null -ne $FileStream) {
+                $FileStream.Dispose()
+            }
+        }
+    }
+
+    # ============================================================
+    # 03. Safe Archive Extraction
+    # ============================================================
+
+    function Expand-PwshConfigArchive {
+        [CmdletBinding()]
+        param(
+            [Parameter(Mandatory)]
+            [string]$ArchivePath,
+
+            [Parameter(Mandatory)]
+            [string]$DestinationPath
+        )
+
+        Add-Type -AssemblyName System.IO.Compression
+
+        $DestinationRoot = [System.IO.Path]::GetFullPath(
+            $DestinationPath
+        )
+
+        [System.IO.Directory]::CreateDirectory(
+            $DestinationRoot
+        ) | Out-Null
+
+        $RootPrefix = $DestinationRoot.TrimEnd(
+            [System.IO.Path]::DirectorySeparatorChar
+        ) + [System.IO.Path]::DirectorySeparatorChar
+
+        $FileStream = $null
+        $ZipArchive = $null
+
+        try {
+            $FileStream = [System.IO.File]::OpenRead($ArchivePath)
+
+            $ZipArchive = [System.IO.Compression.ZipArchive]::new(
+                $FileStream,
+                [System.IO.Compression.ZipArchiveMode]::Read,
+                $false
+            )
+
+            foreach ($Entry in $ZipArchive.Entries) {
+                $RelativePath = $Entry.FullName.Replace(
+                    '/',
+                    [System.IO.Path]::DirectorySeparatorChar
+                )
+
+                $DestinationFile = [System.IO.Path]::GetFullPath(
+                    [System.IO.Path]::Combine(
+                        $DestinationRoot,
+                        $RelativePath
+                    )
+                )
+
+                # Defense in depth: prevent extraction outside the root.
+                if (
+                    -not $DestinationFile.StartsWith(
+                        $RootPrefix,
+                        [System.StringComparison]::OrdinalIgnoreCase
+                    )
+                ) {
+                    throw "Unsafe extraction destination: $($Entry.FullName)"
+                }
+
+                if ($Entry.FullName.EndsWith('/')) {
+                    [System.IO.Directory]::CreateDirectory(
+                        $DestinationFile
+                    ) | Out-Null
+
+                    continue
+                }
+
+                $ParentDirectory = [System.IO.Path]::GetDirectoryName(
+                    $DestinationFile
+                )
+
+                [System.IO.Directory]::CreateDirectory(
+                    $ParentDirectory
+                ) | Out-Null
+
+                $InputStream = $null
+                $OutputStream = $null
+
+                try {
+                    $InputStream = $Entry.Open()
+
+                    $OutputStream = [System.IO.File]::Open(
+                        $DestinationFile,
+                        [System.IO.FileMode]::CreateNew,
+                        [System.IO.FileAccess]::Write,
+                        [System.IO.FileShare]::None
+                    )
+
+                    $InputStream.CopyTo($OutputStream)
+                }
+                finally {
+                    if ($null -ne $OutputStream) {
+                        $OutputStream.Dispose()
+                    }
+
+                    if ($null -ne $InputStream) {
+                        $InputStream.Dispose()
+                    }
+                }
+            }
+        }
+        finally {
+            if ($null -ne $ZipArchive) {
+                $ZipArchive.Dispose()
+            }
+
+            if ($null -ne $FileStream) {
+                $FileStream.Dispose()
+            }
+        }
+    }
+
+    # ============================================================
+    # 04. Project Root Validation
+    # ============================================================
 
     function Find-PwshConfigProjectRoot {
         [CmdletBinding()]
         param(
             [Parameter(Mandatory)]
-            [ValidateNotNullOrEmpty()]
             [string]$ExtractionDirectory
         )
 
-        if (-not (
-            Test-Path -LiteralPath $ExtractionDirectory -PathType Container
-        )) {
+        if (
+            -not (
+                Test-Path -LiteralPath $ExtractionDirectory -PathType Container
+            )
+        ) {
             throw "Extraction directory not found: $ExtractionDirectory"
         }
 
-        # Keep this inventory synchronized with setprofile.ps1
-        # and Microsoft.PowerShell_profile.ps1.
+$RequiredFiles = @(
+    'setup.ps1'
+    'setprofile.ps1'
+    'uninstall.ps1'
+    'Microsoft.PowerShell_profile.ps1'
+    'New-HETFSCustom.ps1'
 
-        $RequiredFiles = @(
-            'setup.ps1'
-            'setprofile.ps1'
-            'Microsoft.PowerShell_profile.ps1'
+    'profile\00-core.ps1'
+    'profile\01-environment.ps1'
+    'profile\02-editor.ps1'
+    'profile\03-aliases.ps1'
+    'profile\04-functions.ps1'
+    'profile\05-navigation.ps1'
+    'profile\06-git.ps1'
+    'profile\07-psreadline.ps1'
+    'profile\08-completions.ps1'
+    'profile\09-prompt.ps1'
+    'profile\10-docker.ps1'
+    'profile\11-eza.ps1'
+    'profile\12-bat.ps1'
+    'profile\13-ripgrep.ps1'
+    'profile\14-delta.ps1'
+    'profile\15-fzf.ps1'
+    'profile\16-zoxide.ps1'
+    'profile\17-help.ps1'
 
-            # Shared profile modules.
-            'profile/00-core.ps1'
-            'profile/01-environment.ps1'
-            'profile/02-editor.ps1'
-            'profile/03-aliases.ps1'
-            'profile/04-functions.ps1'
-            'profile/05-navigation.ps1'
-            'profile/06-git.ps1'
-            'profile/07-psreadline.ps1'
-            'profile/08-completions.ps1'
-            'profile/09-prompt.ps1'
-            'profile/10-docker.ps1'
-            'profile/11-eza.ps1'
-            'profile/12-bat.ps1'
-            'profile/13-ripgrep.ps1'
-            'profile/14-delta.ps1'
-            'profile/15-fzf.ps1'
-            'profile/16-zoxide.ps1'
-            'profile/17-help.ps1'
-
-            # Platform-specific extensions.
-            'profile.d/windows.ps1'
-            'profile.d/linux.ps1'
-            'profile.d/macos.ps1'
-        )
-
+    'profile.d\windows.ps1'
+    'profile.d\linux.ps1'
+    'profile.d\macOS.ps1'
+)
         $SetupFiles = @(
             Get-ChildItem `
                 -LiteralPath $ExtractionDirectory `
@@ -197,178 +554,83 @@ function Invoke-PwshConfigBootstrap {
                 -ErrorAction Stop
         )
 
-        $ValidRoots = [System.Collections.Generic.List[string]]::new()
-        $InvalidCandidates = [System.Collections.Generic.List[string]]::new()
-
-        foreach ($SetupFile in $SetupFiles) {
+        $ValidRoots = foreach ($SetupFile in $SetupFiles) {
             $CandidateRoot = $SetupFile.Directory.FullName
-            $MissingFiles = [System.Collections.Generic.List[string]]::new()
+            $AllFilesExist = $true
 
             foreach ($RelativePath in $RequiredFiles) {
                 $CandidateFile = Join-Path `
                     -Path $CandidateRoot `
                     -ChildPath $RelativePath
 
-                if (-not (
-                    Test-Path -LiteralPath $CandidateFile -PathType Leaf
-                )) {
-                    [void]$MissingFiles.Add($RelativePath)
+                if (
+                    -not (
+                        Test-Path `
+                            -LiteralPath $CandidateFile `
+                            -PathType Leaf
+                    )
+                ) {
+                    $AllFilesExist = $false
+                    break
                 }
             }
 
-            if ($MissingFiles.Count -eq 0) {
-                [void]$ValidRoots.Add($CandidateRoot)
-            }
-            else {
-                $MissingFileSummary = $MissingFiles -join ', '
-
-                [void]$InvalidCandidates.Add(
-                    "$CandidateRoot (missing: $MissingFileSummary)"
-                )
+            if ($AllFilesExist) {
+                $CandidateRoot
             }
         }
 
-        $UniqueRoots = @($ValidRoots | Select-Object -Unique)
+        $ValidRoots = @(
+            $ValidRoots | Select-Object -Unique
+        )
 
-        if ($UniqueRoots.Count -ne 1) {
-            $CandidateDetails = if ($InvalidCandidates.Count -gt 0) {
-                $InvalidCandidates -join [Environment]::NewLine
-            }
-            else {
-                'No setup.ps1 file was found in the extracted archive.'
-            }
-
+        if ($ValidRoots.Count -ne 1) {
             throw @"
-Unable to identify a single valid pwsh-config project root
-inside the downloaded archive.
+Unable to identify a single valid pwsh-config project root.
 
-Expected project files:
+Expected project files include:
   setup.ps1
   setprofile.ps1
+  uninstall.ps1
   Microsoft.PowerShell_profile.ps1
+  New-HETFSCustom.ps1
   profile\00-core.ps1 through profile\17-help.ps1
   profile.d\windows.ps1
   profile.d\linux.ps1
-  profile.d\macos.ps1
+  profile.d\macOS.ps1
 
-Candidate details:
-$CandidateDetails
-
-The archive may be incomplete or the repository layout may have changed.
+The downloaded archive may be incomplete or have an unexpected layout.
 "@
         }
 
-        return $UniqueRoots[0]
+        return $ValidRoots[0]
     }
 
-    function Test-PwshConfigArchive {
-        [CmdletBinding()]
-        param(
-            [Parameter(Mandatory)]
-            [ValidateNotNullOrEmpty()]
-            [string]$ArchivePath
-        )
-
-        if (-not (
-            Test-Path -LiteralPath $ArchivePath -PathType Leaf
-        )) {
-            throw "Archive not found: $ArchivePath"
-        }
-
-        $ArchiveItem = Get-Item -LiteralPath $ArchivePath -ErrorAction Stop
-
-        if ($ArchiveItem.Length -le 0) {
-            throw 'The downloaded project archive is empty.'
-        }
-
-        try {
-            Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop
-
-            $ZipArchive = [System.IO.Compression.ZipFile]::OpenRead(
-                $ArchivePath
-            )
-
-            try {
-                if ($ZipArchive.Entries.Count -eq 0) {
-                    throw 'The downloaded ZIP archive contains no entries.'
-                }
-
-                foreach ($Entry in $ZipArchive.Entries) {
-                    if ([string]::IsNullOrWhiteSpace($Entry.FullName)) {
-                        throw 'The archive contains an invalid entry name.'
-                    }
-
-                    if (
-                        $Entry.FullName.StartsWith('/') -or
-                        $Entry.FullName -match '(^|/)\.\.(/|$)' -or
-                        $Entry.FullName -match '^[A-Za-z]:'
-                    ) {
-                        throw "Unsafe archive entry detected: $($Entry.FullName)"
-                    }
-
-                    # Reading each entry validates its compressed data
-                    # and detects corrupt entries before extraction.
-                    if (-not [string]::IsNullOrEmpty($Entry.Name)) {
-                        $EntryStream = $null
-
-                        try {
-                            $EntryStream = $Entry.Open()
-                            $Buffer = [byte[]]::new(81920)
-
-                            while (
-                                $EntryStream.Read(
-                                    $Buffer,
-                                    0,
-                                    $Buffer.Length
-                                ) -gt 0
-                            ) {
-                                # Read the complete entry.
-                            }
-                        }
-                        finally {
-                            if ($null -ne $EntryStream) {
-                                $EntryStream.Dispose()
-                            }
-                        }
-                    }
-                }
-            }
-            finally {
-                $ZipArchive.Dispose()
-            }
-        }
-        catch {
-            throw "ZIP archive validation failed: $($_.Exception.Message)"
-        }
-
-        return $true
-    }
+    # ============================================================
+    # 05. Execute Project Scripts
+    # ============================================================
 
     function Invoke-BootstrapProjectScript {
         [CmdletBinding()]
         param(
             [Parameter(Mandatory)]
-            [ValidateNotNullOrEmpty()]
             [string]$ScriptPath,
 
             [Parameter(Mandatory)]
-            [ValidateNotNullOrEmpty()]
             [string]$Description
         )
 
-        if (-not (
-            Test-Path -LiteralPath $ScriptPath -PathType Leaf
-        )) {
+        if (-not (Test-Path -LiteralPath $ScriptPath -PathType Leaf)) {
             throw "Required script not found: $ScriptPath"
         }
 
+        # Preserve the caller's native exit-code state.
         $PreviousLastExitCode = Get-Variable `
             -Name LASTEXITCODE `
             -Scope Global `
             -ErrorAction SilentlyContinue
 
         $HadPreviousLastExitCode = $null -ne $PreviousLastExitCode
-        $SavedLastExitCode = $null
 
         if ($HadPreviousLastExitCode) {
             $SavedLastExitCode = $PreviousLastExitCode.Value
@@ -379,15 +641,16 @@ The archive may be incomplete or the repository layout may have changed.
         try {
             & $ScriptPath
 
-            if (-not $?) {
+            $InvocationSucceeded = $?
+
+            if (-not $InvocationSucceeded) {
                 throw "$Description failed."
             }
 
             if ($global:LASTEXITCODE -ne 0) {
                 throw (
-                    '{0} failed with exit code {1}.' -f
-                    $Description,
-                    $global:LASTEXITCODE
+                    "$Description failed with exit code " +
+                    "$global:LASTEXITCODE."
                 )
             }
         }
@@ -404,14 +667,16 @@ The archive may be incomplete or the repository layout may have changed.
         }
     }
 
-    # ========================================================
-    # 03. Download and Extract
-    # ========================================================
+    # ============================================================
+    # 06. Download and Extract
+    # ============================================================
 
-    if (-not $PSCmdlet.ShouldProcess(
-        $ArchiveUri,
-        'Download and extract the pwsh-config project archive'
-    )) {
+    if (
+        -not $PSCmdlet.ShouldProcess(
+            $ArchiveUri,
+            'Download, validate, and extract the pwsh-config project archive'
+        )
+    ) {
         return
     }
 
@@ -433,11 +698,9 @@ The archive may be incomplete or the repository layout may have changed.
     $OriginalProgressPreference = $ProgressPreference
 
     try {
-        New-Item `
-            -Path $ExtractionDirectory `
-            -ItemType Directory `
-            -Force |
-            Out-Null
+        [System.IO.Directory]::CreateDirectory(
+            $ExtractionDirectory
+        ) | Out-Null
 
         Write-Host ''
         Write-Host 'Downloading pwsh-config...' -ForegroundColor Cyan
@@ -451,21 +714,25 @@ The archive may be incomplete or the repository layout may have changed.
             -MaximumRedirection 5 `
             -ErrorAction Stop
 
-        Write-Host 'Validating downloaded archive...' -ForegroundColor Cyan
+        if (-not (Test-Path -LiteralPath $ArchivePath -PathType Leaf)) {
+            throw 'The project archive was not downloaded.'
+        }
 
-        Test-PwshConfigArchive -ArchivePath $ArchivePath |
-            Out-Null
+        # Validate the archive before extracting anything.
+        Write-Host ''
+        Write-Host 'Validating project archive...' -ForegroundColor Cyan
 
-        Write-Host 'Archive validation passed.' -ForegroundColor Green
+        Test-PwshConfigArchive -ArchivePath $ArchivePath | Out-Null
 
+        # Extract only after archive validation succeeds.
+        Write-Host ''
         Write-Host 'Extracting project archive...' -ForegroundColor Cyan
 
-        Expand-Archive `
-            -LiteralPath $ArchivePath `
-            -DestinationPath $ExtractionDirectory `
-            -Force `
-            -ErrorAction Stop
+        Expand-PwshConfigArchive `
+            -ArchivePath $ArchivePath `
+            -DestinationPath $ExtractionDirectory
 
+        # Confirm that the extracted project matches the expected layout.
         $ProjectRoot = Find-PwshConfigProjectRoot `
             -ExtractionDirectory $ExtractionDirectory
 
@@ -473,19 +740,25 @@ The archive may be incomplete or the repository layout may have changed.
         Write-Host 'Project archive verified.' -ForegroundColor Green
         Write-Host "Project root: $ProjectRoot"
 
-        # ====================================================
-        # 04. Install Developer Dependencies
-        # ====================================================
+        # ========================================================
+        # 07. Install Developer Dependencies
+        # ========================================================
 
-        if (-not $SkipDependencies) {
+        if ($SkipDependencies) {
+            Write-Host ''
+            Write-Host 'Skipping dependency installation.'
+        }
+        else {
             $SetupPath = Join-Path `
                 -Path $ProjectRoot `
                 -ChildPath 'setup.ps1'
 
-            if ($PSCmdlet.ShouldProcess(
-                $SetupPath,
-                'Install pwsh-config developer dependencies'
-            )) {
+            if (
+                $PSCmdlet.ShouldProcess(
+                    $SetupPath,
+                    'Install pwsh-config developer dependencies'
+                )
+            ) {
                 Write-Host ''
                 Write-Host 'Installing developer dependencies...' -ForegroundColor Cyan
 
@@ -497,24 +770,26 @@ The archive may be incomplete or the repository layout may have changed.
                 Write-Host 'Dependency installation was skipped.'
             }
         }
-        else {
+
+        # ========================================================
+        # 08. Deploy PowerShell Profile
+        # ========================================================
+
+        if ($SkipProfile) {
             Write-Host ''
-            Write-Host 'Skipping dependency installation.'
+            Write-Host 'Skipping profile deployment.'
         }
-
-        # ====================================================
-        # 05. Deploy PowerShell Profile
-        # ====================================================
-
-        if (-not $SkipProfile) {
+        else {
             $ProfileInstallerPath = Join-Path `
                 -Path $ProjectRoot `
                 -ChildPath 'setprofile.ps1'
 
-            if ($PSCmdlet.ShouldProcess(
-                $ProfileInstallerPath,
-                'Deploy the pwsh-config PowerShell profile'
-            )) {
+            if (
+                $PSCmdlet.ShouldProcess(
+                    $ProfileInstallerPath,
+                    'Deploy the pwsh-config PowerShell profile'
+                )
+            ) {
                 Write-Host ''
                 Write-Host 'Deploying PowerShell profile...' -ForegroundColor Cyan
 
@@ -526,10 +801,10 @@ The archive may be incomplete or the repository layout may have changed.
                 Write-Host 'Profile deployment was skipped.'
             }
         }
-        else {
-            Write-Host ''
-            Write-Host 'Skipping profile deployment.'
-        }
+
+        # ========================================================
+        # 09. Completion
+        # ========================================================
 
         Write-Host ''
         Write-Host 'pwsh-config bootstrap completed.' -ForegroundColor Green
@@ -537,13 +812,22 @@ The archive may be incomplete or the repository layout may have changed.
         if (-not $SkipProfile) {
             Write-Host 'Restart PowerShell to load the installed profile.'
         }
+
+        if ($SkipDependencies -and $SkipProfile) {
+            Write-Host ''
+            Write-Host 'Archive-only validation completed.' -ForegroundColor Green
+            Write-Host 'No dependencies were installed and no profile was deployed.'
+        }
     }
     finally {
         $ProgressPreference = $OriginalProgressPreference
 
-        if ($KeepDownload) {
+        if (
+            $KeepDownload -and
+            (Test-Path -LiteralPath $TemporaryRoot -PathType Container)
+        ) {
             Write-Host ''
-            Write-Host "Temporary project files retained: $TemporaryRoot"
+            Write-Host "Temporary project files retained: $TemporaryRoot" -ForegroundColor Yellow
         }
         elseif (
             Test-Path -LiteralPath $TemporaryRoot -PathType Container
@@ -557,8 +841,8 @@ The archive may be incomplete or the repository layout may have changed.
     }
 }
 
-# ============================================================
-# 04. Execute Bootstrap
-# ============================================================
+# ================================================================
+# 10. Execute Bootstrap
+# ================================================================
 
-Invoke-PwshConfigBootstrap @args
+Invoke-PwshConfigBootstrap @PSBoundParameters

@@ -1,4 +1,5 @@
 #Requires -Version 7.0
+#Requires -PSEdition Core
 
 <#
 .SYNOPSIS
@@ -9,16 +10,27 @@
     PowerShell module through PowerShell Gallery.
 
     Features:
-      - Windows platform validation
-      - PowerShell 7.0+ requirement
-      - WinGet prerequisite validation
-      - Installed-package detection
+      - Windows and PowerShell prerequisite validation
+      - WinGet operational validation
+      - Structured WinGet package inventory
+      - Explicit unknown package state
       - Idempotent installation workflow
-      - Executable and module verification
+      - Independent package and executable verification
+      - Expected installation-location verification
       - Process PATH refresh
       - Structured installation results
       - Installation summary
       - Supports -WhatIf and -Confirm
+
+    Package inventory and executable availability are independent.
+    Executable availability does not establish package provenance.
+    Path verification establishes location only, not package ownership.
+
+    Microsoft.WinGet.Client is required for reliable package inventory
+    during an actual installation. The script does not install this
+    module automatically.
+
+    WhatIf previews do not require Microsoft.WinGet.Client.
 
     This script does not install Yazi or configure Yazi-related
     environment variables.
@@ -28,11 +40,11 @@
       - Windows
       - PowerShell 7.0+
       - WinGet
+      - Microsoft.WinGet.Client for actual package-state detection
       - Internet connectivity when installation is required
 
     Terminal-Icons is installed for the current user.
     The module is not imported into the current PowerShell session.
-    Profile configuration is responsible for importing it.
 
     This script does not install Chocolatey or Nerd Fonts.
 
@@ -60,7 +72,7 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
 # ============================================================
-# Configuration
+# 00. Configuration
 # ============================================================
 
 $script:Tools = @(
@@ -161,8 +173,10 @@ $script:ModuleName = 'Terminal-Icons'
 $script:InstallationResults =
     [System.Collections.Generic.List[object]]::new()
 
+$script:PackageInventoryMethod = 'Unavailable'
+
 # ============================================================
-# Result Management
+# 01. Result Management
 # ============================================================
 
 function Add-InstallationResult {
@@ -181,23 +195,41 @@ function Add-InstallationResult {
             'AlreadyInstalled',
             'Failed',
             'Skipped',
+            'Unknown',
             'WhatIf'
         )]
         [string]$Status,
 
+        [Nullable[bool]]$PackageInstalled,
+
+        [bool]$CommandAvailable = $false,
+
+        [bool]$ModuleAvailable = $false,
+
+        [bool]$PathVerified = $false,
+
+        [bool]$Verified = $false,
+
         [string]$Path,
+
+        [string]$DetectionMethod,
 
         [string]$Message
     )
 
     $result = [PSCustomObject]@{
-        Name      = $Name
-        PackageId = $PackageId
-        Command   = $Command
-        Status    = $Status
-        Path      = $Path
-        Verified  = $false
-        Message   = $Message
+        Name             = $Name
+        PackageId        = $PackageId
+        PackageInstalled = $PackageInstalled
+        Command          = $Command
+        CommandAvailable = $CommandAvailable
+        ModuleAvailable  = $ModuleAvailable
+        PathVerified     = $PathVerified
+        Verified         = $Verified
+        Status           = $Status
+        Path             = $Path
+        DetectionMethod  = $DetectionMethod
+        Message          = $Message
     }
 
     $script:InstallationResults.Add($result)
@@ -218,7 +250,7 @@ function Get-InstallationResult {
 }
 
 # ============================================================
-# Platform Validation
+# 02. Platform Validation
 # ============================================================
 
 function Test-SetupPlatform {
@@ -244,7 +276,75 @@ function Test-SetupPlatform {
 }
 
 # ============================================================
-# WinGet Discovery and Execution
+# 03. Native Command Execution
+# ============================================================
+
+function Invoke-WinGetCommand {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [ValidateNotNullOrEmpty()]
+        [string]$Executable,
+
+        [Parameter(Mandatory)]
+        [string[]]$Arguments
+    )
+
+    $nativePreference = Get-Variable `
+        -Name PSNativeCommandUseErrorActionPreference `
+        -ErrorAction SilentlyContinue
+
+    $localPreference = Get-Variable `
+        -Name PSNativeCommandUseErrorActionPreference `
+        -Scope Local `
+        -ErrorAction SilentlyContinue
+
+    $hadLocalPreference = $null -ne $localPreference
+
+    $previousPreference = if ($null -ne $nativePreference) {
+        $nativePreference.Value
+    }
+    else {
+        $null
+    }
+
+    try {
+        $PSNativeCommandUseErrorActionPreference = $false
+
+        $outputItems = @(& $Executable @Arguments 2>&1)
+
+        # Capture immediately. Another native invocation would
+        # overwrite LASTEXITCODE.
+        $exitCode = $LASTEXITCODE
+
+        $output = (
+            $outputItems |
+                ForEach-Object { $_.ToString() }
+        ) -join [Environment]::NewLine
+
+        return [PSCustomObject]@{
+            ExitCode = $exitCode
+            Output   = $output
+        }
+    }
+    finally {
+        if ($hadLocalPreference) {
+            $PSNativeCommandUseErrorActionPreference =
+                $previousPreference
+        }
+        else {
+            Remove-Variable `
+                -Name PSNativeCommandUseErrorActionPreference `
+                -Scope Local `
+                -ErrorAction SilentlyContinue `
+                -WhatIf:$false `
+                -Confirm:$false
+        }
+    }
+}
+
+# ============================================================
+# 04. WinGet Discovery and Validation
 # ============================================================
 
 function Get-WinGetExecutable {
@@ -267,118 +367,172 @@ function Get-WinGetExecutable {
     return $command.Definition
 }
 
-function Invoke-WinGetCommand {
+function Test-WinGetOperational {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
-        [string]$Executable,
-
-        [Parameter(Mandatory)]
-        [string[]]$Arguments
+        [string]$Executable
     )
 
-    $nativePreference = Get-Variable `
-        -Name PSNativeCommandUseErrorActionPreference `
-        -ErrorAction SilentlyContinue
+    $result = Invoke-WinGetCommand `
+        -Executable $Executable `
+        -Arguments @('--version')
 
-    $hadLocalPreference = (
-        Test-Path Variable:PSNativeCommandUseErrorActionPreference
-    )
-
-    $previousPreference = $null
-
-    if ($null -ne $nativePreference) {
-        $previousPreference = $nativePreference.Value
+    if ($result.ExitCode -ne 0) {
+        throw (
+            (
+                'WinGet was found but could not execute successfully. ' +
+                'Exit code: {0}. {1}'
+            ) -f $result.ExitCode, $result.Output
+        )
     }
 
-    try {
-        # Native stderr should be captured as diagnostic output rather
-        # than terminating the installer through PowerShell preferences.
-        $PSNativeCommandUseErrorActionPreference = $false
-
-        $outputItems = @(& $Executable @Arguments 2>&1)
-
-        # Capture the native exit code immediately after execution.
-        $exitCode = $LASTEXITCODE
-
-        $output = (
-            $outputItems |
-                ForEach-Object { $_.ToString() }
-        ) -join [Environment]::NewLine
-
-        return [PSCustomObject]@{
-            ExitCode = $exitCode
-            Output   = $output
-        }
+    if ([string]::IsNullOrWhiteSpace($result.Output)) {
+        throw 'WinGet returned an empty version response.'
     }
-    finally {
-        if ($hadLocalPreference) {
-            $PSNativeCommandUseErrorActionPreference =
-                $previousPreference
-        }
-        else {
-            Remove-Variable `
-                -Name PSNativeCommandUseErrorActionPreference `
-                -Scope Local `
-                -ErrorAction SilentlyContinue
-        }
-    }
+
+    Write-Host (
+        'WinGet version: {0}' -f $result.Output.Trim()
+    ) -ForegroundColor Green
 }
 
 # ============================================================
-# WinGet Package State
+# 05. Structured Package Inventory
 # ============================================================
+
+function Initialize-WinGetPackageInventory {
+    [CmdletBinding()]
+    param()
+
+    $command = Get-Command `
+        -Name 'Get-WinGetPackage' `
+        -CommandType Cmdlet, Function `
+        -ErrorAction SilentlyContinue
+
+    if ($null -eq $command) {
+        try {
+            Import-Module `
+                -Name Microsoft.WinGet.Client `
+                -ErrorAction Stop
+
+            $command = Get-Command `
+                -Name 'Get-WinGetPackage' `
+                -CommandType Cmdlet, Function `
+                -ErrorAction SilentlyContinue
+        }
+        catch {
+            Write-Verbose (
+                'Microsoft.WinGet.Client is unavailable: {0}' -f
+                $_.Exception.Message
+            )
+        }
+    }
+
+    if ($null -eq $command) {
+        $script:PackageInventoryMethod = 'Unavailable'
+
+        Write-Warning (
+            'Structured WinGet package inventory is unavailable. ' +
+            'Package states cannot be established. Install or repair ' +
+            'Microsoft.WinGet.Client before running an actual installation.'
+        )
+
+        return $false
+    }
+
+    $script:PackageInventoryMethod = 'Microsoft.WinGet.Client'
+
+    Write-Host (
+        'Package inventory: Microsoft.WinGet.Client'
+    ) -ForegroundColor Green
+
+    return $true
+}
 
 function Get-WinGetPackageState {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
-        [string]$Executable,
-
-        [Parameter(Mandatory)]
+        [ValidateNotNullOrEmpty()]
         [string]$PackageId
     )
 
-    $arguments = @(
-        'list'
-        '--id'
-        $PackageId
-        '--exact'
-        '--disable-interactivity'
-    )
-
-    $result = Invoke-WinGetCommand `
-        -Executable $Executable `
-        -Arguments $arguments
-
-    if ($result.ExitCode -ne 0) {
-        throw (
-            'Could not determine the installed state of package ' +
-            '"{0}". WinGet returned exit code {1}. {2}' -f
-            $PackageId,
-            $result.ExitCode,
-            $result.Output
-        )
+    if ($script:PackageInventoryMethod -ne 'Microsoft.WinGet.Client') {
+        return [PSCustomObject]@{
+            State     = 'Unknown'
+            Known     = $false
+            Installed = $null
+            PackageId = $PackageId
+            Method    = 'Unavailable'
+            Message   = 'Structured package inventory is unavailable.'
+        }
     }
 
-    # WinGet list output is tabular text. Match the package ID as a
-    # complete token rather than matching a partial package identifier.
-    $escapedId = [regex]::Escape($PackageId)
+    try {
+        $packages = @(
+            Get-WinGetPackage `
+                -Id $PackageId `
+                -MatchOption Equals `
+                -ErrorAction Stop
+        )
 
-    $pattern = '(?im)(?<![\w.-]){0}(?![\w.-])' -f $escapedId
+        $matchingPackages = @(
+            foreach ($package in $packages) {
+                $idProperty = $package.PSObject.Properties['Id']
 
-    $isInstalled = $result.Output -match $pattern
+                if ($null -eq $idProperty) {
+                    $idProperty = $package.PSObject.Properties['PackageIdentifier']
+                }
 
-    return [PSCustomObject]@{
-        Known     = $true
-        Installed = [bool]$isInstalled
-        ExitCode  = $result.ExitCode
-        Output    = $result.Output
+                if ($null -eq $idProperty) {
+                    throw (
+                        'WinGet package inventory returned an object ' +
+                        'without an identifiable package ID.'
+                    )
+                }
+
+                if (
+                    [string]::Equals(
+                        [string]$idProperty.Value,
+                        $PackageId,
+                        [StringComparison]::OrdinalIgnoreCase
+                    )
+                ) {
+                    $package
+                }
+            }
+        )
+
+        $installed = $matchingPackages.Count -gt 0
+
+        return [PSCustomObject]@{
+            State     = if ($installed) { 'Installed' } else { 'NotInstalled' }
+            Known     = $true
+            Installed = $installed
+            PackageId = $PackageId
+            Method    = 'Microsoft.WinGet.Client'
+            Message   = if ($installed) {
+                'Exact package identifier found in package inventory.'
+            }
+            else {
+                'Exact package identifier not found in package inventory.'
+            }
+        }
+    }
+    catch {
+        return [PSCustomObject]@{
+            State     = 'Unknown'
+            Known     = $false
+            Installed = $null
+            PackageId = $PackageId
+            Method    = 'Microsoft.WinGet.Client'
+            Message   = $_.Exception.Message
+        }
     }
 }
 
 # ============================================================
-# Executable Discovery
+# 06. Executable Discovery
 # ============================================================
 
 function Get-ExecutableCandidates {
@@ -391,17 +545,27 @@ function Get-ExecutableCandidates {
     $candidates = [System.Collections.Generic.List[string]]::new()
 
     if ($Command -eq 'unzip') {
-        $directories = @(
-            (Join-Path $env:ProgramFiles 'GnuWin32\bin')
-            (Join-Path ${env:ProgramFiles(x86)} 'GnuWin32\bin')
-            (Join-Path $env:LOCALAPPDATA 'Programs\GnuWin32\bin')
-        )
+        $directories = [System.Collections.Generic.List[string]]::new()
+
+        if (-not [string]::IsNullOrWhiteSpace($env:ProgramFiles)) {
+            $directories.Add(
+                (Join-Path $env:ProgramFiles 'GnuWin32\bin')
+            )
+        }
+
+        if (-not [string]::IsNullOrWhiteSpace(${env:ProgramFiles(x86)})) {
+            $directories.Add(
+                (Join-Path ${env:ProgramFiles(x86)} 'GnuWin32\bin')
+            )
+        }
+
+        if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+            $directories.Add(
+                (Join-Path $env:LOCALAPPDATA 'Programs\GnuWin32\bin')
+            )
+        }
 
         foreach ($directory in $directories) {
-            if ([string]::IsNullOrWhiteSpace($directory)) {
-                continue
-            }
-
             $candidate = Join-Path $directory 'unzip.exe'
 
             if (-not $candidates.Contains($candidate)) {
@@ -417,6 +581,7 @@ function Find-DeveloperTool {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
+        [ValidateNotNullOrEmpty()]
         [string]$Command
     )
 
@@ -424,7 +589,7 @@ function Find-DeveloperTool {
         if (Test-Path -LiteralPath $candidate -PathType Leaf) {
             return [PSCustomObject]@{
                 Name = $Command
-                Path = $candidate
+                Path = (Get-Item -LiteralPath $candidate).FullName
             }
         }
     }
@@ -454,15 +619,147 @@ function Find-DeveloperTool {
 }
 
 # ============================================================
-# Process PATH Management
+# 07. Installation Location Verification
+# ============================================================
+
+function Get-ExpectedInstallationRoots {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$PackageId
+    )
+
+    $roots = [System.Collections.Generic.List[string]]::new()
+
+    if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+        $roots.Add(
+            (Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links')
+        )
+
+        $roots.Add(
+            (Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages')
+        )
+
+        $roots.Add(
+            (Join-Path $env:LOCALAPPDATA 'Programs')
+        )
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($env:ProgramFiles)) {
+        $roots.Add(
+            (Join-Path $env:ProgramFiles 'WinGet\Links')
+        )
+
+        $roots.Add(
+            (Join-Path $env:ProgramFiles 'WinGet\Packages')
+        )
+    }
+
+    # Known traditional installation locations.
+    if ($PackageId -eq 'Git.Git') {
+        if (-not [string]::IsNullOrWhiteSpace($env:ProgramFiles)) {
+            $roots.Add(
+                (Join-Path $env:ProgramFiles 'Git')
+            )
+        }
+
+        if (-not [string]::IsNullOrWhiteSpace(${env:ProgramFiles(x86)})) {
+            $roots.Add(
+                (Join-Path ${env:ProgramFiles(x86)} 'Git')
+            )
+        }
+    }
+
+    if ($PackageId -in @('GnuWin32.Tar', 'GnuWin32.UnZip')) {
+        if (-not [string]::IsNullOrWhiteSpace($env:ProgramFiles)) {
+            $roots.Add(
+                (Join-Path $env:ProgramFiles 'GnuWin32')
+            )
+        }
+
+        if (-not [string]::IsNullOrWhiteSpace(${env:ProgramFiles(x86)})) {
+            $roots.Add(
+                (Join-Path ${env:ProgramFiles(x86)} 'GnuWin32')
+            )
+        }
+    }
+
+    $normalizedRoots = [System.Collections.Generic.List[string]]::new()
+
+    foreach ($root in $roots) {
+        if ([string]::IsNullOrWhiteSpace($root)) {
+            continue
+        }
+
+        try {
+            $normalized = [System.IO.Path]::GetFullPath($root).
+                TrimEnd('\') + '\'
+
+            if (-not $normalizedRoots.Contains($normalized)) {
+                $normalizedRoots.Add($normalized)
+            }
+        }
+        catch {
+            Write-Verbose (
+                'Could not normalize installation root {0}: {1}' -f
+                $root,
+                $_.Exception.Message
+            )
+        }
+    }
+
+    return $normalizedRoots
+}
+
+function Test-DeveloperToolPath {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [ValidateNotNullOrEmpty()]
+        [string]$Path,
+
+        [Parameter(Mandatory)]
+        [ValidateNotNullOrEmpty()]
+        [string]$PackageId
+    )
+
+    try {
+        $fullPath = [System.IO.Path]::GetFullPath($Path)
+
+        $roots = Get-ExpectedInstallationRoots `
+            -PackageId $PackageId
+
+        foreach ($root in $roots) {
+            if (
+                $fullPath.StartsWith(
+                    $root,
+                    [StringComparison]::OrdinalIgnoreCase
+                )
+            ) {
+                return $true
+            }
+        }
+
+        return $false
+    }
+    catch {
+        Write-Verbose (
+            'Could not verify executable location: {0}' -f
+            $_.Exception.Message
+        )
+
+        return $false
+    }
+}
+
+# ============================================================
+# 08. Process PATH Management
 # ============================================================
 
 function Update-ProcessPath {
     [CmdletBinding()]
     param()
 
-    # Prefer the current persistent Machine and User PATH entries.
-    # Append the existing process PATH to retain process-only entries.
     $pathSources = @(
         [Environment]::GetEnvironmentVariable('Path', 'Machine')
         [Environment]::GetEnvironmentVariable('Path', 'User')
@@ -501,11 +798,14 @@ function Update-ProcessPath {
 }
 
 # ============================================================
-# Developer Tool Installation
+# 09. Developer Tool Installation
 # ============================================================
 
 function Install-DeveloperTools {
-    [CmdletBinding(SupportsShouldProcess)]
+    [CmdletBinding(
+        SupportsShouldProcess,
+        ConfirmImpact = 'Medium'
+    )]
     param(
         [Parameter(Mandatory)]
         [string]$WinGetExecutable
@@ -523,16 +823,52 @@ function Install-DeveloperTools {
             $tool.PackageId
         ) -ForegroundColor Cyan
 
+        # WhatIf must not depend on package inventory.
+        # ShouldProcess emits the standard WhatIf preview.
+        if ($WhatIfPreference) {
+            $action = 'Install {0} through WinGet' -f $tool.Name
+
+            $null = $PSCmdlet.ShouldProcess(
+                $tool.PackageId,
+                $action
+            )
+
+            Add-InstallationResult `
+                -Name $tool.Name `
+                -PackageId $tool.PackageId `
+                -Command $tool.Command `
+                -Status WhatIf `
+                -DetectionMethod 'Not queried during WhatIf' `
+                -Message 'Installation previewed; no changes made.' |
+                Out-Null
+
+            continue
+        }
+
         try {
             $packageState = Get-WinGetPackageState `
-                -Executable $WinGetExecutable `
                 -PackageId $tool.PackageId
 
-            if (-not $packageState.Known) {
-                throw (
-                    'WinGet could not determine the package state for ' +
-                    $tool.PackageId
+            if ($packageState.State -eq 'Unknown') {
+                Add-InstallationResult `
+                    -Name $tool.Name `
+                    -PackageId $tool.PackageId `
+                    -Command $tool.Command `
+                    -Status Unknown `
+                    -DetectionMethod $packageState.Method `
+                    -Message (
+                        'Package state is unknown. Installation was not ' +
+                        'attempted to avoid an unsafe installation decision. ' +
+                        $packageState.Message
+                    ) |
+                    Out-Null
+
+                Write-Warning (
+                    'Cannot safely determine package state: {0}' -f
+                    $tool.Name
                 )
+
+                continue
             }
 
             if ($packageState.Installed) {
@@ -541,7 +877,9 @@ function Install-DeveloperTools {
                     -PackageId $tool.PackageId `
                     -Command $tool.Command `
                     -Status AlreadyInstalled `
-                    -Message 'WinGet reports that this package is installed.' |
+                    -PackageInstalled $true `
+                    -DetectionMethod $packageState.Method `
+                    -Message $packageState.Message |
                     Out-Null
 
                 Write-Host (
@@ -554,19 +892,14 @@ function Install-DeveloperTools {
             $action = 'Install {0} through WinGet' -f $tool.Name
 
             if (-not $PSCmdlet.ShouldProcess($tool.PackageId, $action)) {
-                $status = if ($WhatIfPreference) {
-                    'WhatIf'
-                }
-                else {
-                    'Skipped'
-                }
-
                 Add-InstallationResult `
                     -Name $tool.Name `
                     -PackageId $tool.PackageId `
                     -Command $tool.Command `
-                    -Status $status `
-                    -Message 'Installation was not performed.' |
+                    -Status Skipped `
+                    -PackageInstalled $false `
+                    -DetectionMethod $packageState.Method `
+                    -Message 'Installation was declined.' |
                     Out-Null
 
                 continue
@@ -599,6 +932,7 @@ function Install-DeveloperTools {
                     -PackageId $tool.PackageId `
                     -Command $tool.Command `
                     -Status Installed `
+                    -DetectionMethod $packageState.Method `
                     -Message 'WinGet completed the installation.' |
                     Out-Null
 
@@ -609,29 +943,29 @@ function Install-DeveloperTools {
                 continue
             }
 
-            # A failed install is not automatically treated as an
-            # already-installed package. Re-query and require both
-            # a successful query and a positive installed result.
+            # Re-query after failure. Never interpret a failed query
+            # as evidence that the package is absent.
             $updatedState = Get-WinGetPackageState `
-                -Executable $WinGetExecutable `
                 -PackageId $tool.PackageId
 
-            if ($updatedState.Installed) {
+            if (
+                $updatedState.Known -and
+                $updatedState.Installed
+            ) {
                 Add-InstallationResult `
                     -Name $tool.Name `
                     -PackageId $tool.PackageId `
                     -Command $tool.Command `
                     -Status AlreadyInstalled `
+                    -PackageInstalled $true `
+                    -DetectionMethod $updatedState.Method `
                     -Message (
-                        'WinGet returned exit code {0}, but its package ' +
-                        'inventory confirms that the package is installed.' -f
-                        $installResult.ExitCode
+                        (
+                            'WinGet returned exit code {0}, but package ' +
+                            'inventory confirms that the package is installed.'
+                        ) -f $installResult.ExitCode
                     ) |
                     Out-Null
-
-                Write-Host (
-                    '{0} is installed.' -f $tool.Name
-                ) -ForegroundColor Green
 
                 continue
             }
@@ -642,11 +976,19 @@ function Install-DeveloperTools {
                 $installResult.Output
             )
 
+            $status = if ($updatedState.State -eq 'Unknown') {
+                'Unknown'
+            }
+            else {
+                'Failed'
+            }
+
             Add-InstallationResult `
                 -Name $tool.Name `
                 -PackageId $tool.PackageId `
                 -Command $tool.Command `
-                -Status Failed `
+                -Status $status `
+                -DetectionMethod $updatedState.Method `
                 -Message $message |
                 Out-Null
 
@@ -675,7 +1017,7 @@ function Install-DeveloperTools {
 }
 
 # ============================================================
-# Terminal-Icons
+# 10. Terminal-Icons
 # ============================================================
 
 function Test-TerminalIconsInstalled {
@@ -684,14 +1026,18 @@ function Test-TerminalIconsInstalled {
 
     $module = Get-Module `
         -ListAvailable `
-        -Name $script:ModuleName |
+        -Name $script:ModuleName `
+        -ErrorAction SilentlyContinue |
         Select-Object -First 1
 
     return ($null -ne $module)
 }
 
 function Install-TerminalIcons {
-    [CmdletBinding(SupportsShouldProcess)]
+    [CmdletBinding(
+        SupportsShouldProcess,
+        ConfirmImpact = 'Medium'
+    )]
     param()
 
     Write-Host ''
@@ -701,7 +1047,7 @@ function Install-TerminalIcons {
         Add-InstallationResult `
             -Name $script:ModuleName `
             -PackageId 'PSGallery:Terminal-Icons' `
-            -Command 'Terminal-Icons' `
+            -ModuleAvailable $true `
             -Status AlreadyInstalled `
             -Message 'PowerShell module is already available.' |
             Out-Null
@@ -715,20 +1061,28 @@ function Install-TerminalIcons {
 
     $action = 'Install Terminal-Icons from PowerShell Gallery'
 
-    if (-not $PSCmdlet.ShouldProcess($script:ModuleName, $action)) {
-        $status = if ($WhatIfPreference) {
-            'WhatIf'
-        }
-        else {
-            'Skipped'
-        }
+    if ($WhatIfPreference) {
+        $null = $PSCmdlet.ShouldProcess(
+            $script:ModuleName,
+            $action
+        )
 
         Add-InstallationResult `
             -Name $script:ModuleName `
             -PackageId 'PSGallery:Terminal-Icons' `
-            -Command 'Terminal-Icons' `
-            -Status $status `
-            -Message 'Module installation was not performed.' |
+            -Status WhatIf `
+            -Message 'Module installation previewed; no changes made.' |
+            Out-Null
+
+        return
+    }
+
+    if (-not $PSCmdlet.ShouldProcess($script:ModuleName, $action)) {
+        Add-InstallationResult `
+            -Name $script:ModuleName `
+            -PackageId 'PSGallery:Terminal-Icons' `
+            -Status Skipped `
+            -Message 'Module installation was declined.' |
             Out-Null
 
         return
@@ -749,26 +1103,34 @@ function Install-TerminalIcons {
                 Add-InstallationResult `
                     -Name $script:ModuleName `
                     -PackageId 'PSGallery:Terminal-Icons' `
-                    -Command 'Terminal-Icons' `
                     -Status Skipped `
-                    -Message 'PowerShell Gallery registration was not performed.' |
+                    -Message 'PowerShell Gallery registration was declined.' |
                     Out-Null
 
                 return
             }
 
-            Register-PSRepository -Default -ErrorAction Stop
+            # The registration action has received approval.
+            # Suppress another nested confirmation or WhatIf check.
+            Register-PSRepository `
+                -Default `
+                -Confirm:$false `
+                -WhatIf:$false `
+                -ErrorAction Stop
         }
 
         Write-Host (
             'Installing Terminal-Icons...'
         ) -ForegroundColor Yellow
 
+        # The parent ShouldProcess check has already received approval.
         Install-Module `
             -Name $script:ModuleName `
             -Repository PSGallery `
             -Scope CurrentUser `
             -Force `
+            -Confirm:$false `
+            -WhatIf:$false `
             -ErrorAction Stop
 
         if (-not (Test-TerminalIconsInstalled)) {
@@ -778,8 +1140,8 @@ function Install-TerminalIcons {
         Add-InstallationResult `
             -Name $script:ModuleName `
             -PackageId 'PSGallery:Terminal-Icons' `
-            -Command 'Terminal-Icons' `
             -Status Installed `
+            -ModuleAvailable $true `
             -Message 'PowerShell module installed and verified.' |
             Out-Null
 
@@ -791,7 +1153,6 @@ function Install-TerminalIcons {
         Add-InstallationResult `
             -Name $script:ModuleName `
             -PackageId 'PSGallery:Terminal-Icons' `
-            -Command 'Terminal-Icons' `
             -Status Failed `
             -Message $_.Exception.Message |
             Out-Null
@@ -804,7 +1165,7 @@ function Install-TerminalIcons {
 }
 
 # ============================================================
-# Installation Verification
+# 11. Developer Tool Verification
 # ============================================================
 
 function Test-DeveloperTools {
@@ -821,70 +1182,94 @@ function Test-DeveloperTools {
             continue
         }
 
-        if ($result.Status -in @('WhatIf', 'Skipped', 'Failed')) {
+        if (
+            $result.Status -in @(
+                'WhatIf',
+                'Skipped',
+                'Unknown',
+                'Failed'
+            )
+        ) {
             continue
         }
 
+        # Package inventory is refreshed independently.
+        $packageState = Get-WinGetPackageState `
+            -PackageId $tool.PackageId
+
+        if ($packageState.Known) {
+            $result.PackageInstalled = $packageState.Installed
+            $result.DetectionMethod = $packageState.Method
+        }
+        else {
+            $result.PackageInstalled = $null
+        }
+
+        # Executable availability is an independent check.
         $executable = Find-DeveloperTool -Command $tool.Command
 
         if ($null -eq $executable) {
-            $result.Status = 'Failed'
+            $result.CommandAvailable = $false
             $result.Verified = $false
+            $result.PathVerified = $false
+            $result.Status = 'Failed'
+
             $result.Message = (
-                'The package is installed or installation completed, ' +
-                'but executable "{0}" could not be found.' -f
-                $tool.Command
+                'The package installation was recorded, but executable ' +
+                '"{0}" could not be resolved.' -f $tool.Command
             )
 
             Write-Host (
-                'Verification failed: {0} ({1})' -f
-                $tool.Name,
-                $tool.Command
+                'Command unavailable: {0}' -f $tool.Name
             ) -ForegroundColor Red
 
             continue
         }
 
         $result.Path = $executable.Path
+        $result.CommandAvailable = $true
+
+        # Verified means command availability only.
         $result.Verified = $true
 
+        # PathVerified establishes location, not package ownership.
+        $result.PathVerified = Test-DeveloperToolPath `
+            -Path $executable.Path `
+            -PackageId $tool.PackageId
+
+        $locationStatus = if ($result.PathVerified) {
+            'Expected location'
+        }
+        else {
+            'Location not verified'
+        }
+
+        $packageStatus = if ($null -eq $result.PackageInstalled) {
+            'Package state unknown'
+        }
+        elseif ($result.PackageInstalled) {
+            'Package detected'
+        }
+        else {
+            'Package not detected'
+        }
+
         Write-Host (
-            'Verified {0}: {1}' -f
+            'Command available: {0} ({1})' -f
             $tool.Name,
             $executable.Path
         ) -ForegroundColor Green
-    }
 
-    $moduleResult = Get-InstallationResult -Name $script:ModuleName
-
-    if (
-        $null -ne $moduleResult -and
-        $moduleResult.Status -notin @('WhatIf', 'Skipped', 'Failed')
-    ) {
-        if (Test-TerminalIconsInstalled) {
-            $moduleResult.Verified = $true
-
-            Write-Host (
-                'Verified PowerShell module: {0}' -f
-                $script:ModuleName
-            ) -ForegroundColor Green
-        }
-        else {
-            $moduleResult.Status = 'Failed'
-            $moduleResult.Verified = $false
-            $moduleResult.Message = (
-                'Terminal-Icons could not be found after installation.'
-            )
-
-            Write-Host (
-                'Verification failed: {0}' -f $script:ModuleName
-            ) -ForegroundColor Red
-        }
+        Write-Host (
+            '  {0} | {1}' -f
+            $packageStatus,
+            $locationStatus
+        ) -ForegroundColor DarkGray
     }
 }
 
 # ============================================================
-# Installation Summary
+# 12. Installation Summary
 # ============================================================
 
 function Show-InstallationSummary {
@@ -892,9 +1277,9 @@ function Show-InstallationSummary {
     param()
 
     Write-Host ''
-    Write-Host ('=' * 76) -ForegroundColor Cyan
+    Write-Host ('=' * 100) -ForegroundColor Cyan
     Write-Host ' Developer Tools Installation Summary' -ForegroundColor Cyan
-    Write-Host ('=' * 76) -ForegroundColor Cyan
+    Write-Host ('=' * 100) -ForegroundColor Cyan
 
     if ($script:InstallationResults.Count -eq 0) {
         Write-Host 'No installation results were recorded.'
@@ -902,7 +1287,14 @@ function Show-InstallationSummary {
     }
 
     $script:InstallationResults |
-        Select-Object Name, Status, Verified, Message |
+        Select-Object `
+            Name,
+            Status,
+            PackageInstalled,
+            CommandAvailable,
+            ModuleAvailable,
+            PathVerified,
+            Verified |
         Format-Table -AutoSize -Wrap |
         Out-Host
 
@@ -925,6 +1317,11 @@ function Show-InstallationSummary {
         Skipped = @(
             $script:InstallationResults |
                 Where-Object Status -EQ 'Skipped'
+        ).Count
+
+        Unknown = @(
+            $script:InstallationResults |
+                Where-Object Status -EQ 'Unknown'
         ).Count
 
         WhatIf = @(
@@ -953,14 +1350,18 @@ function Show-InstallationSummary {
     ) -ForegroundColor Yellow
 
     Write-Host (
+        '  Unknown:            {0}' -f $counts.Unknown
+    ) -ForegroundColor Yellow
+
+    Write-Host (
         '  WhatIf:             {0}' -f $counts.WhatIf
     ) -ForegroundColor Cyan
 
-    Write-Host ('=' * 76) -ForegroundColor Cyan
+    Write-Host ('=' * 100) -ForegroundColor Cyan
 }
 
 # ============================================================
-# Main
+# 13. Main
 # ============================================================
 
 try {
@@ -977,7 +1378,7 @@ try {
     Test-SetupPlatform
 
     # --------------------------------------------------------
-    # Verify WinGet
+    # Discover and validate WinGet
     # --------------------------------------------------------
 
     Write-Host ''
@@ -992,18 +1393,46 @@ try {
         )
     }
 
-    Write-Host (
-        'WinGet found: {0}' -f $wingetExecutable
-    ) -ForegroundColor Green
+    Test-WinGetOperational -Executable $wingetExecutable
+
+    # --------------------------------------------------------
+    # Initialize package inventory only for real installations
+    # --------------------------------------------------------
+
+    if ($WhatIfPreference) {
+        Write-Host ''
+        Write-Host (
+            'Skipping package inventory during WhatIf preview.'
+        ) -ForegroundColor DarkGray
+    }
+    else {
+        Write-Host ''
+        Write-Host 'Initializing package inventory...' -ForegroundColor Cyan
+
+        Initialize-WinGetPackageInventory |
+            Out-Null
+    }
+
+    # --------------------------------------------------------
+    # Propagate caller confirmation preferences
+    # --------------------------------------------------------
+
+    $confirmRequested = (
+        $PSBoundParameters.ContainsKey('Confirm') -and
+        [bool]$PSBoundParameters['Confirm']
+    )
 
     # --------------------------------------------------------
     # Install developer tools
     # --------------------------------------------------------
 
-    Install-DeveloperTools -WinGetExecutable $wingetExecutable
+    Install-DeveloperTools `
+        -WinGetExecutable $wingetExecutable `
+        -WhatIf:$WhatIfPreference `
+        -Confirm:$confirmRequested
 
     # --------------------------------------------------------
-    # Refresh PATH after successful installation actions
+    # Refresh process PATH after installation
     # --------------------------------------------------------
 
     $hasInstallationActions = @(
@@ -1019,13 +1448,17 @@ try {
     # Verify developer tools
     # --------------------------------------------------------
 
-    Test-DeveloperTools
+    if (-not $WhatIfPreference) {
+        Test-DeveloperTools
+    }
 
     # --------------------------------------------------------
     # Install Terminal-Icons
     # --------------------------------------------------------
 
-    Install-TerminalIcons
+    Install-TerminalIcons `
+        -WhatIf:$WhatIfPreference `
+        -Confirm:$confirmRequested
 
     # --------------------------------------------------------
     # Show final results
@@ -1034,7 +1467,7 @@ try {
     Show-InstallationSummary
 
     # --------------------------------------------------------
-    # Report failures
+    # Report failures and unknown states
     # --------------------------------------------------------
 
     $failedResults = @(
@@ -1042,10 +1475,25 @@ try {
             Where-Object Status -EQ 'Failed'
     )
 
+    $unknownResults = @(
+        $script:InstallationResults |
+            Where-Object Status -EQ 'Unknown'
+    )
+
     if ($failedResults.Count -gt 0) {
         throw (
             'Setup completed with {0} failure(s).' -f
             $failedResults.Count
+        )
+    }
+
+    if (-not $WhatIfPreference -and $unknownResults.Count -gt 0) {
+        throw (
+            (
+                'Setup could not establish the package state of {0} ' +
+                'item(s). Install or repair Microsoft.WinGet.Client ' +
+                'and run setup.ps1 again.'
+            ) -f $unknownResults.Count
         )
     }
 
