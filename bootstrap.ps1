@@ -10,9 +10,8 @@
     safely extracts the project, verifies the project structure, and
     optionally installs dependencies and deploys the PowerShell profile.
 
-    The downloaded project is extracted into a temporary directory.
-    The installed profile does not depend on this temporary directory
-    or on the Git repository location.
+    Project files are extracted into a temporary directory. The installed
+    profile does not depend on that temporary directory or the Git repository.
 
     Git is not required.
 
@@ -110,7 +109,8 @@ function Invoke-PwshConfigBootstrap {
         $Branch.StartsWith('/') -or
         $Branch.EndsWith('/') -or
         $Branch.Contains('//') -or
-        $Branch.Split('/') -contains '..'
+        $Branch.Split('/') -contains '..' -or
+        $Branch.Split('/') -contains '.'
     ) {
         throw "Invalid GitHub branch name: $Branch"
     }
@@ -132,12 +132,12 @@ function Invoke-PwshConfigBootstrap {
         $EncodedBranch
     )
 
-    $ProjectUrl = 'https://github.com/{0}/{1}' -f `
+    $ProjectUrl = 'https://github.com/{0}/{1}' -f
         $RepositoryOwner,
         $RepositoryName
 
     # ============================================================
-    # 01. Preview
+    # 01. WhatIf Preview
     # ============================================================
 
     if ($WhatIfPreference) {
@@ -155,14 +155,15 @@ function Invoke-PwshConfigBootstrap {
             Write-Host 'Dependency installation: skipped.'
         }
         else {
-            Write-Host 'Would run setup.ps1.'
+            Write-Host 'Would verify Microsoft.WinGet.Client.'
+            Write-Host 'Would run setup.ps1 in a separate PowerShell process.'
         }
 
         if ($SkipProfile) {
             Write-Host 'Profile deployment: skipped.'
         }
         else {
-            Write-Host 'Would run setprofile.ps1.'
+            Write-Host 'Would run setprofile.ps1 in a separate PowerShell process.'
         }
 
         if ($KeepDownload) {
@@ -178,7 +179,46 @@ function Invoke-PwshConfigBootstrap {
     }
 
     # ============================================================
-    # 02. ZIP Archive Validation
+    # 02. Dependency Prerequisites
+    # ============================================================
+
+    function Test-PwshConfigSetupPrerequisites {
+        [CmdletBinding()]
+        param()
+
+        $AvailableModules = @(
+            Get-Module -ListAvailable -Name 'Microsoft.WinGet.Client'
+        )
+
+        if ($AvailableModules.Count -eq 0) {
+            throw @'
+The required PowerShell module Microsoft.WinGet.Client is not installed.
+
+Dependency installation cannot proceed because setup.ps1 requires this
+module for strict WinGet package inventory.
+
+Install it in the current user scope, then run bootstrap.ps1 again:
+
+    Install-Module Microsoft.WinGet.Client -Scope CurrentUser -Repository PSGallery -Force
+
+The bootstrap does not install or update this module automatically.
+'@
+        }
+
+        $SelectedModule = $AvailableModules |
+            Sort-Object Version -Descending |
+            Select-Object -First 1
+
+        Write-Host (
+            'WinGet module available: Microsoft.WinGet.Client {0}' -f
+            $SelectedModule.Version
+        ) -ForegroundColor Green
+
+        return $true
+    }
+
+    # ============================================================
+    # 03. ZIP Archive Validation
     # ============================================================
 
     function Test-PwshConfigArchive {
@@ -198,7 +238,6 @@ function Invoke-PwshConfigBootstrap {
             throw 'The downloaded archive is empty.'
         }
 
-        # Prevent unexpectedly large downloads.
         $MaximumArchiveSize = 512MB
 
         if ($ArchiveItem.Length -gt $MaximumArchiveSize) {
@@ -247,12 +286,10 @@ function Invoke-PwshConfigBootstrap {
                     throw 'Archive contains an entry with an empty name.'
                 }
 
-                # ZIP paths must use forward slashes.
                 if ($EntryName.Contains('\')) {
                     throw "Archive contains an invalid path: $EntryName"
                 }
 
-                # Reject absolute paths and rooted paths.
                 if (
                     $EntryName.StartsWith('/') -or
                     $EntryName -match '^[A-Za-z]:' -or
@@ -321,7 +358,7 @@ function Invoke-PwshConfigBootstrap {
                     throw 'Archive exceeds the 1 GB uncompressed size limit.'
                 }
 
-                # Read every file entry to detect incomplete or corrupt data.
+                # Read each entry to detect corrupt or incomplete data.
                 $EntryStream = $null
 
                 try {
@@ -381,7 +418,7 @@ function Invoke-PwshConfigBootstrap {
     }
 
     # ============================================================
-    # 03. Safe Archive Extraction
+    # 04. Safe Archive Extraction
     # ============================================================
 
     function Expand-PwshConfigArchive {
@@ -433,7 +470,7 @@ function Invoke-PwshConfigBootstrap {
                     )
                 )
 
-                # Defense in depth: prevent extraction outside the root.
+                # Prevent extraction outside the destination directory.
                 if (
                     -not $DestinationFile.StartsWith(
                         $RootPrefix,
@@ -497,7 +534,7 @@ function Invoke-PwshConfigBootstrap {
     }
 
     # ============================================================
-    # 04. Project Root Validation
+    # 05. Project Root Validation
     # ============================================================
 
     function Find-PwshConfigProjectRoot {
@@ -515,36 +552,37 @@ function Invoke-PwshConfigBootstrap {
             throw "Extraction directory not found: $ExtractionDirectory"
         }
 
-$RequiredFiles = @(
-    'setup.ps1'
-    'setprofile.ps1'
-    'uninstall.ps1'
-    'Microsoft.PowerShell_profile.ps1'
-    'New-HETFSCustom.ps1'
+        $RequiredFiles = @(
+            'setup.ps1'
+            'setprofile.ps1'
+            'uninstall.ps1'
+            'Microsoft.PowerShell_profile.ps1'
+            'New-HETFSCustom.ps1'
 
-    'profile\00-core.ps1'
-    'profile\01-environment.ps1'
-    'profile\02-editor.ps1'
-    'profile\03-aliases.ps1'
-    'profile\04-functions.ps1'
-    'profile\05-navigation.ps1'
-    'profile\06-git.ps1'
-    'profile\07-psreadline.ps1'
-    'profile\08-completions.ps1'
-    'profile\09-prompt.ps1'
-    'profile\10-docker.ps1'
-    'profile\11-eza.ps1'
-    'profile\12-bat.ps1'
-    'profile\13-ripgrep.ps1'
-    'profile\14-delta.ps1'
-    'profile\15-fzf.ps1'
-    'profile\16-zoxide.ps1'
-    'profile\17-help.ps1'
+            'profile\00-core.ps1'
+            'profile\01-environment.ps1'
+            'profile\02-editor.ps1'
+            'profile\03-aliases.ps1'
+            'profile\04-functions.ps1'
+            'profile\05-navigation.ps1'
+            'profile\06-git.ps1'
+            'profile\07-psreadline.ps1'
+            'profile\08-completions.ps1'
+            'profile\09-prompt.ps1'
+            'profile\10-docker.ps1'
+            'profile\11-eza.ps1'
+            'profile\12-bat.ps1'
+            'profile\13-ripgrep.ps1'
+            'profile\14-delta.ps1'
+            'profile\15-fzf.ps1'
+            'profile\16-zoxide.ps1'
+            'profile\17-help.ps1'
 
-    'profile.d\windows.ps1'
-    'profile.d\linux.ps1'
-    'profile.d\macOS.ps1'
-)
+            'profile.d\windows.ps1'
+            'profile.d\linux.ps1'
+            'profile.d\macOS.ps1'
+        )
+
         $SetupFiles = @(
             Get-ChildItem `
                 -LiteralPath $ExtractionDirectory `
@@ -607,68 +645,74 @@ The downloaded archive may be incomplete or have an unexpected layout.
     }
 
     # ============================================================
-    # 05. Execute Project Scripts
+    # 06. Execute Project Scripts in a Child Process
     # ============================================================
 
     function Invoke-BootstrapProjectScript {
         [CmdletBinding()]
         param(
             [Parameter(Mandatory)]
+            [ValidateScript({
+                Test-Path -LiteralPath $_ -PathType Leaf
+            })]
             [string]$ScriptPath,
 
             [Parameter(Mandatory)]
+            [ValidateNotNullOrEmpty()]
             [string]$Description
         )
 
-        if (-not (Test-Path -LiteralPath $ScriptPath -PathType Leaf)) {
-            throw "Required script not found: $ScriptPath"
+        $PowerShellExecutable = Join-Path `
+            -Path $PSHOME `
+            -ChildPath 'pwsh.exe'
+
+        if (
+            -not (
+                Test-Path `
+                    -LiteralPath $PowerShellExecutable `
+                    -PathType Leaf
+            )
+        ) {
+            throw "PowerShell executable not found: $PowerShellExecutable"
         }
 
-        # Preserve the caller's native exit-code state.
-        $PreviousLastExitCode = Get-Variable `
-            -Name LASTEXITCODE `
-            -Scope Global `
-            -ErrorAction SilentlyContinue
+        $ResolvedScriptPath = (
+            Resolve-Path -LiteralPath $ScriptPath -ErrorAction Stop
+        ).Path
 
-        $HadPreviousLastExitCode = $null -ne $PreviousLastExitCode
+        Write-Host "Executing $Description in a separate PowerShell process..." `
+            -ForegroundColor Cyan
 
-        if ($HadPreviousLastExitCode) {
-            $SavedLastExitCode = $PreviousLastExitCode.Value
-        }
-
-        $global:LASTEXITCODE = 0
+        $PreviousLastExitCode = $global:LASTEXITCODE
 
         try {
-            & $ScriptPath
+            $global:LASTEXITCODE = 0
 
-            $InvocationSucceeded = $?
+            & $PowerShellExecutable `
+                -NoLogo `
+                -NoProfile `
+                -NonInteractive `
+                -File $ResolvedScriptPath
 
-            if (-not $InvocationSucceeded) {
-                throw "$Description failed."
-            }
+            $ChildExitCode = $LASTEXITCODE
 
-            if ($global:LASTEXITCODE -ne 0) {
+            if ($ChildExitCode -ne 0) {
                 throw (
-                    "$Description failed with exit code " +
-                    "$global:LASTEXITCODE."
+                    '{0} failed with exit code {1}.' -f
+                    $Description,
+                    $ChildExitCode
                 )
             }
         }
         finally {
-            if ($HadPreviousLastExitCode) {
-                $global:LASTEXITCODE = $SavedLastExitCode
-            }
-            else {
-                Remove-Variable `
-                    -Name LASTEXITCODE `
-                    -Scope Global `
-                    -ErrorAction SilentlyContinue
-            }
+            $global:LASTEXITCODE = $PreviousLastExitCode
         }
+
+        Write-Host "$Description completed successfully." -ForegroundColor Green
     }
 
     # ============================================================
-    # 06. Download and Extract
+    # 07. Download and Extract
     # ============================================================
 
     if (
@@ -678,6 +722,15 @@ The downloaded archive may be incomplete or have an unexpected layout.
         )
     ) {
         return
+    }
+
+    # Check setup prerequisites before downloading or changing anything.
+    if (-not $SkipDependencies) {
+        Write-Host ''
+        Write-Host 'Checking dependency installation prerequisites...' `
+            -ForegroundColor Cyan
+
+        Test-PwshConfigSetupPrerequisites | Out-Null
     }
 
     $TemporaryRoot = Join-Path `
@@ -732,7 +785,7 @@ The downloaded archive may be incomplete or have an unexpected layout.
             -ArchivePath $ArchivePath `
             -DestinationPath $ExtractionDirectory
 
-        # Confirm that the extracted project matches the expected layout.
+        # Verify the expected project layout.
         $ProjectRoot = Find-PwshConfigProjectRoot `
             -ExtractionDirectory $ExtractionDirectory
 
@@ -741,7 +794,7 @@ The downloaded archive may be incomplete or have an unexpected layout.
         Write-Host "Project root: $ProjectRoot"
 
         # ========================================================
-        # 07. Install Developer Dependencies
+        # 08. Install Developer Dependencies
         # ========================================================
 
         if ($SkipDependencies) {
@@ -760,7 +813,8 @@ The downloaded archive may be incomplete or have an unexpected layout.
                 )
             ) {
                 Write-Host ''
-                Write-Host 'Installing developer dependencies...' -ForegroundColor Cyan
+                Write-Host 'Installing developer dependencies...' `
+                    -ForegroundColor Cyan
 
                 Invoke-BootstrapProjectScript `
                     -ScriptPath $SetupPath `
@@ -772,7 +826,7 @@ The downloaded archive may be incomplete or have an unexpected layout.
         }
 
         # ========================================================
-        # 08. Deploy PowerShell Profile
+        # 09. Deploy PowerShell Profile
         # ========================================================
 
         if ($SkipProfile) {
@@ -791,7 +845,8 @@ The downloaded archive may be incomplete or have an unexpected layout.
                 )
             ) {
                 Write-Host ''
-                Write-Host 'Deploying PowerShell profile...' -ForegroundColor Cyan
+                Write-Host 'Deploying PowerShell profile...' `
+                    -ForegroundColor Cyan
 
                 Invoke-BootstrapProjectScript `
                     -ScriptPath $ProfileInstallerPath `
@@ -803,7 +858,7 @@ The downloaded archive may be incomplete or have an unexpected layout.
         }
 
         # ========================================================
-        # 09. Completion
+        # 10. Completion
         # ========================================================
 
         Write-Host ''
@@ -827,7 +882,8 @@ The downloaded archive may be incomplete or have an unexpected layout.
             (Test-Path -LiteralPath $TemporaryRoot -PathType Container)
         ) {
             Write-Host ''
-            Write-Host "Temporary project files retained: $TemporaryRoot" -ForegroundColor Yellow
+            Write-Host "Temporary project files retained: $TemporaryRoot" `
+                -ForegroundColor Yellow
         }
         elseif (
             Test-Path -LiteralPath $TemporaryRoot -PathType Container
@@ -842,7 +898,7 @@ The downloaded archive may be incomplete or have an unexpected layout.
 }
 
 # ================================================================
-# 10. Execute Bootstrap
+# 11. Execute Bootstrap
 # ================================================================
 
 Invoke-PwshConfigBootstrap @PSBoundParameters
