@@ -209,10 +209,21 @@ The bootstrap does not install or update this module automatically.
             Sort-Object Version -Descending |
             Select-Object -First 1
 
+        if ($null -eq $SelectedModule) {
+            throw 'Microsoft.WinGet.Client was found but no usable module version was selected.'
+        }
+
         Write-Host (
             'WinGet module available: Microsoft.WinGet.Client {0}' -f
             $SelectedModule.Version
         ) -ForegroundColor Green
+
+        # Confirm that the selected module can actually be imported.
+        Import-Module `
+            -Name $SelectedModule.Path `
+            -ErrorAction Stop
+
+        Write-Host 'WinGet module import verified.' -ForegroundColor Green
 
         return $true
     }
@@ -225,6 +236,7 @@ The bootstrap does not install or update this module automatically.
         [CmdletBinding()]
         param(
             [Parameter(Mandatory)]
+            [ValidateNotNullOrEmpty()]
             [string]$ArchivePath
         )
 
@@ -286,10 +298,12 @@ The bootstrap does not install or update this module automatically.
                     throw 'Archive contains an entry with an empty name.'
                 }
 
+                # ZIP paths must use forward slashes.
                 if ($EntryName.Contains('\')) {
                     throw "Archive contains an invalid path: $EntryName"
                 }
 
+                # Reject absolute and rooted paths.
                 if (
                     $EntryName.StartsWith('/') -or
                     $EntryName -match '^[A-Za-z]:' -or
@@ -320,7 +334,10 @@ The bootstrap does not install or update this module automatically.
                         throw "Archive contains a reserved Windows name: $EntryName"
                     }
 
-                    if ($Segment.EndsWith('.') -or $Segment.EndsWith(' ')) {
+                    if (
+                        $Segment.EndsWith('.') -or
+                        $Segment.EndsWith(' ')
+                    ) {
                         throw "Archive contains an invalid Windows path: $EntryName"
                     }
 
@@ -425,9 +442,11 @@ The bootstrap does not install or update this module automatically.
         [CmdletBinding()]
         param(
             [Parameter(Mandatory)]
+            [ValidateNotNullOrEmpty()]
             [string]$ArchivePath,
 
             [Parameter(Mandatory)]
+            [ValidateNotNullOrEmpty()]
             [string]$DestinationPath
         )
 
@@ -502,6 +521,7 @@ The bootstrap does not install or update this module automatically.
                 try {
                     $InputStream = $Entry.Open()
 
+                    # CreateNew prevents silently overwriting duplicate entries.
                     $OutputStream = [System.IO.File]::Open(
                         $DestinationFile,
                         [System.IO.FileMode]::CreateNew,
@@ -541,6 +561,7 @@ The bootstrap does not install or update this module automatically.
         [CmdletBinding()]
         param(
             [Parameter(Mandatory)]
+            [ValidateNotNullOrEmpty()]
             [string]$ExtractionDirectory
         )
 
@@ -680,21 +701,37 @@ The downloaded archive may be incomplete or have an unexpected layout.
             Resolve-Path -LiteralPath $ScriptPath -ErrorAction Stop
         ).Path
 
-        Write-Host "Executing $Description in a separate PowerShell process..." `
-            -ForegroundColor Cyan
+        Write-Host (
+            'Executing {0} in a separate PowerShell process...' -f
+            $Description
+        ) -ForegroundColor Cyan
 
-        $PreviousLastExitCode = $global:LASTEXITCODE
+        $Process = $null
 
         try {
-            $global:LASTEXITCODE = 0
+            $StartInfo = [System.Diagnostics.ProcessStartInfo]::new()
 
-            & $PowerShellExecutable `
-                -NoLogo `
-                -NoProfile `
-                -NonInteractive `
-                -File $ResolvedScriptPath
+            $StartInfo.FileName = $PowerShellExecutable
+            $StartInfo.UseShellExecute = $false
+            $StartInfo.CreateNoWindow = $false
 
-            $ChildExitCode = $LASTEXITCODE
+            # Pass arguments separately to preserve paths containing spaces.
+            [void]$StartInfo.ArgumentList.Add('-NoLogo')
+            [void]$StartInfo.ArgumentList.Add('-NoProfile')
+            [void]$StartInfo.ArgumentList.Add('-NonInteractive')
+            [void]$StartInfo.ArgumentList.Add('-File')
+            [void]$StartInfo.ArgumentList.Add($ResolvedScriptPath)
+
+            $Process = [System.Diagnostics.Process]::new()
+            $Process.StartInfo = $StartInfo
+
+            if (-not $Process.Start()) {
+                throw "Unable to start the PowerShell process for $Description."
+            }
+
+            $Process.WaitForExit()
+
+            $ChildExitCode = $Process.ExitCode
 
             if ($ChildExitCode -ne 0) {
                 throw (
@@ -704,11 +741,22 @@ The downloaded archive may be incomplete or have an unexpected layout.
                 )
             }
         }
+        catch {
+            throw (
+                'Unable to execute {0}: {1}' -f
+                $Description,
+                $_.Exception.Message
+            )
+        }
         finally {
-            $global:LASTEXITCODE = $PreviousLastExitCode
+            if ($null -ne $Process) {
+                $Process.Dispose()
+            }
         }
 
-        Write-Host "$Description completed successfully." -ForegroundColor Green
+        Write-Host (
+            '{0} completed successfully.' -f $Description
+        ) -ForegroundColor Green
     }
 
     # ============================================================
@@ -724,7 +772,7 @@ The downloaded archive may be incomplete or have an unexpected layout.
         return
     }
 
-    # Check setup prerequisites before downloading or changing anything.
+    # Check prerequisites before downloading or changing anything.
     if (-not $SkipDependencies) {
         Write-Host ''
         Write-Host 'Checking dependency installation prerequisites...' `
